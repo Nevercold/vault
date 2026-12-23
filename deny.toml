@@ -2,6 +2,12 @@
 
 [advisories]
 yanked = "deny"
+# Both come from opaque-ke 4. Remove them with the update to version 5, which
+# only exists as a pre-release so far.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 only does the arithmetic for NIST curves. OPAQUE runs on ristretto255 here and takes nothing but the hashing of messages from elliptic-curve." },
+    { id = "RUSTSEC-2026-0620", reason = "The AVX-512 backend of curve25519-dalek 4.1 needs a nightly compiler. All builds use stable." },
+]
 
 [licenses]
 # All of these can be combined with the GPL and AGPL.
