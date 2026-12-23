@@ -8,6 +8,7 @@ This is an early draft. There is a design, a specification of the formats, a ser
 - [Specification](spec/README.md)
 - [Running a server](server/README.md)
 - [Mac app](apps/apple/README.md)
+- [Reporting a vulnerability](SECURITY.md)
 
 ## Layout
 

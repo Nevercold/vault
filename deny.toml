@@ -1,0 +1,32 @@
+# Rules for dependencies, checked with `cargo deny check`.
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# All of these can be combined with the GPL and AGPL.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# The packages of this repository
+private = { ignore = true }
+
+[bans]
+# Several cryptography crates still use different generations of their traits.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
