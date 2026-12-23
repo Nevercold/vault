@@ -9,6 +9,11 @@ enum Place: Hashable {
     case deleted
 }
 
+extension Snapshot {
+    static let empty = Snapshot(
+        emergencyContacts: [], emergencyOffers: [], vaults: [], items: [], contacts: [], devices: [])
+}
+
 extension Vault {
     /// The first vault gets an English name from the core library.
     var title: String {
@@ -71,7 +76,7 @@ final class AppModel {
     }
 
     private(set) var phase: Phase
-    private(set) var snapshot = Snapshot(vaults: [], items: [], contacts: [], devices: [])
+    private(set) var snapshot = Snapshot.empty
     private(set) var syncState = SyncState.idle
     private(set) var report = SyncReport(invitations: [], problems: [])
 
@@ -169,7 +174,7 @@ final class AppModel {
         wasLocked = true
         watchTask?.cancel()
         phase = .locked
-        snapshot = Snapshot(vaults: [], items: [], contacts: [], devices: [])
+        snapshot = .empty
         report = SyncReport(invitations: [], problems: [])
         selection = nil
         search = ""

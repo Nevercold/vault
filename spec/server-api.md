@@ -19,7 +19,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `invalid` | 400 | A signature, hash or rule of the state model does not hold |
 | `unauthorized` | 401 | Wrong credentials, or the session has ended |
 | `fresh_login_required` | 403 | The session is older than 10 minutes |
-| `reconcile_required` | 403 | The server was restored, see section 6 |
+| `reconcile_required` | 403 | The server was restored, see section 7 |
 | `account_blocked` | 403 | The admin has to decide |
 | `forbidden` | 403 | The role does not allow this |
 | `registration_closed` | 403 | No registration without a valid invite |
@@ -39,7 +39,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `account/get` | S | Wraps, encrypted private keys, key bundle, OPAQUE records and all account states |
 | `account/states` | S | Appends signed account states |
 | `account/credentials/start`, `account/credentials/finish` | S | Replaces credentials and rotates vault keys |
-| `reconcile/start`, `reconcile/finish` | | After a restore, see section 6 |
+| `reconcile/start`, `reconcile/finish` | | After a restore, see section 7 |
 | `user/find` | S | Key bundle for an email address |
 
 - The client chooses `user_id` and `device_id` at random.
@@ -104,7 +104,23 @@ Blobs are uploaded before the push that refers to them. Without such a push they
 
 The messages are defined in [keys](keys.md#8-devices). The server only passes them on and cannot verify them. It keeps them in memory for five minutes. A user has one exchange at a time, and opening another one ends it. Every step can be written once, so the second device that uses a code gets `conflict`. Unknown and expired ids get `not_found`.
 
-## 5. Limits
+## 5. Emergency access
+
+| Path | S | Purpose |
+| --- | --- | --- |
+| `emergency/list` | S | Access the user has given and received |
+| `emergency/put` | S | Adds or replaces the access of a contact |
+| `emergency/delete` | S | Ends the access of a contact |
+| `emergency/request` | S | Called by the contact, starts the waiting period |
+| `emergency/refuse` | S | Called by the owner, ends the waiting period |
+
+The objects are defined in [keys](keys.md#10-emergency-access). The server checks the signature of the owner, that they own all the vaults, and that the period is at most 365 days. Replacing an object does not restart a waiting period.
+
+After the period, the contact can call `vault/pull` and `vault/blobs/get` for the vaults in the object until the owner refuses or deletes the access.
+
+`emergency/list` returns a `version` that changes with any of the entries. Clients pass it to `changes`, so that a request reaches the owner right away.
+
+## 6. Limits
 
 | Limit | Value |
 | --- | --- |
@@ -113,7 +129,7 @@ The messages are defined in [keys](keys.md#8-devices). The server only passes th
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 
-## 6. Restore
+## 7. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vault_crypto::blob_hash;
-use vault_protocol::{Account, Bytes, Fixed, Hash, Id};
+use vault_protocol::{Account, Bytes, Emergency, Fixed, Hash, Id};
 
 use crate::Error;
 
@@ -58,6 +58,9 @@ pub(crate) struct State {
     /// The newest verified account.
     pub account: Account,
     pub vaults: BTreeMap<Hash, VaultData>,
+    /// From the last sync.
+    #[serde(default)]
+    pub emergency: Emergency,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

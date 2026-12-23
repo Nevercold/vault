@@ -17,6 +17,7 @@ pub enum Kind {
     KeyBundle,
     Share,
     ServerChallenge,
+    EmergencyAccess,
 }
 
 impl Kind {
@@ -29,6 +30,7 @@ impl Kind {
             Kind::KeyBundle => "key-bundle",
             Kind::Share => "share",
             Kind::ServerChallenge => "server-challenge",
+            Kind::EmergencyAccess => "emergency-access",
         }
     }
 }

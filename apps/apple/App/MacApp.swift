@@ -62,6 +62,8 @@ struct AppCommands: Commands {
                 if let vault = model.openVault { VaultActions(vault: vault, model: model) }
             }
             .disabled(model.openVault == nil)
+            Button("New Contact…", systemImage: "person.badge.plus") { model.sheet = .addContact }
+                .disabled(!model.isUnlocked)
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down") { model.isImporting = true }
                 .disabled(!model.canCreate)

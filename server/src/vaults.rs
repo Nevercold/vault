@@ -8,11 +8,19 @@ use vault_state::{
     Genesis, Hash, Id, Kind, Manifest, MemberList, Outcome, Role, Signed, Vault, hash,
 };
 
-use crate::Error;
 use crate::accounts::{decode_all, read_user};
 use crate::app::{ensure, now};
+use crate::{Error, emergency};
 
-fn role(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<Role, Error> {
+/// Contacts with emergency access can read a vault without being a member.
+fn require_read(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<(), Error> {
+    if !emergency::may_read(tx, vault_id, user_id)? {
+        role(tx, vault_id, user_id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn role(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<Role, Error> {
     let role: Option<i64> = tx
         .query_row(
             "SELECT role FROM members WHERE vault_id = ?1 AND user_id = ?2",
@@ -275,7 +283,7 @@ pub(crate) fn pull(
     request: api::Pull,
 ) -> Result<api::VaultState, Error> {
     let vault_id = request.vault_id.0;
-    role(tx, &vault_id, user_id)?;
+    require_read(tx, &vault_id, user_id)?;
     let (genesis, head, manifest, item_list): (Vec<u8>, Hash, Vec<u8>, Vec<u8>) = tx.query_row(
         "SELECT genesis, head, manifest, item_list FROM vaults WHERE id = ?1",
         [vault_id],
@@ -336,7 +344,7 @@ pub(crate) fn blobs(
     user_id: &Id,
     request: api::FetchBlobs,
 ) -> Result<api::Blobs, Error> {
-    role(tx, &request.vault_id.0, user_id)?;
+    require_read(tx, &request.vault_id.0, user_id)?;
     ensure(request.hashes.len() <= api::MAX_FETCH, ErrorCode::Invalid)?;
     let mut query = tx.prepare("SELECT data FROM blobs WHERE vault_id = ?1 AND hash = ?2")?;
     let mut blobs = Vec::new();

@@ -115,9 +115,37 @@ impl From<Person> for Contact {
     }
 }
 
+/// Someone who can get access to vaults of this user.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmergencyContact {
+    pub user_id: String,
+    pub email: String,
+    /// Length of the waiting period.
+    pub days: u64,
+    pub vault_ids: Vec<String>,
+    /// False until the contact has the current keys.
+    pub is_active: bool,
+    /// When the contact gets access, in seconds since 1970, if they have
+    /// asked for it.
+    pub available_at: Option<u64>,
+}
+
+/// Access that someone else has given to this user.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmergencyOffer {
+    pub user_id: String,
+    pub email: String,
+    /// False if the owner is not a contact with this identity.
+    pub is_trusted: bool,
+    pub days: u64,
+    pub available_at: Option<u64>,
+}
+
 /// Everything there is to show.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct Snapshot {
+    pub emergency_contacts: Vec<EmergencyContact>,
+    pub emergency_offers: Vec<EmergencyOffer>,
     pub vaults: Vec<Vault>,
     /// Including deleted items.
     pub items: Vec<VaultItem>,
@@ -533,7 +561,30 @@ fn snapshot(client: &Client) -> Snapshot {
             has_changes: vault.has_changes,
         });
     }
+    let emergency_contacts = client.emergency_contacts().into_iter().map(|contact| {
+        let vaults = contact.settings.vaults.iter();
+        EmergencyContact {
+            user_id: to_hex(&contact.person.user_id),
+            email: contact.person.email,
+            days: contact.settings.days,
+            vault_ids: vaults.map(|id| to_hex(id)).collect(),
+            is_active: contact.active,
+            available_at: contact.available_at,
+        }
+    });
+    let emergency_offers = client
+        .emergency_offers()
+        .into_iter()
+        .map(|offer| EmergencyOffer {
+            user_id: to_hex(&offer.owner.user_id),
+            email: offer.owner.email,
+            is_trusted: offer.trusted,
+            days: offer.days,
+            available_at: offer.available_at,
+        });
     Snapshot {
+        emergency_contacts: emergency_contacts.collect(),
+        emergency_offers: emergency_offers.collect(),
         vaults,
         items,
         contacts,
@@ -814,6 +865,49 @@ impl Session {
             fingerprint: from_hex(&contact.fingerprint.replace(' ', ""))?,
         };
         self.update(|client| client.add_contact(&person))
+    }
+
+    // Emergency access
+
+    /// Lets a contact read own vaults after a waiting period.
+    pub fn set_emergency_access(
+        &self,
+        user_id: &str,
+        days: u64,
+        vault_ids: Vec<String>,
+    ) -> Result<()> {
+        let user = from_hex(user_id)?;
+        let vaults = vault_ids.iter().map(|id| from_hex(id));
+        let settings = vault_client::EmergencySettings {
+            days,
+            vaults: vaults.collect::<Result<_>>()?,
+        };
+        self.update(|client| client.set_emergency_access(&user, Some(settings)))
+    }
+
+    /// Ends the access and replaces the keys of the vaults.
+    pub fn remove_emergency_access(&self, user_id: &str) -> Result<()> {
+        let user = from_hex(user_id)?;
+        self.update(|client| client.set_emergency_access(&user, None))
+    }
+
+    /// Denies the request of a contact, who can ask again.
+    pub fn refuse_emergency_access(&self, user_id: &str) -> Result<()> {
+        let user = from_hex(user_id)?;
+        self.update(|client| client.refuse_emergency_access(&user))
+    }
+
+    /// Starts the waiting period for access to the vaults of someone else.
+    pub fn request_emergency_access(&self, user_id: &str) -> Result<()> {
+        let user = from_hex(user_id)?;
+        self.update(|client| client.request_emergency_access(&user))
+    }
+
+    /// Copies the items into new vaults and returns their ids.
+    pub fn use_emergency_access(&self, user_id: &str) -> Result<Vec<String>> {
+        let user = from_hex(user_id)?;
+        let vaults = self.update(|client| client.use_emergency_access(&user))?;
+        Ok(vaults.iter().map(|id| to_hex(id)).collect())
     }
 
     // Account

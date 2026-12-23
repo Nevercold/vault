@@ -3030,6 +3030,286 @@
           }
         }
       }
+    },
+    "%@ asks for emergency access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bittet um Notfallzugriff"
+          }
+        }
+      }
+    },
+    "Access from %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff ab %@"
+          }
+        }
+      }
+    },
+    "Add Emergency Contact" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfallkontakt hinzufügen"
+          }
+        }
+      }
+    },
+    "Add Emergency Contact…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfallkontakt hinzufügen …"
+          }
+        }
+      }
+    },
+    "Add as a contact first" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zuerst als Kontakt hinzufügen"
+          }
+        }
+      }
+    },
+    "Add the person as a contact first. You find this in the File menu." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Ablage“."
+          }
+        }
+      }
+    },
+    "Ask for Access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Zugriff bitten"
+          }
+        }
+      }
+    },
+    "Can Access Your Vaults" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Können auf deine Tresore zugreifen"
+          }
+        }
+      }
+    },
+    "Choose" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswählen"
+          }
+        }
+      }
+    },
+    "Choose a period in which you would notice a request that you don’t want." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle einen Zeitraum, in dem du eine unerwünschte Anfrage bemerken würdest."
+          }
+        }
+      }
+    },
+    "Contact" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontakt"
+          }
+        }
+      }
+    },
+    "Copy Items" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einträge kopieren"
+          }
+        }
+      }
+    },
+    "Edit…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bearbeiten …"
+          }
+        }
+      }
+    },
+    "Emergency" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfall"
+          }
+        }
+      }
+    },
+    "Emergency Access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfallzugriff"
+          }
+        }
+      }
+    },
+    "Emergency contacts can ask for access. They get it after the waiting period unless you refuse." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfallkontakte können um Zugriff bitten. Sie erhalten ihn nach der Wartezeit, wenn du nicht ablehnst."
+          }
+        }
+      }
+    },
+    "Has access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat Zugriff"
+          }
+        }
+      }
+    },
+    "Has asked for access and gets it on %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat um Zugriff gebeten und erhält ihn am %@"
+          }
+        }
+      }
+    },
+    "Items Copied" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einträge kopiert"
+          }
+        }
+      }
+    },
+    "None" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine"
+          }
+        }
+      }
+    },
+    "Not set up yet. Sync, or check the fingerprint of this contact." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht eingerichtet. Synchronisiere, oder prüfe den Fingerabdruck dieses Kontakts."
+          }
+        }
+      }
+    },
+    "Refuse" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ablehnen"
+          }
+        }
+      }
+    },
+    "Remove the emergency access of %@?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notfallzugriff von %@ entfernen?"
+          }
+        }
+      }
+    },
+    "The vaults get new keys." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Tresore erhalten neue Schlüssel."
+          }
+        }
+      }
+    },
+    "Trust You" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vertrauen dir"
+          }
+        }
+      }
+    },
+    "Waiting Period" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartezeit"
+          }
+        }
+      }
+    },
+    "Waiting period: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartezeit: %@"
+          }
+        }
+      }
+    },
+    "You find them in %lld new vaults in the sidebar." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du findest sie in der Seitenleiste. Neue Tresore: %lld"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

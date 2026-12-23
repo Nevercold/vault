@@ -197,7 +197,7 @@ SCIM only creates pending memberships. An optional confirmation service, off by 
 
 ## Emergency access
 
-Users can give a trusted contact access to selected vaults after a waiting period. The `vault_key`s are wrapped for the contact's pinned key. The server enforces the waiting period, so a malicious server could shorten it, but it gains no access itself. Rotating a vault key renews the wrap. Removing the contact rotates the affected vault keys.
+Users can give a trusted contact access to selected vaults after a waiting period. The `vault_key`s are wrapped for the contact's pinned key. The server enforces the waiting period, so a malicious server could shorten it, but it gains no access itself. The owner is told about a request and can refuse it. After the period, the contact copies the items into vaults of their own. Rotating a vault key renews the wrap. Removing the contact rotates the affected vault keys.
 
 ## Data and sync
 

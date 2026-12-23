@@ -141,7 +141,12 @@ struct SidebarView: View {
             }
         }
         .onChange(of: model.place) { model.selection = nil }
-        .safeAreaInset(edge: .top) { SyncStatus() }
+        .safeAreaInset(edge: .top) {
+            VStack(spacing: 0) {
+                EmergencyNotice()
+                SyncStatus()
+            }
+        }
         .alert(
             "Delete “\(model.vaultToDelete?.name ?? "")” and all its items?",
             isPresented: Binding { model.vaultToDelete != nil } set: { if !$0 { model.vaultToDelete = nil } }
@@ -188,6 +193,31 @@ private struct VaultRow: View {
             }
         } icon: {
             Image(systemName: vault.members.count > 1 ? "person.2" : "folder")
+        }
+    }
+}
+
+/// Tells the user in time to refuse.
+private struct EmergencyNotice: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage("settingsTab") private var tab = "security"
+
+    var body: some View {
+        if let contact = model.snapshot.emergencyContacts.first(where: { $0.availableAt != nil }) {
+            Button {
+                tab = "emergency"
+                openSettings()
+            } label: {
+                Label("\(contact.email) asks for emergency access", systemImage: "staroflife")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
         }
     }
 }

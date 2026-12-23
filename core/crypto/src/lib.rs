@@ -2,6 +2,7 @@
 
 mod aead;
 mod device;
+mod emergency;
 mod error;
 mod identity;
 mod keys;
@@ -14,6 +15,7 @@ mod text;
 
 pub use aead::{ItemRef, SealedItem, WrapKind, blob_hash, open_list, seal_list};
 pub use device::DeviceKey;
+pub use emergency::EmergencyAccess;
 pub use error::Error;
 pub use identity::{Identity, KeyBundle};
 pub use keys::{AccountKey, Kek, QuickKey, RecoveryKey, SecretKey, VaultKey, random};

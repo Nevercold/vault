@@ -92,7 +92,7 @@ fn records(tx: &Transaction, user_id: &Id) -> Result<(Vec<u8>, Vec<u8>), Error> 
     )?)
 }
 
-fn fingerprint(tx: &Transaction, user_id: &Id) -> Result<Hash, Error> {
+pub(crate) fn fingerprint(tx: &Transaction, user_id: &Id) -> Result<Hash, Error> {
     Ok(tx.query_row(
         "SELECT fingerprint FROM users WHERE id = ?1",
         [user_id],

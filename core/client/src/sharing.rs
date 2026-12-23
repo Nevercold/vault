@@ -6,7 +6,7 @@ use vault_state::cbor::Value;
 use vault_state::{Hash, Id, Kind, Member, Role, Signed};
 
 use crate::vault::{Change, bytes};
-use crate::{Client, Error};
+use crate::{Client, EmergencySettings, Error, emergency};
 
 /// Someone the server knows. The user has to compare the fingerprint with
 /// them through another channel.
@@ -22,9 +22,10 @@ pub struct Person {
 pub struct Contact {
     pub item_id: Id,
     pub person: Person,
+    pub emergency: Option<EmergencySettings>,
 }
 
-fn verify_bundle(user: &api::User, fingerprint: &Hash) -> Result<KeyBundle, Error> {
+pub(crate) fn verify_bundle(user: &api::User, fingerprint: &Hash) -> Result<KeyBundle, Error> {
     let bundle = Signed::decode(&user.key_bundle.0)?;
     Ok(KeyBundle::verify(&bundle, &user.user_id.0, fingerprint, 1)?)
 }
@@ -65,6 +66,7 @@ impl Client {
                         user_id: bytes(item, "user_id")?,
                         fingerprint: bytes(item, "fingerprint")?,
                     },
+                    emergency: emergency::settings(item),
                 })
             })
             .collect()
@@ -92,6 +94,9 @@ impl Client {
 
     pub fn remove_contact(&mut self, contact: &Contact) -> Result<(), Error> {
         let home = self.home().ok_or(Error::NotFound)?;
+        if contact.emergency.is_some() {
+            self.set_emergency_access(&contact.person.user_id, None)?;
+        }
         self.delete_item(&home, &contact.item_id)
     }
 

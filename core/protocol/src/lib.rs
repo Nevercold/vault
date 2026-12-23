@@ -51,6 +51,11 @@ calls! {
     FindMissingBlobs => MissingBlobs, "vault/blobs/missing";
     UploadBlobs => Empty, "vault/blobs/put";
     WaitForChanges => Changed, "changes";
+    ListEmergency => Emergency, "emergency/list";
+    PutEmergency => Empty, "emergency/put";
+    DeleteEmergency => Empty, "emergency/delete";
+    RequestEmergency => Empty, "emergency/request";
+    RefuseEmergency => Empty, "emergency/refuse";
     OpenPairing => Empty, "pairing/open";
     SendPairing => Empty, "pairing/send";
     ReceivePairing => PairingMessage, "pairing/receive";
@@ -379,11 +384,62 @@ pub struct Members {
 pub struct WaitForChanges {
     pub vaults: Vec<Head>,
     pub state_number: u64,
+    /// From the last [`Emergency`].
+    #[serde(default)]
+    pub emergency: Option<Hash>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Changed {
     pub changed: bool,
+}
+
+// Emergency access
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListEmergency {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Emergency {
+    /// Changes with any of the entries.
+    pub version: Option<Hash>,
+    /// Access the user has given to others.
+    pub given: Vec<EmergencyEntry>,
+    pub received: Vec<EmergencyEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmergencyEntry {
+    /// The other person.
+    pub user: User,
+    /// Signed by the owner.
+    pub data: Bytes,
+    /// When the waiting period ends, in seconds since 1970. Empty if the
+    /// contact has not asked for access.
+    pub available_at: Option<u64>,
+}
+
+/// Adds or replaces the entry for the contact named in `data`. The waiting
+/// period goes on if it has started.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutEmergency {
+    pub data: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteEmergency {
+    pub contact_id: Id,
+}
+
+/// Starts the waiting period. After it, the contact can pull the vaults.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestEmergency {
+    pub owner_id: Id,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefuseEmergency {
+    pub contact_id: Id,
 }
 
 // Setting up a device from another one

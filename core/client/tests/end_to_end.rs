@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
-    Client, DeviceRequest, Error, ErrorCode, Hash, Id, Invitation, Kit, RegistrationMode, Role,
-    SecretKey,
+    Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation, Kit,
+    RegistrationMode, Role, SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -595,6 +595,84 @@ fn vaults_are_shared_with_verified_contacts() {
     assert_eq!(text(&b, &family, &id, "password"), "three");
     b.forget_vault(&family).unwrap();
     assert_eq!(b.vaults().len(), 1);
+}
+
+#[test]
+fn contacts_get_access_in_an_emergency() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let (mut b, _) = register(&server, "bob@example.org");
+    let (ada, bob) = (
+        b.find_person("ada@example.org").unwrap(),
+        a.find_person("bob@example.org").unwrap(),
+    );
+    a.add_contact(&bob).unwrap();
+    let home = a.home().unwrap();
+    let family = a.create_vault("Family").unwrap();
+    let work = a.create_vault("Work").unwrap();
+    add_login(&mut a, &home, "Mail", "x");
+    add_login(&mut a, &family, "Router", "x");
+    let settings = |days, vaults: &[Hash]| {
+        Some(EmergencySettings {
+            days,
+            vaults: vaults.to_vec(),
+        })
+    };
+    a.set_emergency_access(&bob.user_id, settings(7, &[home, family]))
+        .unwrap();
+    assert!(a.emergency_contacts()[0].active);
+
+    sync(&mut b);
+    let offer = b.emergency_offers().remove(0);
+    assert_eq!((offer.days, offer.vaults, offer.trusted), (7, 2, false));
+    assert!(matches!(
+        b.use_emergency_access(&ada.user_id),
+        Err(Error::UnverifiedContact)
+    ));
+    b.add_contact(&ada).unwrap();
+    assert!(b.emergency_offers()[0].trusted);
+
+    // Nothing without a request, or before the period ends.
+    let refused = |result| matches!(result, Err(Error::Refused(ErrorCode::NotFound)));
+    assert!(refused(b.use_emergency_access(&ada.user_id)));
+    let watcher = a.watcher();
+    let waiting = std::thread::spawn(move || watcher.wait());
+    b.request_emergency_access(&ada.user_id).unwrap();
+    assert!(waiting.join().unwrap().unwrap());
+    assert!(refused(b.use_emergency_access(&ada.user_id)));
+    sync(&mut a);
+    assert!(a.emergency_contacts()[0].available_at.is_some());
+    a.refuse_emergency_access(&bob.user_id).unwrap();
+    assert!(a.emergency_contacts()[0].available_at.is_none());
+
+    // The keys stay current when they are rotated.
+    b.request_emergency_access(&ada.user_id).unwrap();
+    let kit = Kit {
+        recovery_key: Kit::generate().unwrap().recovery_key,
+        ..kit
+    };
+    a.change_password(PASSWORD, NEW_PASSWORD, &kit).unwrap();
+    a.set_emergency_access(&bob.user_id, settings(0, &[home, family]))
+        .unwrap();
+    let vaults = b.use_emergency_access(&ada.user_id).unwrap();
+    assert_eq!(titles(&b, &vaults[0]), ["Mail"]);
+    assert_eq!(titles(&b, &vaults[1]), ["Router"]);
+    let names: Vec<String> = b.vaults().into_iter().map(|v| v.name).collect();
+    assert!(names.contains(&"ada@example.org – Family".to_owned()));
+    sync(&mut b);
+
+    // Other vaults stay out of reach, and removed ones get a new key.
+    a.set_emergency_access(&bob.user_id, settings(0, &[work]))
+        .unwrap();
+    assert_eq!(b.use_emergency_access(&ada.user_id).unwrap().len(), 1);
+    a.set_emergency_access(&bob.user_id, None).unwrap();
+    assert!(a.emergency_contacts().is_empty());
+    assert!(matches!(
+        b.use_emergency_access(&ada.user_id),
+        Err(Error::NotFound)
+    ));
+    sync(&mut a);
+    assert_eq!(titles(&a, &home), ["Mail"]);
 }
 
 #[test]

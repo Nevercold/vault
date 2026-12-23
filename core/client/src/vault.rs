@@ -241,17 +241,31 @@ impl LocalVault {
         remote: &api::VaultState,
         fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
     ) -> Result<LocalVault, Error> {
+        let find_key = |epoch: u64, members: &MemberList| {
+            key_from_grants(
+                &remote.grants,
+                epoch,
+                keys.account_key,
+                keys.identity,
+                keys.user_id,
+                members,
+            )
+        };
+        Self::open_with(store, vault_id, remote, find_key, fetch)
+    }
+
+    /// Like [`Self::open`], with a function that returns the key of an epoch.
+    pub fn open_with(
+        store: &Store,
+        vault_id: &Hash,
+        remote: &api::VaultState,
+        find_key: impl FnOnce(u64, &MemberList) -> Result<VaultKey, Error>,
+        fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
+    ) -> Result<LocalVault, Error> {
         let state = verify_new(vault_id, remote)?;
         let manifest = state.manifest().ok_or(Error::Response)?;
         let (epoch, seq, root) = (manifest.key_epoch, manifest.seq, manifest.items_root);
-        let key = key_from_grants(
-            &remote.grants,
-            epoch,
-            keys.account_key,
-            keys.identity,
-            keys.user_id,
-            state.members(),
-        )?;
+        let key = find_key(epoch, state.members())?;
         let list = ItemList::open(&remote.item_list.0, &root, &key, vault_id, seq)?;
         fetch(&missing_blobs(store, &list))?;
         let mut vault = LocalVault {

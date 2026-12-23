@@ -176,7 +176,32 @@ Otherwise it discards everything. The server could otherwise show it an old stat
 - Code for a new device: the 10 bytes in the same alphabet as four groups of four characters, without a checksum.
 - Recovery key: 24 words from the English BIP-39 list. Only the encoding is used, not the seed derivation.
 
-## 10. Open questions
+## 10. Emergency access
+
+```cddl
+emergency-access = {                  ; signed by the owner, type "emergency-access"
+  1: 1,
+  2: id,                              ; user_id of the owner
+  3: id,                              ; user_id of the contact
+  4: fingerprint,                     ; identity of the contact
+  5: u,                               ; waiting period in days
+  6: [* { 1: hash, 2: u }],           ; vault_id and key_epoch
+  7: u,                               ; suite
+  8: bytes,                           ; HPKE encapsulated key
+  9: bytes,                           ; encrypted [* bytes .size 32], the vault_keys in the order of field 6
+}
+```
+
+HPKE `info` is `vault/v1/emergency-access`. The associated data is the CBOR array of fields 2 to 7.
+
+- The owner only creates this object for contacts whose fingerprint they have compared, and only for vaults they own.
+- After every sync, the owner's client compares the objects on the server with its settings. It replaces those with other contents, such as an old `key_epoch`, and deletes those of contacts it has no settings for.
+- When a contact loses access to a vault, the owner replaces its `vault_key`.
+- The contact opens the object only if the signer is one of their own contacts. They verify the vaults like those shared with them, except that they are not in the member list.
+
+Only the server enforces the waiting period. A malicious server can let the contact in earlier, but cannot read the vaults itself. A contact who works together with the server can therefore read them at any time.
+
+## 11. Open questions
 
 - K1: Format of a package that gives the remaining devices new keys after one was lost.
 - K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.

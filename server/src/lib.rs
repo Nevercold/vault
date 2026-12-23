@@ -4,6 +4,7 @@ mod accounts;
 mod app;
 pub mod backup;
 mod db;
+mod emergency;
 mod error;
 mod http;
 mod limits;

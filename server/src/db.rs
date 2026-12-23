@@ -8,7 +8,8 @@ use crate::Error;
 use crate::app::{now, random};
 
 /// Each entry upgrades the schema by one version.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) STRICT;
     CREATE TABLE users (
         id BLOB PRIMARY KEY,
@@ -78,7 +79,28 @@ const MIGRATIONS: &[&str] = &["
         released_at INTEGER,
         PRIMARY KEY (vault_id, hash)
     ) STRICT;
-"];
+",
+    "
+    CREATE TABLE emergency (
+        owner_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        contact_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        days INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        requested_at INTEGER,
+        PRIMARY KEY (owner_id, contact_id)
+    ) STRICT;
+    CREATE INDEX emergency_by_contact ON emergency (contact_id);
+    CREATE TABLE emergency_vaults (
+        owner_id BLOB NOT NULL,
+        contact_id BLOB NOT NULL,
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        PRIMARY KEY (owner_id, contact_id, vault_id),
+        FOREIGN KEY (owner_id, contact_id)
+            REFERENCES emergency (owner_id, contact_id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX emergency_by_vault ON emergency_vaults (vault_id);
+",
+];
 
 pub struct Database(pub(crate) Connection);
 

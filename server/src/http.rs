@@ -16,7 +16,7 @@ use vault_protocol::{Call, ErrorCode};
 
 use crate::accounts::{self, Session};
 use crate::app::ensure;
-use crate::{App, Error, vaults};
+use crate::{App, Error, emergency, vaults};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
@@ -79,6 +79,12 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::FindMissingBlobs>(r, |_, tx, s, c| vaults::missing(tx, &s.user_id, c));
     r = private::<api::UploadBlobs>(r, |_, tx, s, c| vaults::upload(tx, &s.user_id, c));
     r = private::<api::ListMembers>(r, |_, tx, s, c| vaults::members(tx, &s.user_id, c));
+
+    r = private::<api::ListEmergency>(r, |_, tx, s, _| emergency::list(tx, &s.user_id));
+    r = private::<api::PutEmergency>(r, |_, tx, s, c| emergency::put(tx, s, c));
+    r = private::<api::DeleteEmergency>(r, |_, tx, s, c| emergency::delete(tx, s, c));
+    r = private::<api::RequestEmergency>(r, |_, tx, s, c| emergency::request(tx, s, c));
+    r = private::<api::RefuseEmergency>(r, |_, tx, s, c| emergency::refuse(tx, s, c));
 
     r.layer(DefaultBodyLimit::max(api::MAX_BODY))
         .with_state(app)
@@ -172,7 +178,7 @@ async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
     Json(api::Info {
         version: env!("CARGO_PKG_VERSION").into(),
         api: vec![1],
-        capabilities: vec!["sharing".into(), "pairing".into()],
+        capabilities: vec!["sharing".into(), "pairing".into(), "emergency".into()],
         registration: app.config.registration,
     })
 }
@@ -231,7 +237,9 @@ async fn wait_for_changes(
             app.transaction(|tx| {
                 let session = Session::find(tx, &token)?;
                 Ok(vaults::list(tx, &session.user_id)?.vaults != known.vaults
-                    || accounts::latest_state_number(tx, &session.user_id)? != known.state_number)
+                    || accounts::latest_state_number(tx, &session.user_id)? != known.state_number
+                    || known.emergency.is_some()
+                        && emergency::list(tx, &session.user_id)?.version != known.emergency)
             })
         })
         .await?;

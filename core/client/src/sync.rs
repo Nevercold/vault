@@ -33,7 +33,7 @@ pub struct Invitation {
 }
 
 /// Downloads blobs and stores them after checking their hashes.
-fn fetch_blobs(
+pub(crate) fn fetch_blobs(
     transport: &dyn Transport,
     token: Option<&api::Hash>,
     store: &Store,
@@ -65,6 +65,11 @@ impl Client {
         self.take_pending()?;
         self.sync_account()?;
         let report = self.sync_vaults()?;
+        // The contacts may be outdated if their vault has a problem.
+        let home = self.home();
+        if home.is_some() && report.problems.iter().all(|(id, _)| Some(*id) != home) {
+            self.sync_emergency()?;
+        }
         self.collect_garbage()?;
         Ok(report)
     }
@@ -409,6 +414,7 @@ impl Client {
                     })
                     .collect(),
                 state_number: self.chain.current().number,
+                emergency: self.state.emergency.version,
             },
         }
     }

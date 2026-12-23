@@ -9,6 +9,7 @@ struct SettingsView: View {
             Tab("Security", systemImage: "lock", value: "security") { SecuritySettings() }
             Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
             Tab("Devices", systemImage: "laptopcomputer", value: "devices") { DeviceSettings() }
+            Tab("Emergency", systemImage: "staroflife", value: "emergency") { EmergencySettings() }
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 460)
@@ -98,6 +99,14 @@ private struct SecuritySettings: View {
 private struct LockedNotice: View {
     var body: some View {
         ContentUnavailableView("Vault Is Locked", systemImage: "lock", description: Text("Unlock it to see your account."))
+    }
+}
+
+private struct EmergencySettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.isUnlocked { EmergencySettingsView() } else { LockedNotice() }
     }
 }
 
