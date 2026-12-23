@@ -172,10 +172,15 @@ final class AppModel {
     }
 
     func unlockWithTouchID() async throws {
+        #if os(macOS)
+            let approval: QuickUnlock.Approval? = nil
+        #else
+            let approval = try await QuickUnlock.approve()
+        #endif
         await syncTask?.value
         let directory = directory
         let session = try await inBackground {
-            try QuickUnlock.withKey { try Session.unlockQuick(directory: directory, key: $0) }
+            try QuickUnlock.withKey(approval) { try Session.unlockQuick(directory: directory, key: $0) }
         }
         open(session)
         sync()
@@ -218,6 +223,17 @@ final class AppModel {
         QuickUnlock.disable()
         await AutoFillIdentity.removeAll()
         lock()
+        phase = .welcome
+    }
+
+    /// For a forgotten password. The recovery key works on the welcome screen.
+    func removeLockedAccount() async throws {
+        guard case .locked = phase else { return }
+        await syncTask?.value
+        let directory = directory
+        try await inBackground { try removeAccount(directory: directory) }
+        QuickUnlock.disable()
+        await AutoFillIdentity.removeAll()
         phase = .welcome
     }
 

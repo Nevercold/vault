@@ -6,6 +6,8 @@ extension Error {
         return switch error {
         case .Offline:
             String(localized: "The server can’t be reached. Check the address and your connection.")
+        case .UnexpectedResponse:
+            String(localized: "The server doesn’t support this. It may need an update, or the address is wrong.")
         case .InsecureServer:
             String(localized: "Enter an address that starts with https://.")
         case .WrongPassword:

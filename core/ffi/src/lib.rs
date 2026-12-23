@@ -283,6 +283,12 @@ pub fn account_exists(directory: &str) -> Result<bool> {
     Ok(Client::exists(Path::new(directory))?)
 }
 
+/// Deletes the local copy of an account without unlocking it.
+#[uniffi::export]
+pub fn remove_account(directory: &str) -> Result<()> {
+    Ok(Client::remove(Path::new(directory))?)
+}
+
 fn parse_quick_key(bytes: Vec<u8>) -> Result<QuickKey> {
     let bytes = zeroize::Zeroizing::new(bytes);
     let key = bytes.as_slice().try_into();

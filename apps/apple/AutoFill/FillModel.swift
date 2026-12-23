@@ -65,17 +65,33 @@ final class FillModel {
     // MARK: Unlocking
 
     func unlockWithTouchID() {
-        unlock { directory in
-            try QuickUnlock.withKey { try Reader.unlockQuick(directory: directory, key: $0) }
-        }
+        #if os(macOS)
+            unlock { directory in
+                try QuickUnlock.withKey { try Reader.unlockQuick(directory: directory, key: $0) }
+            }
+        #else
+            unlock(preparing: {
+                let approval = try await QuickUnlock.approve()
+                return { directory in
+                    try QuickUnlock.withKey(approval) { try Reader.unlockQuick(directory: directory, key: $0) }
+                }
+            })
+        #endif
     }
 
     func unlock(password: String) {
         unlock { directory in try Reader.unlock(directory: directory, password: password) }
     }
 
-    private func unlock(_ read: @escaping @Sendable (String) throws -> Reader) {
+    private typealias Read = @Sendable (String) throws -> Reader
+
+    private func unlock(_ read: @escaping Read) {
+        unlock(preparing: { read })
+    }
+
+    private func unlock(preparing prepare: @escaping () async throws -> Read) {
         work {
+            let read = try await prepare()
             let directory = Storage.directory
             let (reader, snapshot) = try await inBackground {
                 let reader = try read(directory)

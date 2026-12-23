@@ -154,6 +154,10 @@ private struct SecuritySettings: View {
         let enable = usesTouchID
         Task {
             do {
+                #if os(iOS)
+                    // Better to find out now that it does not work.
+                    if enable { _ = try await QuickUnlock.approve() }
+                #endif
                 try await model.perform { session in
                     if enable {
                         try QuickUnlock.enable(in: session)
@@ -163,7 +167,7 @@ private struct SecuritySettings: View {
                     }
                 }
             } catch {
-                message = error.userMessage
+                if !(error is CancellationError) { message = error.userMessage }
                 usesTouchID = QuickUnlock.isEnabled
             }
         }

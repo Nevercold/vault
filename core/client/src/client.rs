@@ -201,6 +201,11 @@ impl Client {
         self.store.clear()
     }
 
+    /// Like `clear`, for an account that can't be unlocked anymore.
+    pub fn remove(directory: &Path) -> Result<(), Error> {
+        Store::open(directory)?.clear()
+    }
+
     pub(crate) fn user_id(&self) -> Id {
         self.profile.user_id.0
     }

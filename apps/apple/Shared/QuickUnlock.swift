@@ -62,7 +62,7 @@ enum QuickUnlock {
     /// outdated. Without a new key, only the master password works.
     static func passwordWasUsed(in session: Session) {
         Storage.defaults.set(Date.now, forKey: passwordDateKey)
-        Storage.defaults.set(currentBoot, forKey: bootKey)
+        rememberBoot()
         if isEnabled, isSupported {
             try? save(session.createQuickKey())
         }
@@ -81,7 +81,7 @@ enum QuickUnlock {
     static func isAvailable() -> Bool {
         guard isEnabled, isSupported else { return false }
         let defaults = Storage.defaults
-        if let boot = currentBoot, defaults.string(forKey: bootKey) == boot,
+        if isSameBoot,
             let date = defaults.object(forKey: passwordDateKey) as? Date,
             // A date in the future means that the clock was changed.
             (0...Double(days) * 86_400).contains(Date.now.timeIntervalSince(date))
@@ -92,14 +92,44 @@ enum QuickUnlock {
         return false
     }
 
-    /// Changes with every restart of the device.
-    private static var currentBoot: String? {
-        var size = 0
-        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return nil }
-        return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
-    }
+    #if os(macOS)
+        private static func rememberBoot() {
+            Storage.defaults.set(currentBoot, forKey: bootKey)
+        }
+
+        private static var isSameBoot: Bool {
+            guard let boot = currentBoot else { return false }
+            return Storage.defaults.string(forKey: bootKey) == boot
+        }
+
+        /// Changes with every restart of the Mac.
+        private static var currentBoot: String? {
+            var size = 0
+            guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+            var buffer = [UInt8](repeating: 0, count: size)
+            guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return nil }
+            return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    #else
+        // Apps can't read the ID of the boot session on iOS, so this compares
+        // the time of the start. It moves a little when the clock is corrected.
+        // iOS itself also wants the passcode after a restart, before it allows
+        // Face ID.
+        private static func rememberBoot() {
+            Storage.defaults.set(bootTime, forKey: bootKey)
+        }
+
+        private static var isSameBoot: Bool {
+            guard let time = Storage.defaults.object(forKey: bootKey) as? Double else { return false }
+            return abs(time - bootTime) < 60
+        }
+
+        private static var bootTime: Double {
+            // Unlike the uptime, this also counts while the device sleeps.
+            let running = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+            return Date.now.timeIntervalSince1970 - running
+        }
+    #endif
 
     // MARK: Keychain
 
@@ -140,9 +170,36 @@ enum QuickUnlock {
         return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
-    /// Asks for a finger. Blocks until the user has answered.
-    static func withKey<T>(_ use: (Data) throws -> T) throws -> T {
-        let key = try loadKey()
+    /// An answered prompt, which the keychain accepts instead of asking again.
+    struct Approval: @unchecked Sendable {
+        fileprivate let context: LAContext
+    }
+
+    /// Asks for a face or a finger. The keychain would ask too, but only this
+    /// way iOS asks for the permission to use Face ID, and reports why it failed.
+    static func approve() async throws -> Approval {
+        let context = newContext()
+        do {
+            try await context.evaluatePolicy(
+                .deviceOwnerAuthenticationWithBiometrics, localizedReason: context.localizedReason)
+        } catch let error as LAError where [.userCancel, .appCancel, .systemCancel, .userFallback].contains(error.code) {
+            throw CancellationError()
+        }
+        return Approval(context: context)
+    }
+
+    private static func newContext() -> LAContext {
+        let context = LAContext()
+        context.localizedReason = String(localized: "unlock your passwords")
+        // The master password is the alternative, not the one of the device.
+        context.localizedFallbackTitle = ""
+        return context
+    }
+
+    /// Without an approval, this asks for a finger and blocks until the user has
+    /// answered.
+    static func withKey<T>(_ approval: Approval? = nil, _ use: (Data) throws -> T) throws -> T {
+        let key = try loadKey(approval?.context ?? newContext())
         do {
             return try use(key)
         } catch VaultError.WrongPassword {
@@ -152,11 +209,7 @@ enum QuickUnlock {
         }
     }
 
-    private static func loadKey() throws -> Data {
-        let context = LAContext()
-        context.localizedReason = String(localized: "unlock your passwords")
-        // The master password is the alternative, not the one of the device.
-        context.localizedFallbackTitle = ""
+    private static func loadKey(_ context: LAContext) throws -> Data {
         var attributes = query
         attributes[kSecUseAuthenticationContext] = context
         attributes[kSecReturnData] = true

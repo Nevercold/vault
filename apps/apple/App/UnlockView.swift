@@ -6,6 +6,7 @@ struct UnlockView: View {
     @State private var message: String?
     @State private var isWorking = false
     @State private var usesTouchID = false
+    @State private var isRemoving = false
     @FocusState private var isFocused: Bool
     #if os(iOS)
         @Environment(\.scenePhase) private var scenePhase
@@ -37,6 +38,9 @@ struct UnlockView: View {
                     .controlSize(.large)
                     .disabled(isWorking)
             }
+            Button("Forgot Password?") { isRemoving = true }
+                .buttonStyle(.borderless)
+                .disabled(isWorking)
             // Reserves the space, so that nothing moves.
             ZStack {
                 ProgressView()
@@ -49,6 +53,14 @@ struct UnlockView: View {
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Locked")
+        .alert("Remove the account from this Mac?", isPresented: $isRemoving) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) { run { try await model.removeLockedAccount() } }
+        } message: {
+            Text(
+                "Then choose Sign In and Forgot Password, and enter the recovery key from your emergency kit. Changes that are not synced yet are lost."
+            )
+        }
         #if os(macOS)
             .onAppear {
                 isFocused = true

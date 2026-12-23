@@ -7,6 +7,9 @@ use vault_client::{Error, ErrorCode};
 pub enum VaultError {
     #[error("{0}")]
     Offline(String),
+    /// Something else than the API, or an older version of it.
+    #[error("the server sent an unexpected response")]
+    UnexpectedResponse,
     #[error("the server address has to start with https://")]
     InsecureServer,
     #[error("wrong password")]
@@ -54,6 +57,7 @@ impl From<Error> for VaultError {
     fn from(error: Error) -> Self {
         match error {
             Error::Network(message) => VaultError::Offline(message),
+            Error::Response => VaultError::UnexpectedResponse,
             Error::InsecureServer => VaultError::InsecureServer,
             Error::WrongPassword => VaultError::WrongPassword,
             Error::WeakPassword => VaultError::WeakPassword,

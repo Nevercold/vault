@@ -4434,6 +4434,26 @@
           }
         }
       }
+    },
+    "Then choose Sign In and Forgot Password, and enter the recovery key from your emergency kit. Changes that are not synced yet are lost." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle danach „Anmelden“ und „Passwort vergessen?“ und gib den Wiederherstellungsschlüssel von deinem Notfallblatt ein. Noch nicht synchronisierte Änderungen gehen verloren."
+          }
+        }
+      }
+    },
+    "The server doesn’t support this. It may need an update, or the address is wrong." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server unterstützt das nicht. Vielleicht braucht er ein Update, oder die Adresse ist falsch."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

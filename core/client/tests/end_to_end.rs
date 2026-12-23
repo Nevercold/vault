@@ -419,6 +419,10 @@ fn password_change_rotates_everything() {
     drop(client);
     assert!(Client::unlock(directory.path(), PASSWORD).is_err());
     assert!(Client::unlock(directory.path(), NEW_PASSWORD).is_ok());
+
+    // A forgotten password must not block the device.
+    Client::remove(directory.path()).unwrap();
+    assert!(!Client::exists(directory.path()).unwrap());
 }
 
 #[test]
@@ -440,6 +444,7 @@ fn quick_keys_unlock_until_the_password_changes() {
         Err(Error::InUse)
     ));
     assert!(matches!(reader.clear(), Err(Error::InUse)));
+    assert!(matches!(Client::remove(&path), Err(Error::InUse)));
     assert!(Client::read(&path, PASSWORD).is_ok());
     let wrong = |result: Result<Client, Error>| matches!(result, Err(Error::WrongPassword));
     assert!(wrong(Client::read(&path, NEW_PASSWORD)));
