@@ -56,7 +56,7 @@ impl Session {
         Ok(())
     }
 
-    fn require_fresh(&self) -> Result<(), Error> {
+    pub(crate) fn require_fresh(&self) -> Result<(), Error> {
         ensure(self.fresh, ErrorCode::FreshLoginRequired)
     }
 }

@@ -4,12 +4,12 @@ use std::sync::Arc;
 use vault_crypto::{KeyBundle, blob_hash};
 use vault_protocol as api;
 use vault_protocol::{ErrorCode, MAX_BLOB, MAX_FETCH};
-use vault_state::{Hash, Id, Role};
+use vault_state::{Genesis, Hash, Id, Role, Signed};
 
 use crate::client::now;
 use crate::store::Store;
 use crate::transport::{Transport, call};
-use crate::vault::{ABOUT, Change, LocalVault, Prepared, Received, own_grant, verify_new};
+use crate::vault::{ABOUT, Change, LocalVault, Prepared, Received, own_grant};
 use crate::{Client, Error, Person};
 
 const ATTEMPTS: usize = 5;
@@ -68,6 +68,7 @@ impl Client {
         self.take_pending()?;
         self.sync_account()?;
         let mut report = self.sync_vaults()?;
+        self.maintain_organizations()?;
         if self.state.offer_files {
             self.offer_files()?;
         }
@@ -108,10 +109,14 @@ impl Client {
         // Own vaults first. One of them contains the contacts that decide
         // whether the others are trusted.
         let mut foreign = Vec::new();
+        let mut in_organizations = Vec::new();
         for id in new {
             match self.pull(&id, None).and_then(|remote| {
-                let owner = verify_new(&id, &remote)?.genesis().owner;
-                if owner == self.fingerprint() {
+                let genesis = Genesis::verify(&Signed::decode(&remote.genesis.0)?, &id)?;
+                let owner = genesis.owner;
+                if genesis.organization.is_some() {
+                    in_organizations.push((id, genesis, remote));
+                } else if owner == self.fingerprint() {
                     self.open_vault(&id, &remote)?;
                 } else {
                     foreign.push((id, owner, remote));
@@ -124,24 +129,43 @@ impl Client {
             }
         }
 
-        // Then the home vault, which has the contacts and deleted vaults.
+        // Then the home vault, which has the contacts, organizations and
+        // deleted vaults.
         let home = self.home();
         let mut known: Vec<Hash> = self.vaults.keys().copied().collect();
         known.sort_by_key(|id| Some(*id) != home);
+        if home.is_none() {
+            self.sync_organizations(&mut report)?;
+        }
         for id in known {
             let result = if self.is_deleted(&id) {
                 self.finish_deletion(&id, offered.contains(&id))
             } else if offered.contains(&id) {
                 // Whoever has the old identity of the owner could still sign
                 // changes.
-                match self.vault(&id).map(|vault| *vault.owner()) {
-                    Ok(owner) if self.is_outdated(&owner) => Err(Error::ChangedIdentity),
+                match self.vault(&id).map(|vault| vault.owner().copied()) {
+                    Ok(Some(owner)) if self.is_outdated(&owner) => Err(Error::ChangedIdentity),
                     _ => self.sync_vault(&id),
                 }
             } else {
                 self.handle_missing(&id)
             };
             match result {
+                Ok(()) => {}
+                Err(Error::Network(e)) => return Err(Error::Network(e)),
+                Err(error) => report.problems.push((id, error)),
+            }
+            if Some(id) == home {
+                self.sync_organizations(&mut report)?;
+            }
+        }
+
+        for (id, genesis, remote) in in_organizations {
+            // Nobody can add the user to an organization they did not join.
+            if self.organization_of(&genesis).is_none() {
+                continue;
+            }
+            match self.open_vault(&id, &remote) {
                 Ok(()) => {}
                 Err(Error::Network(e)) => return Err(Error::Network(e)),
                 Err(error) => report.problems.push((id, error)),
@@ -160,7 +184,11 @@ impl Client {
         Ok(report)
     }
 
-    fn pull(&self, id: &Hash, vault: Option<&LocalVault>) -> Result<api::VaultState, Error> {
+    pub(crate) fn pull(
+        &self,
+        id: &Hash,
+        vault: Option<&LocalVault>,
+    ) -> Result<api::VaultState, Error> {
         self.call(&api::Pull {
             vault_id: (*id).into(),
             known: vault.map(|v| (*v.state.head()).into()),
@@ -173,7 +201,9 @@ impl Client {
             let token = self.state.token.as_ref();
             fetch_blobs(&*self.transport, token, &self.store, id, hashes)
         };
-        let vault = LocalVault::open(&self.store, &self.keys(), id, remote, fetch)?;
+        let genesis = Genesis::verify(&Signed::decode(&remote.genesis.0)?, id)?;
+        let organization = self.organization_of(&genesis);
+        let vault = LocalVault::open(&self.store, &self.keys(), id, remote, organization, fetch)?;
         // Replaces a share by a wrap that only depends on this account.
         if remote
             .grants
@@ -189,7 +219,7 @@ impl Client {
     fn store_own_key(&self, vault: &LocalVault) -> Result<(), Error> {
         let (epoch, key) = vault.key()?;
         let grant = own_grant(&self.account_key, &self.user_id(), vault.id(), epoch, key)?;
-        let mut push = vault.full_push(vec![grant])?;
+        let mut push = vault.full_push(&self.identity, vec![grant])?;
         push.blobs.clear();
         match self.send(vault.id(), push) {
             // Someone else was faster. The share stays usable until next time.
@@ -260,7 +290,7 @@ impl Client {
         let vault = self.vault(id)?;
         let (epoch, key) = vault.key()?;
         let grant = own_grant(&self.account_key, &self.user_id(), id, epoch, key)?;
-        let mut push = vault.full_push(vec![grant])?;
+        let mut push = vault.full_push(&self.identity, vec![grant])?;
         self.upload_missing(id, &mut push)?;
         self.send(id, push)
     }
@@ -387,7 +417,12 @@ impl Client {
 
     /// Deletes a vault for all its members.
     pub fn delete_vault(&mut self, id: &Hash) -> Result<(), Error> {
-        self.require_role(id, Role::Owner)?;
+        let vault = self.vault(id)?;
+        match &vault.organization {
+            None => self.require_role(id, Role::Owner)?,
+            Some(o) if o.current().owners_vault == *id => return Err(Error::NotPermitted),
+            Some(_) => self.require_role(id, Role::Manage)?,
+        }
         let home = self.home().ok_or(Error::NotFound)?;
         if *id == home {
             return Err(Error::HomeVault);
@@ -423,10 +458,17 @@ impl Client {
     /// everyone else it only becomes unavailable.
     fn handle_missing(&mut self, id: &Hash) -> Result<(), Error> {
         let vault = self.vault(id)?;
-        if vault.role(&self.fingerprint()) == Some(Role::Owner) {
+        // Someone else may have deleted a vault of an organization. It is only
+        // put back if the server may have lost it.
+        let role = vault.role(&self.fingerprint());
+        let restore = match &vault.organization {
+            None => role == Some(Role::Owner),
+            Some(_) => role == Some(Role::Manage) && self.state.offer_files,
+        };
+        if restore {
             let (epoch, key) = vault.key()?;
             let grant = own_grant(&self.account_key, &self.user_id(), id, epoch, key)?;
-            let mut request = vault.create_request(vec![grant.clone()])?;
+            let mut request = vault.create_request(&self.identity, vec![grant.clone()])?;
             // The server only takes blobs for vaults it knows.
             request.push.blobs.clear();
             self.call(&request)?;
@@ -461,6 +503,7 @@ impl Client {
                     .collect(),
                 state_number: self.chain.current().number,
                 emergency: self.state.emergency.version,
+                organizations: self.organization_heads(),
             },
         }
     }

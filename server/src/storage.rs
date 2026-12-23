@@ -1,8 +1,9 @@
 //! Limits how much each account can store.
 //!
-//! A vault counts for its owner, no matter who uploads something.
+//! A vault counts for its owner, no matter who uploads something. The members of
+//! an organization share the sum of their limits for its vaults.
 
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use vault_protocol::ErrorCode;
 use vault_state::{Hash, Id, Role};
 
@@ -22,18 +23,46 @@ struct Usage {
     total: u64,
 }
 
-fn usage(tx: &Transaction, owner: &Id) -> Result<Usage, Error> {
-    let owned = params![owner, Role::Owner as i64];
+/// Who a vault counts for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Payer {
+    User(Id),
+    Organization(Hash),
+}
+
+impl Payer {
+    fn limit(&self, tx: &Transaction, limit: u64) -> Result<u64, Error> {
+        let Payer::Organization(id) = self else {
+            return Ok(limit);
+        };
+        let members: i64 = tx.query_row(
+            "SELECT count(*) FROM org_members WHERE org_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        Ok(limit.saturating_mul(members as u64))
+    }
+}
+
+fn usage(tx: &Transaction, payer: &Payer) -> Result<Usage, Error> {
+    // Ids of users and organizations have different lengths.
+    let id = match payer {
+        Payer::User(id) => id.as_slice(),
+        Payer::Organization(id) => id.as_slice(),
+    };
+    let owned = params![id, Role::Owner as i64];
     let lists: i64 = tx.query_row(
         "SELECT COALESCE(SUM(length(item_list)), 0) FROM vaults
-         WHERE id IN (SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)",
+         WHERE org_id = ?1
+            OR id IN (SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)",
         owned,
         |row| row.get(0),
     )?;
     let (current, total): (i64, i64) = tx.query_row(
         "SELECT COALESCE(SUM(length(data)) FILTER (WHERE released_at IS NULL), 0),
                 COALESCE(SUM(length(data)), 0) FROM blobs
-         WHERE vault_id IN (SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)",
+         WHERE vault_id IN (SELECT id FROM vaults WHERE org_id = ?1
+            UNION SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)",
         owned,
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -43,33 +72,40 @@ fn usage(tx: &Transaction, owner: &Id) -> Result<Usage, Error> {
     })
 }
 
-pub(crate) fn owners(tx: &Transaction, vault_id: &Hash) -> Result<Vec<Id>, Error> {
-    let mut query = tx.prepare("SELECT user_id FROM members WHERE vault_id = ?1 AND role = ?2")?;
-    let rows = query.query_map(params![vault_id, Role::Owner as i64], |row| row.get(0))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+/// Fails if the vault does not exist.
+pub(crate) fn payer(tx: &Transaction, vault_id: &Hash) -> Result<Payer, Error> {
+    let found = tx
+        .query_row(
+            "SELECT org_id, user_id FROM vaults
+             LEFT JOIN members ON vault_id = id AND role = ?2 WHERE id = ?1",
+            params![vault_id, Role::Owner as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match found.ok_or(ErrorCode::NotFound)? {
+        (Some(organization), _) => Ok(Payer::Organization(organization)),
+        (None, Some(owner)) => Ok(Payer::User(owner)),
+        (None, None) => Err(Error::Internal("a vault has no owner".into())),
+    }
 }
 
-/// Runs `f` and fails if that brings one of the owners over the limit. What
+/// Runs `f` and fails if that brings the payer over the limit. What
 /// needs no more space than before is always possible, so that people can
 /// delete something. A limit of 0 turns this off.
 pub(crate) fn limited<T>(
     tx: &Transaction,
     limit: u64,
-    owners: &[Id],
+    payer: &Payer,
     f: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     if limit == 0 {
         return f();
     }
-    let measure = || {
-        let usages = owners.iter().map(|owner| usage(tx, owner));
-        usages.collect::<Result<Vec<_>, _>>()
-    };
-    let before = measure()?;
+    let before = usage(tx, payer)?;
     let result = f()?;
-    for (before, after) in before.into_iter().zip(measure()?) {
-        ensure(is_allowed(limit, before, after), ErrorCode::StorageFull)?;
-    }
+    let after = usage(tx, payer)?;
+    let limit = payer.limit(tx, limit)?;
+    ensure(is_allowed(limit, before, after), ErrorCode::StorageFull)?;
     Ok(result)
 }
 

@@ -31,6 +31,10 @@ pub enum Error {
     NotPermitted,
     #[error("the home vault cannot be shared or deleted")]
     HomeVault,
+    #[error("this is not a complete invitation link")]
+    InvalidLink,
+    #[error("the invitation is for an account on another server")]
+    OtherServer,
     #[error("the identity of this person has not been verified")]
     UnverifiedContact,
     #[error("the identity of this person has changed")]

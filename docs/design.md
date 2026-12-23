@@ -167,17 +167,17 @@ When a member is removed, the client creates a new `vault_key`, re-encrypts all 
 
 ## Organizations
 
-- The owner's client creates an Ed25519 root key. Members pin it when they join. Its fingerprint travels in the URL fragment of the invitation link, which the organization distributes through its own channels and never through the server's SMTP.
-- The root key signs admin certificates and the organization recovery key. Admins sign member certificates.
+- The owner's client creates an Ed25519 root key. All members, their roles and the settings are in a chain of signed states that starts with this key. Members pin a state when they join. Its hash travels in the URL fragment of the invitation link, which the organization distributes through its own channels and never through the server's SMTP.
+- The root key signs states that change admins, owners, settings or the organization recovery key. Admins sign states that add or remove ordinary members. A removal is a state like any other, so there is no revocation list that a server could withhold.
 - Only owners hold the private root key and the private recovery key. Admins hold the keys of the vaults assigned to them.
 - A member's `account_key` is never wrapped for an organization key. Organization recovery covers organization vaults only.
 - Policies such as password strength, mandatory 2FA and export restrictions are enforced by clients. The server checks what it can.
 
 ### When admins or owners leave
 
-For an admin, their certificate is revoked, the member certificates they issued are replaced, and every vault they had access to gets a new key. For an owner, the root key, the organization recovery key and the keys of all organization vaults are replaced as well.
+For an admin, a new state without them is signed, and every vault they had access to gets a new key and a new member list. For an owner, the root key, the organization recovery key and the keys of all organization vaults are replaced as well.
 
-A signature by the old root key is not enough to introduce a new one, because a former owner could make it too. Clients accept a new root key automatically only if the old root key and more than half of the owners in the last known member list signed the transition. Otherwise members compare the new fingerprint through another channel. A client that sees two different successors pauses all sharing in the organization.
+A signature by the old root key is not enough to introduce a new one, because a former owner could make it too. Clients accept a new root key automatically only if the old root key and more than half of the owners in the last known state signed the transition. Otherwise members compare the new fingerprint through another channel. A client that sees two different successors pauses all sharing in the organization.
 
 If all owners are lost, the root key is gone. The app recommends at least two owners and warns while there is only one.
 
@@ -193,7 +193,7 @@ An identity provider proves who someone is. It cannot supply the `account_key`. 
 
 In the trusted-device mode, each device has its own device password with the same requirements as a master password. Sensitive actions need the recovery key, or a fresh SSO login plus confirmation on a second device.
 
-To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it issues a member certificate. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
+To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it signs a state with the new member. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
 
 SCIM only creates pending memberships. An optional confirmation service, off by default, can issue plain member certificates after checking the SSO binding. It never receives vault keys and runs on a different host than the server. Wrapping vault keys is always done by an admin's client.
 

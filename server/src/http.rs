@@ -16,7 +16,8 @@ use vault_protocol::{Call, ErrorCode};
 
 use crate::accounts::{self, Session};
 use crate::app::ensure;
-use crate::{App, Error, emergency, storage, vaults};
+use crate::storage::Payer;
+use crate::{App, Error, emergency, organizations, storage, vaults};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
@@ -72,14 +73,18 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::FindUser>(r, |_, tx, _, c| accounts::find(tx, c));
     r = private::<api::ListVaults>(r, |_, tx, s, _| vaults::list(tx, &s.user_id));
     r = private::<api::CreateVault>(r, |app, tx, s, c| {
-        storage::limited(tx, app.config.storage_limit, &[s.user_id], || {
+        let payer = match vaults::organization_id(&c)? {
+            Some(id) => Payer::Organization(id),
+            None => Payer::User(s.user_id),
+        };
+        storage::limited(tx, app.config.storage_limit, &payer, || {
             vaults::create(tx, &s.user_id, c, None)
         })
     });
     r = private::<api::Pull>(r, |_, tx, s, c| vaults::pull(tx, &s.user_id, c));
     r = private::<api::PushVault>(r, |app, tx, s, c| {
-        let owners = storage::owners(tx, &c.vault_id.0)?;
-        storage::limited(tx, app.config.storage_limit, &owners, || {
+        let payer = storage::payer(tx, &c.vault_id.0)?;
+        storage::limited(tx, app.config.storage_limit, &payer, || {
             vaults::push(tx, &s.user_id, c)
         })
     });
@@ -88,8 +93,8 @@ pub fn router(app: Arc<App>) -> Router {
 
     r = private::<api::FindMissingBlobs>(r, |_, tx, s, c| vaults::missing(tx, &s.user_id, c));
     r = private::<api::UploadBlobs>(r, |app, tx, s, c| {
-        let owners = storage::owners(tx, &c.vault_id.0)?;
-        storage::limited(tx, app.config.storage_limit, &owners, || {
+        let payer = storage::payer(tx, &c.vault_id.0)?;
+        storage::limited(tx, app.config.storage_limit, &payer, || {
             vaults::upload(tx, &s.user_id, c)
         })
     });
@@ -100,6 +105,32 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::DeleteEmergency>(r, |_, tx, s, c| emergency::delete(tx, s, c));
     r = private::<api::RequestEmergency>(r, |_, tx, s, c| emergency::request(tx, s, c));
     r = private::<api::RefuseEmergency>(r, |_, tx, s, c| emergency::refuse(tx, s, c));
+
+    r = private::<api::ListOrganizations>(r, |_, tx, s, _| organizations::list(tx, &s.user_id));
+    r = private::<api::GetOrganization>(r, |_, tx, s, c| organizations::get(tx, &s.user_id, c));
+    r = private::<api::CreateOrganization>(r, |app, tx, s, c| {
+        let payer = Payer::Organization(c.org_id.0);
+        storage::limited(tx, app.config.storage_limit, &payer, || {
+            organizations::create(tx, &s.user_id, c)
+        })
+    });
+    r = private::<api::UpdateOrganization>(r, |app, tx, s, c| {
+        let payer = Payer::Organization(c.org_id.0);
+        if c.pushes.is_empty() {
+            return organizations::update(tx, &s.user_id, c);
+        }
+        storage::limited(tx, app.config.storage_limit, &payer, || {
+            organizations::update(tx, &s.user_id, c)
+        })
+    });
+    r = private::<api::DeleteOrganization>(r, |_, tx, s, c| organizations::delete(tx, s, c));
+    r = private::<api::ApproveRoot>(r, |_, tx, s, c| organizations::approve(tx, &s.user_id, c));
+    r = private::<api::ListOrgVaults>(r, |_, tx, s, c| organizations::recovery(tx, &s.user_id, c));
+    r = private::<api::CreateInvitation>(r, |_, tx, s, c| organizations::invite(tx, &s.user_id, c));
+    r = private::<api::DeleteInvitation>(r, |_, tx, s, c| {
+        organizations::delete_invitation(tx, &s.user_id, &c.org_id.0, &c.invitation_id.0)
+    });
+    r = private::<api::JoinOrganization>(r, |_, tx, s, c| organizations::join(tx, &s.user_id, c));
 
     r.layer(DefaultBodyLimit::max(api::MAX_BODY))
         .with_state(app)
@@ -193,7 +224,12 @@ async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
     Json(api::Info {
         version: env!("CARGO_PKG_VERSION").into(),
         api: vec![1],
-        capabilities: vec!["sharing".into(), "pairing".into(), "emergency".into()],
+        capabilities: vec![
+            "sharing".into(),
+            "pairing".into(),
+            "emergency".into(),
+            "organizations".into(),
+        ],
         registration: app.config.registration,
     })
 }
@@ -242,6 +278,9 @@ async fn wait_for_changes(
     let token = token(&headers)?;
     let mut known = parse::<api::WaitForChanges>(&body)?;
     known.vaults.sort_by_key(|head| head.vault_id);
+    if let Some(organizations) = &mut known.organizations {
+        organizations.sort_by_key(|head| head.org_id);
+    }
     let known = Arc::new(known);
     let mut changes = app.subscribe();
     let deadline = tokio::time::Instant::now() + POLL;
@@ -251,10 +290,19 @@ async fn wait_for_changes(
         let Json(changed) = blocking(app.clone(), move |app| {
             app.transaction(|tx| {
                 let session = Session::find(tx, &token)?;
+                let organizations = if known.organizations.is_some() {
+                    organizations::list(tx, &session.user_id)?.organizations
+                } else {
+                    Vec::new()
+                };
                 Ok(vaults::list(tx, &session.user_id)?.vaults != known.vaults
                     || accounts::latest_state_number(tx, &session.user_id)? != known.state_number
                     || known.emergency.is_some()
-                        && emergency::list(tx, &session.user_id)?.version != known.emergency)
+                        && emergency::list(tx, &session.user_id)?.version != known.emergency
+                    || known
+                        .organizations
+                        .as_ref()
+                        .is_some_and(|o| *o != organizations))
             })
         })
         .await?;

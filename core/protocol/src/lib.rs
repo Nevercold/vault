@@ -57,6 +57,16 @@ calls! {
     DeleteEmergency => Empty, "emergency/delete";
     RequestEmergency => Empty, "emergency/request";
     RefuseEmergency => Empty, "emergency/refuse";
+    ListOrganizations => Organizations, "organization/list";
+    GetOrganization => Organization, "organization/get";
+    CreateOrganization => Empty, "organization/create";
+    UpdateOrganization => Empty, "organization/update";
+    DeleteOrganization => Empty, "organization/delete";
+    ApproveRoot => Empty, "organization/approve";
+    ListOrgVaults => OrgVaults, "organization/vaults";
+    CreateInvitation => Empty, "organization/invitations/create";
+    DeleteInvitation => Empty, "organization/invitations/delete";
+    JoinOrganization => Empty, "organization/join";
     OpenPairing => Empty, "pairing/open";
     SendPairing => Empty, "pairing/send";
     ReceivePairing => PairingMessage, "pairing/receive";
@@ -309,6 +319,10 @@ pub struct Push {
     /// Blobs that the new item list no longer refers to.
     pub released: Vec<Hash>,
     pub grants: Vec<Grant>,
+    /// The `vault_key` for the recovery key of the organization. Needed for its
+    /// vaults whenever the key is new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<Bytes>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +426,9 @@ pub struct WaitForChanges {
     /// From the last [`Emergency`].
     #[serde(default)]
     pub emergency: Option<Hash>,
+    /// From the last [`Organizations`].
+    #[serde(default)]
+    pub organizations: Option<Vec<OrgHead>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -465,6 +482,132 @@ pub struct RequestEmergency {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefuseEmergency {
     pub contact_id: Id,
+}
+
+// Organizations
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListOrganizations {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgHead {
+    pub org_id: Hash,
+    /// Changes with anything in [`Organization`].
+    pub version: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Organizations {
+    pub organizations: Vec<OrgHead>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetOrganization {
+    pub org_id: Hash,
+    /// Number of the newest state the client verified, or 0.
+    pub known: u64,
+    /// Lets people who are not members yet see the states.
+    pub invitation: Option<Id>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Organization {
+    pub genesis: Bytes,
+    pub states: Vec<Bytes>,
+    /// Approvals of new root keys.
+    pub approvals: Vec<Bytes>,
+    /// For owners, a state with a new root key that is not published yet.
+    pub proposal: Option<Bytes>,
+    /// For admins and owners, all members.
+    pub users: Vec<User>,
+    /// Invitations created by the user.
+    pub invitations: Vec<OrgInvitation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgInvitation {
+    pub invitation_id: Id,
+    /// In seconds since 1970.
+    pub expires_at: u64,
+    pub request: Option<JoinRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinRequest {
+    pub user: User,
+    pub code: Hash,
+}
+
+/// Creates an organization with its first vaults. Owners also use this to put
+/// it back on a server that was restored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateOrganization {
+    pub org_id: Hash,
+    pub genesis: Bytes,
+    pub states: Vec<Bytes>,
+    pub approvals: Vec<Bytes>,
+    pub vaults: Vec<CreateVault>,
+}
+
+/// Adds states and changes vaults in one transaction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateOrganization {
+    pub org_id: Hash,
+    pub states: Vec<Bytes>,
+    pub approvals: Vec<Bytes>,
+    pub pushes: Vec<PushVault>,
+    /// The invitation of the person who was added.
+    pub used_invitation: Option<Id>,
+}
+
+/// Also deletes all vaults of the organization.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteOrganization {
+    pub org_id: Hash,
+}
+
+/// Proposes or approves a state with a new root key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApproveRoot {
+    pub org_id: Hash,
+    pub state: Bytes,
+    pub approval: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListOrgVaults {
+    pub org_id: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgVaults {
+    pub vaults: Vec<OrgVault>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgVault {
+    pub vault_id: Hash,
+    pub recovery: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateInvitation {
+    pub org_id: Hash,
+    pub invitation_id: Id,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteInvitation {
+    pub org_id: Hash,
+    pub invitation_id: Id,
+}
+
+/// Asks the admin who created the invitation to add the user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinOrganization {
+    pub org_id: Hash,
+    pub invitation_id: Id,
+    pub code: Hash,
 }
 
 // Setting up a device from another one

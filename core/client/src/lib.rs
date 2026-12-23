@@ -12,6 +12,7 @@ mod generate;
 mod identity;
 mod kit;
 mod matching;
+mod organizations;
 mod pairing;
 mod passkey;
 mod rules;
@@ -28,6 +29,10 @@ pub use error::Error;
 pub use generate::{Characters, generate_passphrase, generate_password};
 pub use kit::{Kit, check_password};
 pub use matching::{UrlRule, url_matches};
+pub use organizations::{
+    OpenInvitation, OrgPerson, OrgRequest, OrgVaultInfo, OrganizationInfo, OrganizationPreview,
+    PendingOrganization, is_record,
+};
 pub use pairing::{DeviceOffer, DeviceRequest};
 pub use passkey::{NewLogin, Target};
 pub use rules::{Suggestions, suggest_passwords};
@@ -38,4 +43,4 @@ pub use vault_crypto::{QuickKey, RecoveryKey, SecretKey};
 pub use vault_model::{Assertion, Attachment, Item, Passkey};
 pub use vault_protocol::{ErrorCode, Info, RegistrationMode};
 pub use vault_state::cbor::Value;
-pub use vault_state::{Hash, Id, Role};
+pub use vault_state::{Hash, Id, OrgRole, Role};

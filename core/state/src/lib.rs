@@ -16,6 +16,8 @@ pub use account::{AccountChain, AccountState, Device};
 pub use error::Error;
 pub use manifest::Manifest;
 pub use members::{Genesis, Member, MemberList, Role};
-pub use organization::{OrgGenesis, OrgMember, OrgRole, OrgState, Organization, root_approval};
+pub use organization::{
+    OrgGenesis, OrgMember, OrgRole, OrgState, Organization, root_approval, verify_approval,
+};
 pub use signed::{Hash, Id, Kind, Signed, fingerprint, hash};
 pub use vault::{Outcome, Vault};

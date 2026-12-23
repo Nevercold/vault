@@ -21,6 +21,7 @@ pub enum Kind {
     OrgGenesis,
     OrgState,
     OrgRootApproval,
+    OrgRecovery,
 }
 
 impl Kind {
@@ -37,6 +38,7 @@ impl Kind {
             Kind::OrgGenesis => "org-genesis",
             Kind::OrgState => "org-state",
             Kind::OrgRootApproval => "org-root-approval",
+            Kind::OrgRecovery => "org-recovery",
         }
     }
 }

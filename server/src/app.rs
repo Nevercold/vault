@@ -92,6 +92,7 @@ impl App {
         self.transaction(|tx| {
             tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
             tx.execute("DELETE FROM invites WHERE expires_at < ?1", [now])?;
+            tx.execute("DELETE FROM org_invites WHERE expires_at < ?1", [now])?;
             tx.execute(
                 "DELETE FROM blobs WHERE released_at < ?1",
                 [now - RETENTION],

@@ -249,7 +249,8 @@ impl Client {
         let states = vec![identity.sign(Kind::AccountState, state.encode())];
         let chain = AccountChain::open(&user_id, &identity.fingerprint(), &states)?;
         let states: Vec<api::Bytes> = states.iter().map(|s| s.encode().into()).collect();
-        let (home, create_home) = LocalVault::create(&keys)?;
+        let (home, create_home) =
+            LocalVault::create(&keys, LocalVault::genesis(&keys, None)?, None)?;
         call(
             &*transport,
             None,
@@ -290,8 +291,10 @@ impl Client {
                 vaults: BTreeMap::new(),
                 emergency: api::Emergency::default(),
                 offer_files: false,
+                organizations: BTreeMap::new(),
             },
             vaults: BTreeMap::from([(home_id, home)]),
+            organizations: BTreeMap::new(),
             clock: ClockSource::new(device_id),
         };
         client.describe_vault(&home_id, HOME, true)?;
@@ -388,8 +391,10 @@ impl Client {
                 vaults: BTreeMap::new(),
                 emergency: api::Emergency::default(),
                 offer_files: false,
+                organizations: BTreeMap::new(),
             },
             vaults: BTreeMap::new(),
+            organizations: BTreeMap::new(),
             clock: ClockSource::new(device_id),
         };
         let mut next = client.next_state();
@@ -599,7 +604,7 @@ impl Client {
     ) -> Result<api::PushVault, Error> {
         let (epoch, key) = vault.key()?;
         let grant = own_grant(account_key, &self.user_id(), vault.id(), epoch, key)?;
-        let mut push = vault.full_push(vec![grant])?;
+        let mut push = vault.full_push(&self.identity, vec![grant])?;
         push.headers.clear();
         push.lists.clear();
         push.blobs.clear();
@@ -711,6 +716,7 @@ impl Client {
             let change = Change {
                 members: None,
                 new_key: true,
+                root: None,
             };
             let prepared = vault.prepare(&self.store, &self.identity, change, now())?;
             let mut grants = vault.shares(&self.identity, &prepared, &self.member_keys(id)?)?;

@@ -10,6 +10,7 @@ use vault_state::cbor::Value;
 use vault_state::{AccountChain, Hash, Id, MemberList, Role};
 use zeroize::Zeroizing;
 
+use crate::organizations::{Org, is_record};
 use crate::store::{Profile, State, Store};
 use crate::transport::{Http, Transport, call};
 use crate::vault::{ABOUT, Keys, LocalVault};
@@ -28,6 +29,7 @@ pub struct Client {
     pub(crate) chain: AccountChain,
     pub(crate) state: State,
     pub(crate) vaults: BTreeMap<Hash, LocalVault>,
+    pub(crate) organizations: BTreeMap<Hash, Org>,
     pub(crate) clock: ClockSource,
 }
 
@@ -38,6 +40,9 @@ pub struct VaultInfo {
     pub role: Role,
     /// Private vault with the user's contacts. It cannot be shared.
     pub home: bool,
+    pub organization: Option<Hash>,
+    /// Holds the keys of the organization. Its members are the owners.
+    pub owners_vault: bool,
     pub members: MemberList,
     /// False if the server no longer offers the vault. Its contents are kept.
     pub available: bool,
@@ -135,6 +140,7 @@ impl Client {
         let mut client = Client {
             clock: ClockSource::new(profile.device_id.0),
             vaults: BTreeMap::new(),
+            organizations: BTreeMap::new(),
             store,
             transport,
             profile,
@@ -143,8 +149,12 @@ impl Client {
             chain,
             state,
         };
+        for (id, data) in &client.state.organizations {
+            client.organizations.insert(id.0, Org::load(&id.0, data)?);
+        }
         for (id, data) in &client.state.vaults {
-            let vault = LocalVault::load(&client.store, &id.0, data)?;
+            let mut vault = LocalVault::load(&client.store, &id.0, data)?;
+            vault.organization = client.organization_of(vault.state.genesis());
             client.vaults.insert(id.0, vault);
         }
         client.observe_items();
@@ -240,6 +250,11 @@ impl Client {
             .iter()
             .map(|(id, vault)| ((*id).into(), vault.data()))
             .collect();
+        self.state.organizations = self
+            .organizations
+            .iter()
+            .map(|(id, org)| ((*id).into(), org.data.clone()))
+            .collect();
         let state =
             Zeroizing::new(serde_json::to_vec(&self.state).map_err(|_| Error::DamagedStorage)?);
         self.profile.state = self.account_key.seal_local(&self.user_id(), &state)?.into();
@@ -261,7 +276,7 @@ impl Client {
     }
 
     pub(crate) fn is_home(&self, vault: &LocalVault) -> bool {
-        *vault.owner() == self.fingerprint()
+        vault.owner() == Some(&self.fingerprint())
             && vault.state.members().members.len() == 1
             && vault
                 .item(&ABOUT)
@@ -288,6 +303,11 @@ impl Client {
                     .to_owned(),
                 role: vault.role(&own).unwrap_or(Role::Read),
                 home: self.is_home(vault),
+                organization: vault.state.genesis().organization,
+                owners_vault: vault
+                    .organization
+                    .as_ref()
+                    .is_some_and(|o| o.current().owners_vault == *id),
                 members: vault.state.members().clone(),
                 available: vault.available,
                 has_changes: vault.has_changes(),
@@ -296,7 +316,8 @@ impl Client {
     }
 
     pub fn create_vault(&mut self, name: &str) -> Result<Hash, Error> {
-        let (vault, request) = LocalVault::create(&self.keys())?;
+        let (vault, request) =
+            LocalVault::create(&self.keys(), LocalVault::genesis(&self.keys(), None)?, None)?;
         let id = *vault.id();
         self.call(&request)?;
         self.vaults.insert(id, vault);
@@ -333,9 +354,7 @@ impl Client {
         Ok(self
             .vault(vault)?
             .items()
-            .filter(|(_, item, deleted_at)| {
-                deleted_at.is_none() && !matches!(item.text("type"), Some("vault" | "contact"))
-            })
+            .filter(|(_, item, deleted_at)| deleted_at.is_none() && !is_record(item))
             .map(|(id, item, _)| (id, item)))
     }
 

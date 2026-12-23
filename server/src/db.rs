@@ -100,6 +100,49 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX emergency_by_vault ON emergency_vaults (vault_id);
 ",
+    "
+    CREATE TABLE orgs (id BLOB PRIMARY KEY, genesis BLOB NOT NULL) STRICT;
+    CREATE TABLE org_states (
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (org_id, number)
+    ) STRICT;
+    CREATE TABLE org_members (
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        user_id BLOB NOT NULL,
+        role INTEGER NOT NULL,
+        PRIMARY KEY (org_id, user_id)
+    ) STRICT;
+    CREATE INDEX org_members_by_user ON org_members (user_id);
+    CREATE TABLE org_approvals (
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        state BLOB NOT NULL,
+        signer BLOB NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (org_id, state, signer)
+    ) STRICT;
+    CREATE TABLE org_proposals (
+        org_id BLOB PRIMARY KEY REFERENCES orgs (id) ON DELETE CASCADE,
+        data BLOB NOT NULL
+    ) STRICT;
+    CREATE TABLE org_invites (
+        id BLOB PRIMARY KEY,
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        created_by BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL,
+        requested_by BLOB REFERENCES users (id) ON DELETE CASCADE,
+        code BLOB
+    ) STRICT;
+    CREATE INDEX org_invites_by_org ON org_invites (org_id, created_by);
+    ALTER TABLE vaults ADD COLUMN org_id BLOB REFERENCES orgs (id) ON DELETE CASCADE;
+    CREATE INDEX vaults_by_org ON vaults (org_id);
+    CREATE TABLE vault_recovery (
+        vault_id BLOB PRIMARY KEY REFERENCES vaults (id) ON DELETE CASCADE,
+        key_epoch INTEGER NOT NULL,
+        data BLOB NOT NULL
+    ) STRICT;
+",
 ];
 
 pub struct Database(pub(crate) Connection);

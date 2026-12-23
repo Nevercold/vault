@@ -94,7 +94,7 @@ impl Client {
         // The home vault comes last, because it refers to the others.
         let home = self.home().ok_or(Error::NotFound)?;
         let own = self.fingerprint();
-        let owned = self.vaults.iter().filter(|(_, v)| *v.owner() == own);
+        let owned = self.vaults.iter().filter(|(_, v)| v.owner() == Some(&own));
         let mut owned: Vec<Hash> = owned.map(|(id, _)| *id).collect();
         owned.sort_by_key(|id| *id == home);
         let heads = self.call(&api::ListVaults {})?.vaults;
@@ -154,15 +154,22 @@ impl Client {
         let bundles = self.contact_keys(id)?;
         let members: Vec<Member> = bundles.iter().map(|(member, _)| member.clone()).collect();
         let old = self.vault(id)?.clone();
-        let (mut vault, grant) = LocalVault::create_with(keys, &members, |new_id, key| {
-            let mut list = ItemList::default();
-            for (item_id, item, deleted_at) in old.items() {
-                let copy = self.copy_item((id, item_id, item), new_id, replaced)?;
-                let entry = seal_item(&self.store, key, *new_id, *item_id, &copy, 1, deleted_at)?;
-                list.entries.insert(*item_id, entry);
-            }
-            Ok(list)
-        })?;
+        let (mut vault, grant) = LocalVault::create_with(
+            keys,
+            LocalVault::genesis(keys, None)?,
+            None,
+            &members,
+            |new_id, key| {
+                let mut list = ItemList::default();
+                for (item_id, item, deleted_at) in old.items() {
+                    let copy = self.copy_item((id, item_id, item), new_id, replaced)?;
+                    let entry =
+                        seal_item(&self.store, key, *new_id, *item_id, &copy, 1, deleted_at)?;
+                    list.entries.insert(*item_id, entry);
+                }
+                Ok(list)
+            },
+        )?;
         vault.read_items(&self.store);
 
         let mut grants = vec![grant];
@@ -171,7 +178,7 @@ impl Client {
             let share = share_grant(keys.identity, member, bundle, vault.id(), epoch, key)?;
             grants.push(share);
         }
-        let mut new = vault.create_request(grants)?;
+        let mut new = vault.create_request(keys.identity, grants)?;
         self.upload_missing(id, &mut new.push)?;
         let request = api::ReplaceVault {
             old: head.clone(),

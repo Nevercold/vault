@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
-use vault_crypto::{AccountKey, Identity, ItemRef, KeyBundle, SealedItem, Share, VaultKey};
+use vault_crypto::{
+    AccountKey, Identity, ItemRef, KeyBundle, OrgKeys, OrgRecovery, SealedItem, Share, VaultKey,
+};
 use vault_model::{Entry, Item, ItemList, Resolution, resolve};
 use vault_protocol as api;
 use vault_state::cbor::Value;
 use vault_state::{
-    Genesis, Hash, Id, Kind, Manifest, Member, MemberList, Outcome, Role, Signed, Vault, hash,
+    Genesis, Hash, Id, Kind, Manifest, Member, MemberList, OrgRole, Organization, Outcome, Role,
+    Signed, Vault, hash,
 };
 
 use crate::Error;
@@ -35,6 +39,8 @@ pub(crate) struct LocalVault {
     /// items of both lists.
     files: BTreeMap<Hash, Vec<Hash>>,
     pub available: bool,
+    /// Newest known state of the organization the vault belongs to.
+    pub organization: Option<Arc<Organization>>,
 }
 
 /// A signed change that becomes local state once the server has accepted it.
@@ -51,6 +57,7 @@ pub(crate) struct Prepared {
     released: Vec<api::Hash>,
     /// Blobs that the server may not have yet.
     blobs: Vec<Hash>,
+    recovery: Option<api::Bytes>,
 }
 
 /// Another history of the vault that is merged into ours.
@@ -66,9 +73,11 @@ struct Other {
 pub(crate) struct Change {
     pub members: Option<Vec<Member>>,
     pub new_key: bool,
+    /// Signs the new list if the user does not manage the vault yet.
+    pub root: Option<OrgKeys>,
 }
 
-fn decode_all(items: &[api::Bytes]) -> Result<Vec<Signed>, Error> {
+pub(crate) fn decode_all(items: &[api::Bytes]) -> Result<Vec<Signed>, Error> {
     items.iter().map(|s| Ok(Signed::decode(&s.0)?)).collect()
 }
 
@@ -196,10 +205,25 @@ pub(crate) struct Keys<'a> {
 }
 
 impl LocalVault {
+    /// First record of a new vault, optionally in an organization.
+    pub fn genesis(keys: &Keys, organization: Option<Hash>) -> Result<Genesis, Error> {
+        Ok(Genesis {
+            random: vault_crypto::random()?,
+            owner: keys.identity.fingerprint(),
+            organization,
+        })
+    }
+
     /// Creates an empty vault and the request that publishes it.
-    pub fn create(keys: &Keys) -> Result<(LocalVault, api::CreateVault), Error> {
-        let (vault, grant) = Self::create_with(keys, &[], |_, _| Ok(ItemList::default()))?;
-        let request = vault.create_request(vec![grant])?;
+    pub fn create(
+        keys: &Keys,
+        genesis: Genesis,
+        organization: Option<Arc<Organization>>,
+    ) -> Result<(LocalVault, api::CreateVault), Error> {
+        let (vault, grant) = Self::create_with(keys, genesis, organization, &[], |_, _| {
+            Ok(ItemList::default())
+        })?;
+        let request = vault.create_request(keys.identity, vec![grant])?;
         Ok((vault, request))
     }
 
@@ -207,15 +231,12 @@ impl LocalVault {
     /// Returns the user's own grant.
     pub fn create_with(
         keys: &Keys,
+        genesis: Genesis,
+        organization: Option<Arc<Organization>>,
         others: &[Member],
         fill: impl FnOnce(&Hash, &VaultKey) -> Result<ItemList, Error>,
     ) -> Result<(LocalVault, api::Grant), Error> {
-        let owner = keys.identity.fingerprint();
-        let genesis = Genesis {
-            random: vault_crypto::random()?,
-            owner,
-            organization: None,
-        };
+        let owner = genesis.owner;
         let vault_id = genesis.vault_id();
         let genesis = keys.identity.sign(Kind::VaultGenesis, genesis.encode());
         let mut members = MemberList {
@@ -223,12 +244,16 @@ impl LocalVault {
             number: 1,
             previous: None,
             members: others.to_vec(),
-            organization: None,
+            organization: newest(organization.as_deref()),
         };
         members.members.push(Member {
             user_id: *keys.user_id,
             fingerprint: owner,
-            role: Role::Owner,
+            role: if organization.is_some() {
+                Role::Manage
+            } else {
+                Role::Owner
+            },
         });
         members.members.sort_by_key(|m| m.user_id);
         let key = VaultKey::generate()?;
@@ -251,7 +276,7 @@ impl LocalVault {
             std::slice::from_ref(&list),
             &manifest,
             &[],
-            None,
+            organization.as_deref(),
         )?;
         let grant = own_grant(keys.account_key, keys.user_id, &vault_id, 1, &key)?;
         let vault = LocalVault {
@@ -266,16 +291,21 @@ impl LocalVault {
             items: BTreeMap::new(),
             files: BTreeMap::new(),
             available: true,
+            organization,
         };
         Ok((vault, grant))
     }
 
     /// Publishes the vault on a server that does not know it.
-    pub fn create_request(&self, grants: Vec<api::Grant>) -> Result<api::CreateVault, Error> {
+    pub fn create_request(
+        &self,
+        identity: &Identity,
+        grants: Vec<api::Grant>,
+    ) -> Result<api::CreateVault, Error> {
         Ok(api::CreateVault {
             vault_id: (*self.id()).into(),
             genesis: self.genesis.clone(),
-            push: self.full_push(grants)?,
+            push: self.full_push(identity, grants)?,
         })
     }
 
@@ -286,8 +316,15 @@ impl LocalVault {
         keys: &Keys,
         vault_id: &Hash,
         remote: &api::VaultState,
+        organization: Option<Arc<Organization>>,
         fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
     ) -> Result<LocalVault, Error> {
+        let own = keys.identity.fingerprint();
+        let current = organization.clone();
+        let is_manager = move |list: &MemberList| {
+            list.role_of(&own) == Some(Role::Manage)
+                && current.is_some_and(|o| o.current().role_of(&own) >= Some(OrgRole::Admin))
+        };
         let find_key = |epoch: u64, members: &MemberList| {
             key_from_grants(
                 &remote.grants,
@@ -298,7 +335,15 @@ impl LocalVault {
                 members,
             )
         };
-        Self::open_with(store, vault_id, remote, find_key, fetch)
+        Self::open_with(
+            store,
+            vault_id,
+            remote,
+            organization,
+            is_manager,
+            find_key,
+            fetch,
+        )
     }
 
     /// Like [`Self::open`], with a function that returns the key of an epoch.
@@ -306,10 +351,12 @@ impl LocalVault {
         store: &Store,
         vault_id: &Hash,
         remote: &api::VaultState,
+        organization: Option<Arc<Organization>>,
+        may_confirm: impl FnOnce(&MemberList) -> bool,
         find_key: impl FnOnce(u64, &MemberList) -> Result<VaultKey, Error>,
         fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
     ) -> Result<LocalVault, Error> {
-        let state = verify_new(vault_id, remote)?;
+        let state = verify_new(vault_id, remote, organization.as_deref(), may_confirm)?;
         let manifest = state.manifest().ok_or(Error::Response)?;
         let (epoch, seq, root) = (manifest.key_epoch, manifest.seq, manifest.items_root);
         let key = find_key(epoch, state.members())?;
@@ -327,6 +374,7 @@ impl LocalVault {
             items: BTreeMap::new(),
             files: BTreeMap::new(),
             available: true,
+            organization,
         };
         vault.read_items(store);
         Ok(vault)
@@ -363,6 +411,7 @@ impl LocalVault {
             items: BTreeMap::new(),
             files: BTreeMap::new(),
             available: data.available,
+            organization: None,
             state,
             keys,
         };
@@ -430,8 +479,46 @@ impl LocalVault {
         &self.state.members().vault_id
     }
 
-    pub fn owner(&self) -> &Hash {
-        &self.state.genesis().owner
+    /// `None` for vaults of an organization.
+    pub fn owner(&self) -> Option<&Hash> {
+        let genesis = self.state.genesis();
+        genesis.organization.is_none().then_some(&genesis.owner)
+    }
+
+    /// Who signed the newest member list.
+    pub fn list_signer(&self) -> Result<Hash, Error> {
+        let list = self.lists.last().ok_or(Error::DamagedStorage)?;
+        Ok(Signed::decode(&list.0)?.verify(Kind::MemberList)?.1)
+    }
+
+    /// The organization when the newest list was signed. People who have left
+    /// since then may have made the last changes. Managers take those over and
+    /// then sign a new list, so that this does not work any longer.
+    fn earlier_organization(&self, own: &Hash) -> Option<Organization> {
+        let organization = self.organization.as_ref()?;
+        let (number, _) = self.state.members().organization?;
+        let manages = self.role(own) == Some(Role::Manage)
+            && organization.current().role_of(own) >= Some(OrgRole::Admin);
+        organization.until(number).filter(|_| manages)
+    }
+
+    /// The current key for the recovery key of the organization.
+    fn recovery(
+        &self,
+        identity: &Identity,
+        (epoch, key): (u64, &VaultKey),
+    ) -> Result<Option<api::Bytes>, Error> {
+        let Some(organization) = &self.organization else {
+            return Ok(None);
+        };
+        let state = organization.current();
+        let recovery = OrgRecovery {
+            org_id: state.org_id,
+            vault_id: *self.id(),
+            key_epoch: epoch,
+        };
+        let signed = recovery.seal(identity, &state.recovery_key, key)?;
+        Ok(Some(signed.encode().into()))
     }
 
     fn head(&self) -> Result<&Manifest, Error> {
@@ -516,7 +603,17 @@ impl LocalVault {
         let headers = payloads(&remote.headers);
         let lists = decode_all(&remote.lists)?;
         let mut state = self.state.clone();
-        let outcome = state.accept(&signed, &headers, &lists, None)?;
+        let mut accept = |organization: Option<&Organization>| {
+            state.accept(&signed, &headers, &lists, organization)
+        };
+        let own = keys.identity.fingerprint();
+        let outcome = match accept(self.organization.as_deref()) {
+            Err(vault_state::Error::Unconfirmed) => match self.earlier_organization(&own) {
+                Some(earlier) => accept(Some(&earlier))?,
+                None => return Err(vault_state::Error::Unconfirmed.into()),
+            },
+            other => other?,
+        };
         let signer_may_write = match outcome {
             Outcome::Unchanged => return Ok(Received::Unchanged),
             Outcome::ServerBehind => return Ok(Received::ServerBehind),
@@ -647,10 +744,13 @@ impl LocalVault {
                 number: members.number + 1,
                 previous: Some(members.hash()),
                 members: new,
-                organization: None,
+                organization: newest(self.organization.as_deref()),
             };
             members.members.sort_by_key(|m| m.user_id);
-            lists.push(identity.sign(Kind::MemberList, members.encode()));
+            lists.push(match &change.root {
+                Some(root) => root.sign(Kind::MemberList, members.encode()),
+                None => identity.sign(Kind::MemberList, members.encode()),
+            });
         }
         self.seal(store, identity, list, key, members, lists, None)
     }
@@ -697,6 +797,7 @@ impl LocalVault {
             }
         }
         Ok(Prepared {
+            recovery: self.recovery(identity, (key.0, &key.1))?,
             signed: identity.sign(Kind::Manifest, manifest.encode()),
             lists,
             sealed_list,
@@ -719,6 +820,7 @@ impl LocalVault {
             blobs: prepared.blobs.iter().map(|h| (*h).into()).collect(),
             released: prepared.released.clone(),
             grants,
+            recovery: prepared.recovery.clone(),
         }
     }
 
@@ -742,7 +844,11 @@ impl LocalVault {
     }
 
     /// Everything a server needs to catch up with our last published state.
-    pub fn full_push(&self, grants: Vec<api::Grant>) -> Result<api::Push, Error> {
+    pub fn full_push(
+        &self,
+        identity: &Identity,
+        grants: Vec<api::Grant>,
+    ) -> Result<api::Push, Error> {
         Ok(api::Push {
             manifest: self.manifest.clone(),
             headers: self.header_payloads(),
@@ -755,6 +861,7 @@ impl LocalVault {
                 .collect(),
             released: Vec::new(),
             grants,
+            recovery: self.recovery(identity, self.key()?)?,
         })
     }
 
@@ -767,9 +874,12 @@ impl LocalVault {
 
     /// Makes a change permanent after the server has accepted it.
     pub fn adopt(&mut self, store: &Store, prepared: Prepared) -> Result<(), Error> {
-        let outcome =
-            self.state
-                .accept(&prepared.signed, &prepared.headers, &prepared.lists, None)?;
+        let outcome = self.state.accept(
+            &prepared.signed,
+            &prepared.headers,
+            &prepared.lists,
+            self.organization.as_deref(),
+        )?;
         if outcome != Outcome::Advanced {
             return Err(Error::DamagedStorage);
         }
@@ -826,16 +936,46 @@ impl LocalVault {
     }
 }
 
-/// Checks a vault without deciding whether its owner is trusted.
-pub(crate) fn verify_new(vault_id: &Hash, remote: &api::VaultState) -> Result<Vault, Error> {
-    Ok(Vault::open(
-        vault_id,
-        &Signed::decode(&remote.genesis.0)?,
-        &decode_all(&remote.lists)?,
-        &Signed::decode(&remote.manifest.0)?,
-        &payloads(&remote.headers),
-        None,
-    )?)
+/// Number and hash of the state that a new member list refers to.
+fn newest(organization: Option<&Organization>) -> Option<(u64, Hash)> {
+    organization.map(|o| (o.current().number, o.current().hash()))
+}
+
+/// Checks a vault without deciding whether its owner is trusted. `may_confirm`
+/// decides whether changes by former members of an organization are taken over.
+/// The caller then has to sign a new list.
+pub(crate) fn verify_new(
+    vault_id: &Hash,
+    remote: &api::VaultState,
+    organization: Option<&Organization>,
+    may_confirm: impl FnOnce(&MemberList) -> bool,
+) -> Result<Vault, Error> {
+    let genesis = Signed::decode(&remote.genesis.0)?;
+    let lists = decode_all(&remote.lists)?;
+    let manifest = Signed::decode(&remote.manifest.0)?;
+    let headers = payloads(&remote.headers);
+    let open = |organization: Option<&Organization>| {
+        Vault::open(
+            vault_id,
+            &genesis,
+            &lists,
+            &manifest,
+            &headers,
+            organization,
+        )
+    };
+    match open(organization) {
+        Err(vault_state::Error::Unconfirmed) => {}
+        other => return Ok(other?),
+    }
+    let list = decode_list(lists.last().ok_or(Error::Response)?)?;
+    let earlier = list
+        .organization
+        .and_then(|(number, _)| organization?.until(number))
+        .filter(|_| may_confirm(&list));
+    Ok(open(Some(
+        &earlier.ok_or(vault_state::Error::Unconfirmed)?,
+    ))?)
 }
 
 fn missing_blobs(store: &Store, list: &ItemList) -> Vec<Hash> {

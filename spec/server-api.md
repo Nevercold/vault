@@ -64,7 +64,7 @@ Sessions last 30 days. The server stores the SHA-256 of the token.
 | `vault/create` | S | Genesis, member lists, headers and a first manifest |
 | `vault/pull` | S | Everything that is new since `known` and `list_number` |
 | `vault/push` | S | A new manifest with what belongs to it |
-| `vault/delete` | S | Only for the owner |
+| `vault/delete` | S | Only for the owner, or in organizations for those with the role `manage` |
 | `vault/members` | S | Key bundles of all members |
 | `vault/blobs/put`, `vault/blobs/get`, `vault/blobs/missing` | S | Upload, download, check |
 | `changes` | S | Waits until something differs from the client's state |
@@ -95,7 +95,7 @@ Blobs are uploaded before the push that refers to them. Without such a push they
 
 ### Changes
 
-`changes` returns immediately if the vault list or the number of the newest account state differs from the one sent, and otherwise after 25 seconds at most. The client then syncs and calls it again.
+`changes` returns immediately if the vault list, the organizations or the number of the newest account state differ from the one sent, and otherwise after 25 seconds at most. The client then syncs and calls it again.
 
 ## 4. Setting up a device
 
@@ -123,18 +123,39 @@ After the period, the contact can call `vault/pull` and `vault/blobs/get` for th
 
 `emergency/list` returns a `version` that changes with any of the entries. Clients pass it to `changes`, so that a request reaches the owner right away.
 
-## 6. Limits
+## 6. Organizations
+
+The states, invitations and keys are described in [organizations](organizations.md).
+
+| Call | Purpose |
+| --- | --- |
+| `organization/list` | Organizations of the user, each with a hash that changes with anything in `organization/get` |
+| `organization/get` | New states and approvals. Admins also get the members and their own invitations. People who are not members need the id of an invitation. |
+| `organization/create` | First state and owners vault. Owners also use it to put an organization back on a restored server. |
+| `organization/update` | New states, together with changes of vaults |
+| `organization/delete` | By owners after a fresh login, with all vaults |
+| `organization/approve` | Approval of a new root key by an owner |
+| `organization/vaults` | All vaults with their keys for the recovery key, for owners |
+| `organization/invitations/create`, `organization/invitations/delete` | By admins |
+| `organization/join` | Leaves `user_id` and code for the admin who created the invitation |
+
+- `organization/update` fails with `conflict` if the last state in the request is not the newest one afterwards.
+- People who are not in the newest state have no access to vaults of the organization, even if they are still in a member list.
+- Owners have access to the ciphertext of all vaults.
+- The hash of the newest states is part of `changes`.
+
+## 7. Limits
 
 | Limit | Value |
 | --- | --- |
 | Logins per email address | 10 per minute |
 | Calls without a session per client address | 60 per minute |
 
-The admin can also limit the storage of each account. The item lists and blobs of a vault count for its owner. Requests that add up to 256 KiB may exceed the limit by 10 percent, so that passwords can be saved when attachments have filled it. Blobs that are not referred to only count towards a second limit, which is twice as high and includes everything. A request that needs no additional space always succeeds.
+The admin can also limit the storage of each account. The item lists and blobs of a vault count for its owner. The members of an organization share the sum of their limits for its vaults. Requests that add up to 256 KiB may exceed the limit by 10 percent, so that passwords can be saved when attachments have filled it. Blobs that are not referred to only count towards a second limit, which is twice as high and includes everything. A request that needs no additional space always succeeds.
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 
-## 7. Restore
+## 8. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
 

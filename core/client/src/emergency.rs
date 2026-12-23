@@ -11,6 +11,7 @@ use vault_protocol::ErrorCode;
 use vault_state::cbor::Value;
 use vault_state::{Hash, Id, Signed};
 
+use crate::organizations::is_record;
 use crate::sharing::verify_bundle;
 use crate::sync::fetch_blobs;
 use crate::vault::{ABOUT, Change, LocalVault, verify_new};
@@ -74,7 +75,7 @@ impl Client {
         let vaults = settings.vaults.iter().filter_map(|id| {
             let vault = self.vaults.get(id)?;
             let (epoch, _) = vault.key().ok()?;
-            (vault.available && *vault.owner() == own).then_some((*id, epoch))
+            (vault.available && vault.owner() == Some(&own)).then_some((*id, epoch))
         });
         Some(EmergencyAccess {
             owner: self.user_id(),
@@ -157,7 +158,7 @@ impl Client {
         }
         let own = self.fingerprint();
         for id in settings.iter().flat_map(|s| &s.vaults) {
-            if *self.vault(id)?.owner() != own {
+            if self.vault(id)?.owner() != Some(&own) {
                 return Err(Error::NotPermitted);
             }
         }
@@ -194,6 +195,7 @@ impl Client {
             let change = Change {
                 members: None,
                 new_key: true,
+                root: None,
             };
             match self.publish_members(vault_id, change, &keys) {
                 Err(Error::Refused(ErrorCode::Conflict)) => {}
@@ -301,7 +303,7 @@ impl Client {
                 known: None,
                 list_number: 0,
             })?;
-            if verify_new(id, &remote)?.genesis().owner != person.fingerprint {
+            if verify_new(id, &remote, None, |_| false)?.genesis().owner != person.fingerprint {
                 return Err(Error::ChangedIdentity);
             }
             let fetch = |hashes: &[Hash]| {
@@ -319,6 +321,8 @@ impl Client {
                 &self.store,
                 id,
                 &remote,
+                None,
+                |_| false,
                 find_key,
                 fetch,
             )?);
@@ -331,8 +335,7 @@ impl Client {
             let name = format!("{} – {}", person.email, title.unwrap_or_default());
             let new = self.create_vault(&name)?;
             for (item_id, item, deleted_at) in vault.items() {
-                let is_own_record = matches!(item.text("type"), Some("vault" | "contact"));
-                if deleted_at.is_some() || is_own_record {
+                if deleted_at.is_some() || is_record(item) {
                     continue;
                 }
                 let copy_id = self.create_item(&new, |copy| {

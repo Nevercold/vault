@@ -1,6 +1,6 @@
 # Organizations
 
-Status: draft. The rules for the organization state and for vaults are implemented in `core/state`. Invitations and recovery are not implemented yet.
+Status: draft. Single sign-on and provisioning are not part of it yet.
 
 An organization is a list of people with roles, signed by a root key or by admins. It owns vaults that do not depend on a single account. The types and notation are those of the [state model](state-model.md).
 
@@ -12,7 +12,7 @@ An organization is a list of people with roles, signed by a root key or by admin
 | Recovery key (X-Wing) | owners | Opens vaults whose managers are all gone |
 | Identity keys | each member | Everything else |
 
-The private root and recovery keys are stored in an item of the owners vault, an ordinary organization vault that only owners may be members of. The `account_key` of a member is never encrypted for the organization.
+The private root and recovery keys are stored in the item with the id `01` (16 times) of the owners vault, an ordinary organization vault that only owners may be members of. The `account_key` of a member is never encrypted for the organization.
 
 ## 2. Genesis (`org-genesis`)
 
@@ -77,7 +77,15 @@ A state with another key in field 5 is signed by the old root key. Clients accep
 
 If there are not enough owners left, members have to get the hash of the new state through another channel, as in a new invitation. A state confirmed that way may be signed by the old or the new root key. The hash also covers all states before it.
 
-The recovery key and the keys of all organization vaults are replaced at the same time.
+The recovery key is replaced in the same state, and the managers replace the keys of all vaults afterwards.
+
+An owner who removes another one, or takes this role from them, proceeds as follows:
+
+1. Publish the state without that owner, together with a new key and member list of the owners vault.
+2. Store new root and recovery keys in the owners vault, as field `next`. Field `keys` has the current ones and `previous` all earlier ones.
+3. Publish the state with the new keys.
+
+Clients of the other owners approve that state without asking, if it contains the keys from `next` and nothing else has changed. Only current owners can write to the owners vault. Earlier recovery keys are kept for vaults that have no manager who could replace their key.
 
 ## 5. Vaults
 
@@ -101,11 +109,27 @@ Rule 6 and 7 apply to what a client receives, not to what it has accepted before
 
 When someone leaves, the vaults they had access to get a new `vault_key`, a new member list and a new manifest, signed by one of the remaining managers. Until that has happened, a device without an earlier state of the vault cannot open it. It reports this as unconfirmed, not as an attack.
 
+A manager may have to accept a change that someone made shortly before leaving. If rule 6 or 7 fails, their client checks both against the organization state named by the member list it knows, and by the newest list if it does not know the vault yet. It then has to publish a new list right away. From then on the list names a state without the former member. Until then, a former member who works together with the server can still change what they were allowed to change before.
+
 A client that receives a list referring to an organization state it does not know fetches the missing states first. The server cannot hide a removal from someone who sees newer changes to a vault.
 
 ## 6. Recovery
 
-Each `vault_key` of an organization vault is also encrypted for the recovery key. If a vault has no manager left, an owner opens it with the recovery key and signs a new member list with the root key. All members see in the list that this has happened.
+```cddl
+org-recovery = {                      ; signed, type "org-recovery"
+  1: 1,
+  2: hash,                            ; org_id
+  3: hash,                            ; vault_id
+  4: u,                               ; key_epoch
+  5: u,                               ; suite, see keys.md
+  6: bytes,                           ; HPKE encapsulated key
+  7: bytes,                           ; encrypted vault_key
+}
+```
+
+HPKE `info` is `vault/v1/org-recovery`. The associated data is the CBOR array of fields 2 to 5. The server rejects new keys of organization vaults without this object. It cannot check whether the key in it is the right one. Owners notice a wrong one because the item list, whose hash is in the signed manifest, cannot be decrypted with it.
+
+If a vault has no manager left, an owner opens it with the recovery key and signs a new member list with the root key. All members see in the list that this has happened.
 
 Private vaults of members are not covered. Losing all owners means losing the root key.
 
@@ -122,6 +146,10 @@ Browsers do not send the part after `#`. `secret` consists of 32 random bytes an
 1. The new member's client loads the states and requires that the state with the hash from the link is one of them.
 2. It sends `user_id`, its fingerprint and `HMAC-SHA-256(secret, request)` to the server, where `request` is the CBOR array `["vault/v1/org-join", org_id, invitation_id, user_id, fingerprint]`.
 3. The admin's client checks the code and adds the member to a new state. An invitation works once and expires after 7 days.
+
+Each user stores the `org_id` and the hash from the link in their home vault, so that all their devices accept the same organization. Clients ignore organizations that are not stored there. The member can also confirm a state with a new root key this way, by opening a new link.
+
+Members who have replaced their identity need a new invitation. The admin then replaces the fingerprint in their entry.
 
 The link authenticates both sides: the organization through the hash, and the new member through the secret. Whoever sees the link before it is used can take the place of the invited person, so admins see the email address of the account before they confirm.
 

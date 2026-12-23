@@ -591,7 +591,7 @@ fn snapshot(client: &Client) -> Snapshot {
         if let Ok(deleted) = client.deleted_items(&vault.id) {
             items.extend(
                 deleted
-                    .filter(|(_, item, _)| !matches!(item.text("type"), Some("vault" | "contact")))
+                    .filter(|(_, item, _)| !vault_client::is_record(item))
                     .map(|(id, item, at)| VaultItem::new(&vault.id, id, item, Some(at))),
             );
         }

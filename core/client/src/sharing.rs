@@ -115,7 +115,15 @@ impl Client {
 
     /// Encryption keys of all members, checked against the member list.
     pub(crate) fn member_keys(&self, vault_id: &Hash) -> Result<BTreeMap<Id, KeyBundle>, Error> {
-        let members = &self.vault(vault_id)?.state.members().members;
+        self.keys_for(vault_id, &self.vault(vault_id)?.state.members().members)
+    }
+
+    /// Like [`Self::member_keys`], for a list that is not published yet.
+    pub(crate) fn keys_for(
+        &self,
+        vault_id: &Hash,
+        members: &[Member],
+    ) -> Result<BTreeMap<Id, KeyBundle>, Error> {
         if members.len() == 1 {
             return Ok(BTreeMap::new());
         }
@@ -135,6 +143,9 @@ impl Client {
 
     /// Shares a vault with a contact, or changes their role.
     pub fn share_vault(&mut self, vault_id: &Hash, email: &str, role: Role) -> Result<(), Error> {
+        if self.vault(vault_id)?.owner().is_none() {
+            return Err(Error::NotPermitted);
+        }
         let email = email.trim().to_lowercase();
         let contact = self
             .contacts()
@@ -171,7 +182,10 @@ impl Client {
         let own = self.fingerprint();
         let contacts = self.contacts();
         let mut outdated = Vec::new();
-        for (id, vault) in self.vaults.iter().filter(|(_, v)| v.available) {
+        for (id, vault) in self.vaults.iter() {
+            if !vault.available || vault.owner().is_none() {
+                continue;
+            }
             let role = vault.role(&own);
             for member in &vault.state.members().members {
                 // An unknown identity may be newer than the one verified here.
@@ -250,7 +264,7 @@ impl Client {
     }
 
     /// Replaces the entry of a user in the member list, or removes it.
-    fn change_members(
+    pub(crate) fn change_members(
         &mut self,
         vault_id: &Hash,
         user_id: &Id,
@@ -282,6 +296,7 @@ impl Client {
             let change = Change {
                 members: Some(members),
                 new_key,
+                root: None,
             };
             match self.publish_members(vault_id, change, &keys) {
                 Err(Error::Refused(api::ErrorCode::Conflict)) => {}

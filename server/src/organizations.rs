@@ -1,0 +1,452 @@
+//! Organizations. Their states are signed by members, and clients verify them
+//! again. The server makes sure that everyone sees the same ones.
+
+use rusqlite::{OptionalExtension, Transaction, params};
+use sha2::{Digest, Sha256};
+use vault_protocol as api;
+use vault_protocol::ErrorCode;
+use vault_state::{Hash, Id, Kind, OrgGenesis, OrgRole, OrgState, Organization, Signed};
+
+use crate::accounts::{Session, decode_all, fingerprint, read_user};
+use crate::app::{ensure, now};
+use crate::{Error, vaults};
+
+const INVITATION_LIFETIME: i64 = 7 * 24 * 60 * 60;
+/// Open invitations of one admin.
+const MAX_INVITATIONS: i64 = 200;
+
+/// Loads what was verified when it was stored.
+pub(crate) fn load(tx: &Transaction, org_id: &Hash) -> Result<Organization, Error> {
+    let genesis: Option<Vec<u8>> = tx
+        .query_row("SELECT genesis FROM orgs WHERE id = ?1", [org_id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let genesis = Signed::decode(&genesis.ok_or(ErrorCode::NotFound)?)?;
+    let states = states(tx, org_id, 0)?
+        .iter()
+        .map(|state| {
+            let signed = Signed::decode(&state.0)?;
+            Ok(OrgState::decode(signed.verify(Kind::OrgState)?.0)?)
+        })
+        .collect::<Result<_, Error>>()?;
+    Ok(Organization::from_trusted(
+        OrgGenesis::verify(&genesis, org_id)?,
+        states,
+    )?)
+}
+
+fn states(tx: &Transaction, org_id: &Hash, known: u64) -> Result<Vec<api::Bytes>, Error> {
+    let mut query = tx
+        .prepare("SELECT data FROM org_states WHERE org_id = ?1 AND number > ?2 ORDER BY number")?;
+    let rows = query.query_map(params![org_id, known as i64], |row| {
+        row.get(0).map(api::Bytes)
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn role(tx: &Transaction, org_id: &Hash, user_id: &Id) -> Result<OrgRole, Error> {
+    let role: Option<i64> = tx
+        .query_row(
+            "SELECT role FROM org_members WHERE org_id = ?1 AND user_id = ?2",
+            params![org_id, user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    // Do not reveal whether the organization exists.
+    let role = role.ok_or(ErrorCode::NotFound)?;
+    Ok(OrgRole::from_uint(role as u64)?)
+}
+
+fn require(tx: &Transaction, org_id: &Hash, user_id: &Id, minimum: OrgRole) -> Result<(), Error> {
+    ensure(role(tx, org_id, user_id)? >= minimum, ErrorCode::Forbidden)
+}
+
+/// Stores the states after `known` and the members of the newest one.
+fn store(
+    tx: &Transaction,
+    organization: &Organization,
+    known: u64,
+    states: &[api::Bytes],
+    approvals: &[api::Bytes],
+) -> Result<(), Error> {
+    let current = organization.current();
+    for state in states {
+        let signed = Signed::decode(&state.0)?;
+        let number = OrgState::decode(signed.verify(Kind::OrgState)?.0)?.number;
+        if number > known {
+            tx.execute(
+                "INSERT INTO org_states (org_id, number, data) VALUES (?1, ?2, ?3)",
+                params![current.org_id, number as i64, state.0],
+            )?;
+        }
+    }
+    store_approvals(tx, &current.org_id, approvals)?;
+    if current.number > known {
+        tx.execute(
+            "DELETE FROM org_members WHERE org_id = ?1",
+            [current.org_id],
+        )?;
+        for member in &current.members {
+            tx.execute(
+                "INSERT INTO org_members (org_id, user_id, role) VALUES (?1, ?2, ?3)",
+                params![current.org_id, member.user_id, member.role as i64],
+            )?;
+        }
+        // It was made for a state that is not the newest one anymore.
+        tx.execute(
+            "DELETE FROM org_proposals WHERE org_id = ?1",
+            [current.org_id],
+        )?;
+        tx.execute(
+            "DELETE FROM org_invites WHERE org_id = ?1 AND created_by NOT IN
+                (SELECT user_id FROM org_members WHERE org_id = ?1 AND role >= ?2)",
+            params![current.org_id, OrgRole::Admin as i64],
+        )?;
+    }
+    Ok(())
+}
+
+fn store_approvals(tx: &Transaction, org_id: &Hash, approvals: &[api::Bytes]) -> Result<(), Error> {
+    for approval in approvals {
+        let (state, signer) = vault_state::verify_approval(&Signed::decode(&approval.0)?)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO org_approvals (org_id, state, signer, data)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![org_id, state, signer, approval.0],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn create(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::CreateOrganization,
+) -> Result<api::Empty, Error> {
+    let org_id = request.org_id.0;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM orgs WHERE id = ?1)",
+        [org_id],
+        |row| row.get(0),
+    )?;
+    ensure(!exists, ErrorCode::Taken)?;
+    // After a restore, an owner sends all states again. Whether the root keys
+    // in them were approved is up to the clients.
+    let states = decode_all(&request.states)?;
+    let newest = states.last().ok_or(ErrorCode::Invalid)?;
+    let newest = OrgState::decode(newest.verify(Kind::OrgState)?.0)?.hash();
+    let organization = Organization::open(
+        &org_id,
+        &Signed::decode(&request.genesis.0)?,
+        &states,
+        &decode_all(&request.approvals)?,
+        Some(&newest),
+    )?;
+    let member = organization.current().member(user_id);
+    ensure(
+        member.is_some_and(|m| m.role == OrgRole::Owner),
+        ErrorCode::Forbidden,
+    )?;
+    tx.execute(
+        "INSERT INTO orgs (id, genesis) VALUES (?1, ?2)",
+        params![org_id, request.genesis.0],
+    )?;
+    store(tx, &organization, 0, &request.states, &request.approvals)?;
+    for vault in request.vaults {
+        vaults::create(tx, user_id, vault, None)?;
+    }
+    Ok(api::Empty {})
+}
+
+/// Any member may bring the server up to date. Whether the change is allowed
+/// depends on who signed it.
+pub(crate) fn update(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::UpdateOrganization,
+) -> Result<api::Empty, Error> {
+    let org_id = request.org_id.0;
+    let role = role(tx, &org_id, user_id)?;
+    let mut organization = load(tx, &org_id)?;
+    let known = organization.current().number;
+    let states = decode_all(&request.states)?;
+    let approvals = decode_all(&request.approvals)?;
+    let mut result = organization.advance(&states, &approvals, None);
+    // If too few owners are left, the members have to confirm the new root key
+    // themselves.
+    if result == Err(vault_state::Error::Unconfirmed)
+        && role == OrgRole::Owner
+        && let Some(newest) = states.last()
+    {
+        let newest = OrgState::decode(newest.verify(Kind::OrgState)?.0)?.hash();
+        result = organization.advance(&states, &approvals, Some(&newest));
+    }
+    match result {
+        Err(
+            vault_state::Error::DivergedOrganization | vault_state::Error::MissingOrganizationState,
+        ) => return Err(ErrorCode::Conflict.into()),
+        other => other?,
+    }
+    // Someone else has made a change that this one does not know.
+    let last = states.last().map(|s| s.verify(Kind::OrgState));
+    if let Some(last) = last {
+        let last = OrgState::decode(last?.0)?;
+        ensure(&last == organization.current(), ErrorCode::Conflict)?;
+    }
+    store(
+        tx,
+        &organization,
+        known,
+        &request.states,
+        &request.approvals,
+    )?;
+    for push in request.pushes {
+        vaults::push(tx, user_id, push)?;
+    }
+    if let Some(invitation) = request.used_invitation {
+        delete_invitation(tx, user_id, &org_id, &invitation.0)?;
+    }
+    Ok(api::Empty {})
+}
+
+pub(crate) fn get(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::GetOrganization,
+) -> Result<api::Organization, Error> {
+    let org_id = request.org_id.0;
+    let role = match (role(tx, &org_id, user_id), request.invitation) {
+        (Err(_), Some(invitation)) => {
+            let open: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM org_invites
+                    WHERE org_id = ?1 AND id = ?2 AND expires_at > ?3)",
+                params![org_id, invitation.0, now()],
+                |row| row.get(0),
+            )?;
+            ensure(open, ErrorCode::NotFound)?;
+            OrgRole::Member
+        }
+        (role, _) => role?,
+    };
+    let genesis: Vec<u8> =
+        tx.query_row("SELECT genesis FROM orgs WHERE id = ?1", [org_id], |row| {
+            row.get(0)
+        })?;
+    let mut query =
+        tx.prepare("SELECT data FROM org_approvals WHERE org_id = ?1 ORDER BY state, signer")?;
+    let approvals = query
+        .query_map([org_id], |row| row.get(0).map(api::Bytes))?
+        .collect::<Result<_, _>>()?;
+    let proposal = if role == OrgRole::Owner {
+        tx.query_row(
+            "SELECT data FROM org_proposals WHERE org_id = ?1",
+            [org_id],
+            |row| row.get(0).map(api::Bytes),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    // Others only see who is in the same vaults.
+    let users = if role >= OrgRole::Admin {
+        let mut query = tx.prepare(
+            "SELECT id, email, key_bundle FROM users JOIN org_members ON user_id = id
+             WHERE org_id = ?1 ORDER BY id",
+        )?;
+        query
+            .query_map([org_id], read_user)?
+            .collect::<Result<_, _>>()?
+    } else {
+        Vec::new()
+    };
+    Ok(api::Organization {
+        genesis: genesis.into(),
+        states: states(tx, &org_id, request.known)?,
+        approvals,
+        proposal,
+        users,
+        invitations: invitations(tx, &org_id, user_id)?,
+    })
+}
+
+/// The invitations that a user has created.
+fn invitations(
+    tx: &Transaction,
+    org_id: &Hash,
+    user_id: &Id,
+) -> Result<Vec<api::OrgInvitation>, Error> {
+    let mut query = tx.prepare(
+        "SELECT users.id, email, key_bundle, org_invites.id, expires_at, code
+         FROM org_invites LEFT JOIN users ON users.id = requested_by
+         WHERE org_id = ?1 AND created_by = ?2 AND expires_at > ?3 ORDER BY org_invites.id",
+    )?;
+    let rows = query.query_map(params![org_id, user_id, now()], |row| {
+        let requested: Option<Id> = row.get(0)?;
+        let request = match requested {
+            None => None,
+            Some(_) => Some(api::JoinRequest {
+                user: read_user(row)?,
+                code: row.get::<_, Hash>(5)?.into(),
+            }),
+        };
+        Ok(api::OrgInvitation {
+            invitation_id: row.get::<_, Id>(3)?.into(),
+            expires_at: row.get::<_, i64>(4)? as u64,
+            request,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Organizations, Error> {
+    let mut query =
+        tx.prepare("SELECT org_id FROM org_members WHERE user_id = ?1 ORDER BY org_id")?;
+    let ids: Vec<Hash> = query
+        .query_map([user_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let heads = ids.into_iter().map(|org_id| {
+        let request = api::GetOrganization {
+            org_id: org_id.into(),
+            known: 0,
+            invitation: None,
+        };
+        let contents = serde_json::to_vec(&get(tx, user_id, request)?)
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        let version: Hash = Sha256::digest(contents).into();
+        Ok(api::OrgHead {
+            org_id: org_id.into(),
+            version: version.into(),
+        })
+    });
+    Ok(api::Organizations {
+        organizations: heads.collect::<Result<_, Error>>()?,
+    })
+}
+
+pub(crate) fn delete(
+    tx: &Transaction,
+    session: &Session,
+    request: api::DeleteOrganization,
+) -> Result<api::Empty, Error> {
+    session.require_fresh()?;
+    require(tx, &request.org_id.0, &session.user_id, OrgRole::Owner)?;
+    tx.execute("DELETE FROM orgs WHERE id = ?1", [request.org_id.0])?;
+    Ok(api::Empty {})
+}
+
+/// Collects approvals for a state with a new root key before it is published.
+pub(crate) fn approve(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::ApproveRoot,
+) -> Result<api::Empty, Error> {
+    let org_id = request.org_id.0;
+    require(tx, &org_id, user_id, OrgRole::Owner)?;
+    let current = load(tx, &org_id)?.current().clone();
+    let signed = Signed::decode(&request.state.0)?;
+    let (payload, signer) = signed.verify(Kind::OrgState)?;
+    let state = OrgState::decode(payload)?;
+    ensure(state.previous == Some(current.hash()), ErrorCode::Conflict)?;
+    let (approved, approver) = vault_state::verify_approval(&Signed::decode(&request.approval.0)?)?;
+    ensure(
+        state.org_id == org_id
+            && signer == current.root
+            && approved == state.hash()
+            && approver == fingerprint(tx, user_id)?,
+        ErrorCode::Invalid,
+    )?;
+    tx.execute(
+        "INSERT OR REPLACE INTO org_proposals (org_id, data) VALUES (?1, ?2)",
+        params![org_id, request.state.0],
+    )?;
+    store_approvals(tx, &org_id, &[request.approval])?;
+    Ok(api::Empty {})
+}
+
+pub(crate) fn invite(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::CreateInvitation,
+) -> Result<api::Empty, Error> {
+    let org_id = request.org_id.0;
+    require(tx, &org_id, user_id, OrgRole::Admin)?;
+    let open: i64 = tx.query_row(
+        "SELECT count(*) FROM org_invites WHERE org_id = ?1 AND created_by = ?2",
+        params![org_id, user_id],
+        |row| row.get(0),
+    )?;
+    ensure(open < MAX_INVITATIONS, ErrorCode::TooManyRequests)?;
+    let added = tx.execute(
+        "INSERT OR IGNORE INTO org_invites (id, org_id, created_by, expires_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            request.invitation_id.0,
+            org_id,
+            user_id,
+            now() + INVITATION_LIFETIME
+        ],
+    )?;
+    ensure(added == 1, ErrorCode::Taken)?;
+    Ok(api::Empty {})
+}
+
+/// Leaves a request for the admin. The server cannot check the code. Members
+/// use this as well after they have replaced their identity.
+pub(crate) fn join(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::JoinOrganization,
+) -> Result<api::Empty, Error> {
+    let org_id = request.org_id.0;
+    let found = tx.execute(
+        "UPDATE org_invites SET requested_by = ?3, code = ?4
+         WHERE org_id = ?1 AND id = ?2 AND expires_at > ?5
+            AND (requested_by IS NULL OR requested_by = ?3)",
+        params![
+            org_id,
+            request.invitation_id.0,
+            user_id,
+            request.code.0,
+            now()
+        ],
+    )?;
+    ensure(found == 1, ErrorCode::NotFound)?;
+    Ok(api::Empty {})
+}
+
+pub(crate) fn delete_invitation(
+    tx: &Transaction,
+    user_id: &Id,
+    org_id: &Hash,
+    invitation_id: &Id,
+) -> Result<api::Empty, Error> {
+    tx.execute(
+        "DELETE FROM org_invites WHERE org_id = ?1 AND id = ?2 AND created_by = ?3",
+        params![org_id, invitation_id, user_id],
+    )?;
+    Ok(api::Empty {})
+}
+
+/// All vaults of the organization with their keys for the recovery key.
+pub(crate) fn recovery(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::ListOrgVaults,
+) -> Result<api::OrgVaults, Error> {
+    let org_id = request.org_id.0;
+    require(tx, &org_id, user_id, OrgRole::Owner)?;
+    let mut query = tx.prepare(
+        "SELECT id, data FROM vaults JOIN vault_recovery ON vault_id = id
+         WHERE org_id = ?1 ORDER BY id",
+    )?;
+    let vaults = query
+        .query_map([org_id], |row| {
+            Ok(api::OrgVault {
+                vault_id: row.get::<_, Hash>(0)?.into(),
+                recovery: api::Bytes(row.get(1)?),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(api::OrgVaults { vaults })
+}

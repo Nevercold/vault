@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
     Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
-    Kit, NewLogin, RegistrationMode, Role, SecretKey,
+    Kit, NewLogin, OrgRole, OrganizationInfo, RegistrationMode, Role, SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -1240,4 +1240,307 @@ fn local_files_contain_no_plaintext() {
         let contents = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).to_lowercase();
         assert!(!contents.contains("unmistakable"), "{}", file.display());
     }
+}
+
+// Organizations
+
+fn organization(client: &Client) -> OrganizationInfo {
+    let mut organizations = client.organizations();
+    assert_eq!(organizations.len(), 1);
+    organizations.remove(0)
+}
+
+fn own_id(client: &Client) -> Id {
+    let own = client.fingerprint();
+    let members = organization(client).members;
+    let member = members.iter().find(|m| m.fingerprint == own);
+    member.unwrap().user_id
+}
+
+/// Invites someone and gives them a role.
+fn admit(owner: &mut Client, guest: &mut Client, role: OrgRole) {
+    let id = organization(owner).id;
+    let link = owner.invite(&id, "someone").unwrap();
+    assert_eq!(guest.join_organization(&link).unwrap(), id);
+    sync(owner);
+    let request = organization(owner).requests.remove(0);
+    assert_eq!(request.email, guest.email());
+    owner.accept_request(&id, &request.invitation_id).unwrap();
+    if role != OrgRole::Member {
+        owner
+            .set_organization_role(&id, &request.user_id, role)
+            .unwrap();
+    }
+    sync(guest);
+    assert_eq!(organization(guest).role, Some(role));
+}
+
+/// An organization with an owner, an admin and a member.
+fn team(server: &Server) -> [Device; 3] {
+    let (mut owner, _) = register(server, "ada@example.org");
+    let (mut admin, _) = register(server, "ben@example.org");
+    let (mut member, _) = register(server, "cleo@example.org");
+    owner.create_organization("Example").unwrap();
+    admit(&mut owner, &mut admin, OrgRole::Admin);
+    admit(&mut owner, &mut member, OrgRole::Member);
+    sync(&mut admin);
+    [owner, admin, member]
+}
+
+#[test]
+fn members_share_vaults_of_their_organization() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    assert_eq!(organization(&member).members.len(), 3);
+    assert_eq!(member.vaults().len(), 1);
+
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    let login = add_login(&mut admin, &vault, "Router", "x");
+    admin
+        .share_organization_vault(&vault, &own_id(&member), Role::Write)
+        .unwrap();
+    sync(&mut member);
+    assert_eq!(titles(&member, &vault), ["Router"]);
+    set(&mut member, &vault, &login, "password", "y");
+    sync(&mut member);
+    sync(&mut admin);
+    assert_eq!(text(&admin, &vault, &login, "password"), "y");
+
+    // What a role does not allow.
+    let manage = admin.share_organization_vault(&vault, &own_id(&member), Role::Manage);
+    assert!(matches!(manage, Err(Error::NotPermitted)));
+    assert!(member.create_organization_vault(&id, "Mine").is_err());
+    assert!(member.invite(&id, "").is_err());
+    assert!(admin.rename_organization(&id, "Other").is_err());
+    let promoted = admin.set_organization_role(&id, &own_id(&member), OrgRole::Admin);
+    assert!(promoted.is_err());
+
+    owner.rename_organization(&id, "Renamed").unwrap();
+    owner.set_allow_export(&id, false).unwrap();
+    sync(&mut member);
+    sync(&mut admin);
+    assert_eq!(organization(&member).name, "Renamed");
+    assert!(!member.may_export(&vault));
+    assert!(admin.may_export(&vault));
+    assert!(member.may_export(&member.home().unwrap()));
+
+    // The organization is still there after a restart.
+    let Device { directory, client } = member;
+    drop(client);
+    let mut client = Client::unlock(directory.path(), PASSWORD).unwrap();
+    assert_eq!(organization(&client).name, "Renamed");
+    set(&mut client, &vault, &login, "password", "z");
+    sync(&mut client);
+
+    client.leave_organization(&id).unwrap();
+    assert!(client.organizations().is_empty());
+    assert_eq!(client.vaults().len(), 1);
+    // The admin takes over their last change and replaces the key.
+    sync(&mut admin);
+    assert_eq!(text(&admin, &vault, &login, "password"), "z");
+    let members = |client: &Client| {
+        let vaults = client.vaults();
+        let vault = vaults.iter().find(|v| v.id == vault).unwrap().clone();
+        vault.members.members.len()
+    };
+    assert_eq!(members(&admin), 1);
+}
+
+#[test]
+fn invitations_work_for_one_person() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut owner, _) = register(&server, "ada@example.org");
+    let (mut ben, kit) = register(&server, "ben@example.org");
+    let (mut cleo, _) = register(&server, "cleo@example.org");
+    let id = owner.create_organization("Example").unwrap();
+    let link = owner.invite(&id, "Ben").unwrap();
+    assert_eq!(organization(&owner).invitations[0].note, "Ben");
+
+    let preview = ben.preview_invitation(&link).unwrap();
+    assert_eq!((preview.name.as_str(), preview.members), ("Example", 1));
+    // A wrong hash means that the server shows another organization.
+    let mut parts: Vec<&str> = link.split('.').collect();
+    let position = parts.len() - 3;
+    parts[position] = parts[position - 1];
+    assert!(ben.preview_invitation(&parts.join(".")).is_err());
+    assert!(matches!(
+        ben.preview_invitation("https://example.org/"),
+        Err(Error::InvalidLink)
+    ));
+    let elsewhere = link.replace(&server.url, "https://example.org");
+    assert!(matches!(
+        ben.preview_invitation(&elsewhere),
+        Err(Error::OtherServer)
+    ));
+
+    ben.join_organization(&link).unwrap();
+    assert_eq!(ben.pending_organizations()[0].name, "Example");
+    assert!(cleo.join_organization(&link).is_err());
+    sync(&mut owner);
+    let request = organization(&owner).requests.remove(0);
+    assert_eq!(request.fingerprint, ben.fingerprint());
+    owner.accept_request(&id, &request.invitation_id).unwrap();
+    assert!(organization(&owner).requests.is_empty());
+    assert!(cleo.join_organization(&link).is_err());
+
+    // Other devices of the user join as well.
+    sync(&mut ben);
+    assert!(ben.pending_organizations().is_empty());
+    let other = sign_in(&server, "ben@example.org", &kit.secret_key);
+    assert_eq!(organization(&other).role, Some(OrgRole::Member));
+
+    let link = owner.invite(&id, "Cleo").unwrap();
+    let open = organization(&owner).invitations.remove(0);
+    owner.cancel_invitation(&id, &open.invitation_id).unwrap();
+    assert!(cleo.join_organization(&link).is_err());
+}
+
+#[test]
+fn removed_people_lose_access() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    add_login(&mut admin, &vault, "Router", "x");
+    for client in [&owner, &member] {
+        let user = own_id(client);
+        admin
+            .share_organization_vault(&vault, &user, Role::Write)
+            .unwrap();
+    }
+    sync(&mut member);
+    sync(&mut owner);
+
+    let user = own_id(&member);
+    admin.remove_organization_member(&id, &user).unwrap();
+    member.sync().unwrap();
+    assert!(!organization(&member).available);
+    let gone = member.vaults().into_iter().find(|v| v.id == vault);
+    assert!(!gone.unwrap().available);
+    let first = admin.vaults().into_iter().find(|v| v.id == vault).unwrap();
+    assert_eq!(first.members.members.len(), 2);
+
+    // Without the admin, nobody can confirm the vault but an owner.
+    let user = own_id(&admin);
+    owner.remove_organization_member(&id, &user).unwrap();
+    let info = owner.organization_vaults(&id).unwrap().remove(0);
+    assert_eq!((info.name.as_str(), info.managed), ("Servers", false));
+    owner.take_over_vault(&id, &vault).unwrap();
+    assert!(owner.organization_vaults(&id).unwrap()[0].managed);
+    assert_eq!(titles(&owner, &vault), ["Router"]);
+    add_login(&mut owner, &vault, "Switch", "x");
+    sync(&mut owner);
+    admin.sync().unwrap();
+    assert!(!organization(&admin).available);
+    assert_eq!(titles(&admin, &vault), ["Router"]);
+}
+
+#[test]
+fn keys_are_replaced_when_an_owner_leaves() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut ada, mut ben, mut cleo] = team(&server);
+    let id = organization(&ada).id;
+    for client in [&mut ben, &mut cleo] {
+        let user = own_id(client);
+        ada.set_organization_role(&id, &user, OrgRole::Owner)
+            .unwrap();
+        sync(client);
+    }
+    let vault = ben.create_organization_vault(&id, "Servers").unwrap();
+    add_login(&mut ben, &vault, "Router", "x");
+    sync(&mut ben);
+    let epoch = |client: &Client| {
+        let vaults = client.vaults();
+        let vault = vaults.iter().find(|v| v.id == vault).unwrap().clone();
+        vault.members.number
+    };
+    let before = epoch(&ben);
+
+    // One of two remaining owners is not enough.
+    let user = own_id(&ben);
+    sync(&mut cleo);
+    cleo.remove_organization_member(&id, &own_id(&ada)).unwrap();
+    assert!(ada.sync().is_ok());
+    assert!(!organization(&ada).available);
+    sync(&mut ben);
+    assert!(epoch(&ben) > before);
+    sync(&mut cleo);
+
+    // Both have the new keys.
+    ben.rename_organization(&id, "From Ben").unwrap();
+    cleo.rename_organization(&id, "From Cleo").unwrap();
+    assert_eq!(cleo.organization_vaults(&id).unwrap()[0].name, "Servers");
+    cleo.remove_organization_member(&id, &user).unwrap();
+    cleo.take_over_vault(&id, &vault).unwrap();
+    assert_eq!(titles(&cleo, &vault), ["Router"]);
+    cleo.rename_organization(&id, "Alone").unwrap();
+    assert!(cleo.leave_organization(&id).is_err());
+    assert!(cleo.delete_organization(&id, "wrong password").is_err());
+    cleo.delete_organization(&id, PASSWORD).unwrap();
+    assert_eq!(cleo.vaults().len(), 1);
+}
+
+#[test]
+fn organizations_survive_a_restored_server() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut owner, _) = register(&server, "ada@example.org");
+    let (mut member, _) = register(&server, "ben@example.org");
+    let backup = server.back_up();
+    owner.create_organization("Example").unwrap();
+    admit(&mut owner, &mut member, OrgRole::Member);
+    let id = organization(&owner).id;
+    let vault = owner.create_organization_vault(&id, "Servers").unwrap();
+    add_login(&mut owner, &vault, "Router", "x");
+    owner
+        .share_organization_vault(&vault, &own_id(&member), Role::Read)
+        .unwrap();
+    sync(&mut member);
+
+    server.restore(&backup);
+    for client in [&mut owner, &mut member] {
+        client.reconnect(PASSWORD, None).unwrap();
+        client.sync().unwrap();
+    }
+    sync(&mut owner);
+    sync(&mut member);
+    assert!(organization(&member).available);
+    let known = member.vaults().into_iter().find(|v| v.id == vault);
+    assert!(known.unwrap().available);
+    assert_eq!(titles(&member, &vault), ["Router"]);
+    owner.rename_organization(&id, "Renamed").unwrap();
+    sync(&mut member);
+    assert_eq!(organization(&member).name, "Renamed");
+}
+
+#[test]
+fn a_new_identity_needs_a_new_invitation() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    add_login(&mut admin, &vault, "Router", "x");
+    admin
+        .share_organization_vault(&vault, &own_id(&member), Role::Write)
+        .unwrap();
+    sync(&mut member);
+
+    let kit = Kit::generate().unwrap();
+    member
+        .replace_identity(PASSWORD, NEW_PASSWORD, &kit)
+        .unwrap();
+    member.sync().unwrap();
+    assert_eq!(organization(&member).role, None);
+    let link = admin.invite(&id, "again").unwrap();
+    member.join_organization(&link).unwrap();
+    sync(&mut admin);
+    let request = organization(&admin).requests.remove(0);
+    admin.accept_request(&id, &request.invitation_id).unwrap();
+    sync(&mut member);
+    assert_eq!(organization(&member).role, Some(OrgRole::Member));
+    let login = add_login(&mut member, &vault, "Switch", "x");
+    sync(&mut member);
+    sync(&mut admin);
+    assert_eq!(text(&admin, &vault, &login, "title"), "Switch");
+    sync(&mut owner);
 }

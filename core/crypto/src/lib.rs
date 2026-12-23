@@ -9,6 +9,7 @@ mod identity;
 mod kem;
 mod keys;
 pub mod opaque;
+mod organization;
 mod pairing;
 mod passkey;
 mod password;
@@ -24,6 +25,7 @@ pub use identity::{Identity, KeyBundle};
 pub use keys::{
     AccountKey, AttachmentKey, Kek, QuickKey, RecoveryKey, SecretKey, VaultKey, random,
 };
+pub use organization::{JoinRequest, OrgKeys, OrgRecovery};
 pub use pairing::{PairingCode, PairingReceiver, PairingSender};
 pub use passkey::PasskeyKey;
 pub use password::{Level, PasswordInput};

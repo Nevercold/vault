@@ -1,16 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, Transaction, params};
-use vault_crypto::blob_hash;
+use vault_crypto::{OrgRecovery, blob_hash};
 use vault_protocol as api;
 use vault_protocol::{ErrorCode, GrantKind};
 use vault_state::{
-    Genesis, Hash, Id, Kind, Manifest, MemberList, Outcome, Role, Signed, Vault, hash,
+    Genesis, Hash, Id, Kind, Manifest, MemberList, OrgRole, Organization, Outcome, Role, Signed,
+    Vault, hash,
 };
 
 use crate::accounts::{decode_all, read_user};
 use crate::app::{ensure, now};
-use crate::{Error, emergency};
+use crate::{Error, emergency, organizations};
 
 /// Contacts with emergency access can read a vault without being a member.
 fn require_read(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<(), Error> {
@@ -20,14 +21,27 @@ fn require_read(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<(), E
     Ok(())
 }
 
+/// Owners of an organization can take over its vaults, so they have access to all
+/// of them. People who left it have none, even if they are still in a list.
 pub(crate) fn role(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<Role, Error> {
     let role: Option<i64> = tx
         .query_row(
-            "SELECT role FROM members WHERE vault_id = ?1 AND user_id = ?2",
-            params![vault_id, user_id],
+            "SELECT CASE WHEN org_members.role = ?3 THEN ?4 ELSE members.role END
+             FROM vaults
+             LEFT JOIN members ON vault_id = vaults.id AND members.user_id = ?2
+             LEFT JOIN org_members
+                ON org_members.org_id = vaults.org_id AND org_members.user_id = ?2
+             WHERE vaults.id = ?1 AND (vaults.org_id IS NULL OR org_members.role IS NOT NULL)",
+            params![
+                vault_id,
+                user_id,
+                OrgRole::Owner as i64,
+                Role::Manage as i64
+            ],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     // Do not reveal whether the vault exists.
     let role = role.ok_or(ErrorCode::NotFound)?;
     Ok(Role::from_uint(role as u64)?)
@@ -64,6 +78,17 @@ fn load(tx: &Transaction, vault_id: &Hash) -> Result<Vault, Error> {
     )?)
 }
 
+/// The organization that a new vault belongs to.
+pub(crate) fn organization_id(request: &api::CreateVault) -> Result<Option<Hash>, Error> {
+    let genesis = Signed::decode(&request.genesis.0)?;
+    Ok(Genesis::verify(&genesis, &request.vault_id.0)?.organization)
+}
+
+fn organization(tx: &Transaction, genesis: &Genesis) -> Result<Option<Organization>, Error> {
+    let id = genesis.organization.as_ref();
+    id.map(|id| organizations::load(tx, id)).transpose()
+}
+
 /// Creates a vault. It takes over the blobs it needs from the vault it
 /// replaces.
 pub(crate) fn create(
@@ -79,6 +104,8 @@ pub(crate) fn create(
         |row| row.get(0),
     )?;
     ensure(!exists, ErrorCode::Taken)?;
+    let org_id = organization_id(&request)?;
+    let organization = org_id.map(|id| organizations::load(tx, &id)).transpose()?;
     let push = request.push;
     let vault = Vault::open(
         &vault_id,
@@ -86,7 +113,7 @@ pub(crate) fn create(
         &decode_all(&push.lists)?,
         &Signed::decode(&push.manifest.0)?,
         &payloads(&push.headers),
-        None,
+        organization.as_ref(),
     )?;
     let role = vault
         .members()
@@ -94,11 +121,17 @@ pub(crate) fn create(
         .iter()
         .find(|m| m.user_id == *user_id)
         .map(|m| m.role);
-    ensure(role == Some(Role::Owner), ErrorCode::Forbidden)?;
+    // Nobody has a higher role in vaults of organizations.
+    let required = if org_id.is_some() {
+        Role::Manage
+    } else {
+        Role::Owner
+    };
+    ensure(role == Some(required), ErrorCode::Forbidden)?;
     tx.execute(
-        "INSERT INTO vaults (id, genesis, head, manifest, item_list)
-         VALUES (?1, ?2, x'', x'', x'')",
-        params![vault_id, request.genesis.0],
+        "INSERT INTO vaults (id, genesis, head, manifest, item_list, org_id)
+         VALUES (?1, ?2, x'', x'', x'', ?3)",
+        params![vault_id, request.genesis.0, org_id],
     )?;
     if let Some(old) = replaced {
         for blob in &push.blobs {
@@ -108,7 +141,7 @@ pub(crate) fn create(
             )?;
         }
     }
-    store(tx, user_id, Role::Owner, &vault_id, &vault, 0, push)
+    store(tx, user_id, required, &vault_id, &vault, 0, push)
 }
 
 /// Puts new vaults in the place of all vaults the user owns.
@@ -151,12 +184,13 @@ pub(crate) fn push(
     let role = role(tx, &vault_id, user_id)?;
     let push = request.push;
     let mut vault = load(tx, &vault_id)?;
+    let organization = organization(tx, vault.genesis())?;
     let known_list = vault.members().number;
     let outcome = vault.accept(
         &Signed::decode(&push.manifest.0)?,
         &payloads(&push.headers),
         &decode_all(&push.lists)?,
-        None,
+        organization.as_ref(),
     )?;
     match outcome {
         Outcome::Advanced => store(tx, user_id, role, &vault_id, &vault, known_list, push),
@@ -239,7 +273,39 @@ fn store(
         params![vault_id, manifest.key_epoch as i64],
     )?;
     store_grants(tx, user_id, role, vault_id, push.grants)?;
+    if let Some(org_id) = vault.genesis().organization {
+        let expected = OrgRecovery {
+            org_id,
+            vault_id: *vault_id,
+            key_epoch: manifest.key_epoch,
+        };
+        store_recovery(tx, &expected, push.recovery)?;
+    }
     Ok(api::Empty {})
+}
+
+/// Makes sure that the owners could recover the vault.
+fn store_recovery(
+    tx: &Transaction,
+    expected: &OrgRecovery,
+    recovery: Option<api::Bytes>,
+) -> Result<(), Error> {
+    if let Some(recovery) = recovery {
+        let read = OrgRecovery::read(&Signed::decode(&recovery.0)?)?;
+        ensure(read == *expected, ErrorCode::Invalid)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO vault_recovery (vault_id, key_epoch, data)
+             VALUES (?1, ?2, ?3)",
+            params![expected.vault_id, expected.key_epoch as i64, recovery.0],
+        )?;
+        return Ok(());
+    }
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM vault_recovery WHERE vault_id = ?1 AND key_epoch = ?2)",
+        params![expected.vault_id, expected.key_epoch as i64],
+        |row| row.get(0),
+    )?;
+    ensure(exists, ErrorCode::Invalid)
 }
 
 /// Keeps blobs that were uploaded before.
@@ -292,7 +358,10 @@ fn store_grants(
 pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Vaults, Error> {
     let mut query = tx.prepare(
         "SELECT id, head FROM vaults JOIN members ON vault_id = id
-         WHERE user_id = ?1 ORDER BY id",
+         WHERE user_id = ?1 AND (org_id IS NULL OR EXISTS (
+            SELECT 1 FROM org_members
+            WHERE org_members.org_id = vaults.org_id AND org_members.user_id = ?1
+         )) ORDER BY id",
     )?;
     let rows = query.query_map([user_id], |row| {
         Ok(api::Head {
@@ -458,8 +527,15 @@ pub(crate) fn delete(
     user_id: &Id,
     request: api::DeleteVault,
 ) -> Result<api::Empty, Error> {
-    let role = role(tx, &request.vault_id.0, user_id)?;
-    ensure(role == Role::Owner, ErrorCode::Forbidden)?;
-    tx.execute("DELETE FROM vaults WHERE id = ?1", [request.vault_id.0])?;
+    let vault_id = request.vault_id.0;
+    let role = role(tx, &vault_id, user_id)?;
+    let allowed = match organization(tx, load(tx, &vault_id)?.genesis())? {
+        None => role == Role::Owner,
+        Some(organization) => {
+            role == Role::Manage && organization.current().owners_vault != vault_id
+        }
+    };
+    ensure(allowed, ErrorCode::Forbidden)?;
+    tx.execute("DELETE FROM vaults WHERE id = ?1", [vault_id])?;
     Ok(api::Empty {})
 }

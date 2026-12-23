@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vault_crypto::blob_hash;
-use vault_protocol::{Account, Bytes, Emergency, Fixed, Hash, Id};
+use vault_protocol::{Account, Bytes, Emergency, Fixed, Hash, Id, OrgInvitation, User};
 
 use crate::Error;
 
@@ -61,9 +61,25 @@ pub(crate) struct State {
     /// From the last sync.
     #[serde(default)]
     pub emergency: Emergency,
-    /// Whether the server should be asked for missing attachments.
+    /// Whether the server may have lost something that this device has.
     #[serde(default)]
     pub offer_files: bool,
+    #[serde(default)]
+    pub organizations: BTreeMap<Hash, OrgData>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct OrgData {
+    pub genesis: Bytes,
+    /// All verified states.
+    pub states: Vec<Bytes>,
+    pub approvals: Vec<Bytes>,
+    /// From the last sync, like the following ones.
+    pub users: Vec<User>,
+    pub invitations: Vec<OrgInvitation>,
+    pub proposal: Option<Bytes>,
+    pub version: Option<Hash>,
+    pub available: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

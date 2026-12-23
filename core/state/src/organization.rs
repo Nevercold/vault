@@ -289,7 +289,7 @@ pub fn root_approval(state: &Hash) -> Vec<u8> {
 }
 
 /// Returns the hash of the approved state and the signer.
-fn verify_approval(signed: &Signed) -> Result<(Hash, Hash), Error> {
+pub fn verify_approval(signed: &Signed) -> Result<(Hash, Hash), Error> {
     let (payload, signer) = signed.verify(Kind::OrgRootApproval)?;
     let [version, state] = Value::decode(payload)?.fields()?;
     if version.uint()? != 1 {
@@ -352,6 +352,16 @@ impl Organization {
             current,
             earlier: states,
         })
+    }
+
+    /// The organization as it was when the state with this number was the newest
+    /// one.
+    pub fn until(&self, number: u64) -> Option<Organization> {
+        let states = self.states().filter(|s| s.number <= number).cloned();
+        let states: Vec<OrgState> = states.collect();
+        Organization::from_trusted(self.genesis.clone(), states)
+            .ok()
+            .filter(|o| o.current.number == number)
     }
 
     pub fn genesis(&self) -> &OrgGenesis {
