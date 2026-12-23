@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{Error, Genesis, Hash, Kind, Manifest, MemberList, Role, Signed, hash};
+use crate::{Error, Genesis, Hash, Kind, Manifest, MemberList, Organization, Role, Signed, hash};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -19,7 +19,7 @@ pub enum Outcome {
     },
 }
 
-/// The last verified state of a private vault.
+/// The last verified state of a vault.
 #[derive(Debug, Clone)]
 pub struct Vault {
     genesis: Genesis,
@@ -35,22 +35,27 @@ impl Vault {
     /// device have to compare the result with the state they received.
     ///
     /// `headers` are the payloads of all earlier manifests. Without them, later
-    /// merges could not be verified.
+    /// merges could not be verified. Vaults of an organization can only be
+    /// opened with the newest known state of it.
     pub fn open(
         vault_id: &Hash,
         genesis: &Signed,
         lists: &[Signed],
         manifest: &Signed,
         headers: &[Vec<u8>],
+        organization: Option<&Organization>,
     ) -> Result<Vault, Error> {
         let genesis = Genesis::verify(genesis, vault_id)?;
-        let list = MemberList::advance(&genesis, None, lists)?;
+        let list = MemberList::advance(&genesis, None, lists, organization)?;
         let (payload, signer) = manifest.verify(Kind::Manifest)?;
         let manifest = Manifest::decode(payload)?;
         if manifest.vault_id != *vault_id {
             return Err(Error::WrongSubject);
         }
         check_authority(&manifest, &signer, &list)?;
+        if !is_current(&signer, genesis.organization(organization)?) {
+            return Err(Error::Unconfirmed);
+        }
         let head = hash(Kind::Manifest, payload);
         let (history, _) = walk(&HashMap::new(), head, manifest, headers)?;
         Ok(Vault {
@@ -113,6 +118,7 @@ impl Vault {
         manifest: &Signed,
         headers: &[Vec<u8>],
         lists: &[Signed],
+        organization: Option<&Organization>,
     ) -> Result<Outcome, Error> {
         let (payload, signer) = manifest.verify(Kind::Manifest)?;
         let new = Manifest::decode(payload)?;
@@ -127,14 +133,18 @@ impl Vault {
             return Ok(Outcome::ServerBehind);
         }
 
-        let list = MemberList::advance(&self.genesis, Some(&self.list), lists)?;
+        let list = MemberList::advance(&self.genesis, Some(&self.list), lists, organization)?;
+        let is_current = is_current(&signer, self.genesis.organization(organization)?);
         let (visited, reached) = walk(&self.history, new_hash, new.clone(), headers)?;
         if !reached.contains(&self.head) {
             return Ok(Outcome::Fork {
-                signer_may_write: list.role_of(&signer) >= Some(Role::Write),
+                signer_may_write: is_current && list.role_of(&signer) >= Some(Role::Write),
             });
         }
         check_authority(&new, &signer, &list)?;
+        if !is_current {
+            return Err(Error::Unconfirmed);
+        }
 
         self.history.extend(visited);
         self.list = list;
@@ -183,6 +193,12 @@ fn walk(
         }
     }
     Ok((visited, reached))
+}
+
+/// Whether the signer of a manifest is still in the organization, if there is
+/// one.
+fn is_current(signer: &Hash, organization: Option<&Organization>) -> bool {
+    organization.is_none_or(|o| o.current().role_of(signer).is_some())
 }
 
 fn check_authority(manifest: &Manifest, signer: &Hash, list: &MemberList) -> Result<(), Error> {

@@ -283,6 +283,7 @@ impl Sharing {
                 member(USER, &owner, Role::Owner),
                 member(OTHER_USER, &reader, Role::Read),
             ],
+            organization: None,
         };
         let bundle = reader.key_bundle(&OTHER_USER, 1).unwrap();
         let reader_keys =

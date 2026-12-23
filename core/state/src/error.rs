@@ -10,8 +10,16 @@ pub enum Error {
     Signature,
     #[error("object belongs to a different vault or user")]
     WrongSubject,
-    #[error("organization vaults are not supported yet")]
+    #[error("the vault belongs to an organization whose state is not known")]
     Organization,
+    #[error("invalid organization state")]
+    InvalidOrganization,
+    #[error("organization states have diverged")]
+    DivergedOrganization,
+    #[error("an organization state is missing")]
+    MissingOrganizationState,
+    #[error("change has not been confirmed by current members of the organization")]
+    Unconfirmed,
     #[error("signer is not allowed to make this change")]
     NotPermitted,
     #[error("invalid member list")]

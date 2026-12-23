@@ -37,6 +37,7 @@ impl Fixture {
         let genesis = Genesis {
             random: [7; 32],
             owner: print(&key(OWNER)),
+            organization: None,
         };
         let list = MemberList {
             vault_id: genesis.vault_id(),
@@ -48,6 +49,7 @@ impl Fixture {
                 member(WRITER, Role::Write),
                 member(READER, Role::Read),
             ],
+            organization: None,
         };
         Fixture { genesis, list }
     }
@@ -93,6 +95,7 @@ impl Fixture {
             &[self.signed_list()],
             &sign(manifest, OWNER),
             &[],
+            None,
         )
         .unwrap()
     }
@@ -102,7 +105,7 @@ impl Fixture {
         let mut vault = self.open(&line[0]);
         if line.len() > 1 {
             let head = &line[line.len() - 1];
-            let result = vault.accept(&sign(head, OWNER), &headers(line), &[]);
+            let result = vault.accept(&sign(head, OWNER), &headers(line), &[], None);
             assert_eq!(result, Ok(Outcome::Advanced));
         }
         vault
@@ -139,7 +142,7 @@ fn catches_up_when_all_headers_are_present() {
     let f = Fixture::new();
     let line = f.line(50);
     let mut vault = f.device_at(&line[..10]);
-    let result = vault.accept(&sign(&line[49], WRITER), &headers(&line[10..49]), &[]);
+    let result = vault.accept(&sign(&line[49], WRITER), &headers(&line[10..49]), &[], None);
     assert_eq!(result, Ok(Outcome::Advanced));
     assert_eq!(vault.manifest().unwrap().seq, 50);
 }
@@ -151,7 +154,7 @@ fn missing_header_leaves_state_untouched() {
     let mut vault = f.device_at(&line[..10]);
     let mut incomplete = headers(&line[10..49]);
     incomplete.remove(20);
-    let result = vault.accept(&sign(&line[49], WRITER), &incomplete, &[]);
+    let result = vault.accept(&sign(&line[49], WRITER), &incomplete, &[], None);
     assert_eq!(result, Err(Error::MissingHeader));
     assert_eq!(*vault.head(), line[9].hash());
 }
@@ -166,15 +169,15 @@ fn restored_server_is_detected_as_behind() {
     let mut b = f.device_at(&line);
 
     let server = sign(&line[39], OWNER);
-    assert_eq!(a.accept(&server, &[], &[]), Ok(Outcome::ServerBehind));
-    assert_eq!(b.accept(&server, &[], &[]), Ok(Outcome::ServerBehind));
+    assert_eq!(a.accept(&server, &[], &[], None), Ok(Outcome::ServerBehind));
+    assert_eq!(b.accept(&server, &[], &[], None), Ok(Outcome::ServerBehind));
 
     let server = sign(&line[47], OWNER);
-    assert_eq!(a.accept(&server, &[], &[]), Ok(Outcome::Unchanged));
-    assert_eq!(b.accept(&server, &[], &[]), Ok(Outcome::ServerBehind));
+    assert_eq!(a.accept(&server, &[], &[], None), Ok(Outcome::Unchanged));
+    assert_eq!(b.accept(&server, &[], &[], None), Ok(Outcome::ServerBehind));
 
     let server = sign(&line[49], OWNER);
-    let result = a.accept(&server, &headers(&line[48..49]), &[]);
+    let result = a.accept(&server, &headers(&line[48..49]), &[], None);
     assert_eq!(result, Ok(Outcome::Advanced));
 }
 
@@ -189,9 +192,9 @@ fn server_with_an_older_member_list_is_behind() {
         list_hash: list.hash(),
         ..child(&[&first], 0)
     };
-    let result = vault.accept(&sign(&second, OWNER), &[], &[sign_list(&list, OWNER)]);
+    let result = vault.accept(&sign(&second, OWNER), &[], &[sign_list(&list, OWNER)], None);
     assert_eq!(result, Ok(Outcome::Advanced));
-    let result = vault.accept(&sign(&first, OWNER), &[], &[f.signed_list()]);
+    let result = vault.accept(&sign(&first, OWNER), &[], &[f.signed_list()], None);
     assert_eq!(result, Ok(Outcome::ServerBehind));
 }
 
@@ -206,7 +209,7 @@ fn merge_after_restore_is_accepted_by_every_device() {
     let mut c = f.device_at(&line[..40]);
 
     let other = child(&[&line[39]], 9);
-    let result = b.accept(&sign(&other, WRITER), &[], &[]);
+    let result = b.accept(&sign(&other, WRITER), &[], &[], None);
     assert_eq!(
         result,
         Ok(Outcome::Fork {
@@ -220,7 +223,7 @@ fn merge_after_restore_is_accepted_by_every_device() {
     let mut all = headers(&line[40..]);
     all.push(other.encode());
     for device in [&mut a, &mut b, &mut c] {
-        let result = device.accept(&sign(&merge, OWNER), &all, &[]);
+        let result = device.accept(&sign(&merge, OWNER), &all, &[], None);
         assert_eq!(result, Ok(Outcome::Advanced));
     }
 }
@@ -240,7 +243,7 @@ fn removed_member_cannot_write_with_the_old_list() {
     };
     let signed_list = sign_list(&list, OWNER);
     vault
-        .accept(&sign(&second, OWNER), &[], &[signed_list])
+        .accept(&sign(&second, OWNER), &[], &[signed_list], None)
         .unwrap();
 
     // On top of the new state, but referencing the old list.
@@ -249,15 +252,15 @@ fn removed_member_cannot_write_with_the_old_list() {
         list_hash: f.list.hash(),
         ..child(&[&second], 1)
     };
-    let result = vault.accept(&sign(&old_list, WRITER), &[], &[]);
+    let result = vault.accept(&sign(&old_list, WRITER), &[], &[], None);
     assert_eq!(result, Err(Error::InvalidManifest));
 
     // Referencing the new list, which does not contain the signer.
-    let result = vault.accept(&sign(&child(&[&second], 1), WRITER), &[], &[]);
+    let result = vault.accept(&sign(&child(&[&second], 1), WRITER), &[], &[], None);
     assert_eq!(result, Err(Error::NotPermitted));
 
     // On top of the old state. This is a fork that must not be merged.
-    let result = vault.accept(&sign(&child(&[&first], 1), WRITER), &[], &[]);
+    let result = vault.accept(&sign(&child(&[&first], 1), WRITER), &[], &[], None);
     assert_eq!(
         result,
         Ok(Outcome::Fork {
@@ -276,6 +279,7 @@ fn newer_list_invalidates_a_manifest_that_ignores_it() {
         &sign(&child(&[&first], 1), WRITER),
         &[],
         &[sign_list(&list, OWNER)],
+        None,
     );
     assert_eq!(result, Err(Error::StaleMemberList));
 }
@@ -285,7 +289,7 @@ fn readers_cannot_write() {
     let f = Fixture::new();
     let first = f.first();
     let mut vault = f.open(&first);
-    let result = vault.accept(&sign(&child(&[&first], 1), READER), &[], &[]);
+    let result = vault.accept(&sign(&child(&[&first], 1), READER), &[], &[], None);
     assert_eq!(result, Err(Error::NotPermitted));
 }
 
@@ -300,7 +304,7 @@ fn higher_seq_without_common_line_is_a_fork() {
     while other.len() < 20 {
         other.push(child(&[&other[other.len() - 1]], 9));
     }
-    let result = vault.accept(&sign(&other[19], OWNER), &headers(&other), &[]);
+    let result = vault.accept(&sign(&other[19], OWNER), &headers(&other), &[], None);
     assert_eq!(
         result,
         Ok(Outcome::Fork {
@@ -339,7 +343,7 @@ fn change_list(members: Vec<Member>, signer: u8) -> Result<Outcome, Error> {
         ..child(&[&first], 0)
     };
     f.open(&first)
-        .accept(&sign(&next, OWNER), &[], &[sign_list(&list, signer)])
+        .accept(&sign(&next, OWNER), &[], &[sign_list(&list, signer)], None)
 }
 
 #[test]
@@ -420,12 +424,12 @@ fn manifest_rules_are_enforced() {
     ];
     for manifest in bad {
         let mut vault = f.device_at(&line);
-        let result = vault.accept(&sign(&manifest, OWNER), &[], &[]);
+        let result = vault.accept(&sign(&manifest, OWNER), &[], &[], None);
         assert!(result.is_err(), "accepted {manifest:?}");
         assert_eq!(*vault.head(), line[2].hash());
     }
     let mut vault = f.device_at(&line);
-    let result = vault.accept(&sign(&good, OWNER), &[], &[]);
+    let result = vault.accept(&sign(&good, OWNER), &[], &[], None);
     assert_eq!(result, Ok(Outcome::Advanced));
 }
 
@@ -439,7 +443,7 @@ fn rules_also_apply_to_intermediate_headers() {
         ..child(&[&line[1]], 0)
     };
     let head = child(&[&skipped], 0);
-    let result = vault.accept(&sign(&head, OWNER), &[skipped.encode()], &[]);
+    let result = vault.accept(&sign(&head, OWNER), &[skipped.encode()], &[], None);
     assert_eq!(result, Err(Error::InvalidManifest));
 }
 
@@ -601,6 +605,7 @@ fn vault_cannot_be_opened_with_a_foreign_genesis() {
     let foreign = Genesis {
         random: [7; 32],
         owner: print(&key(WRITER)),
+        organization: None,
     };
     let result = Vault::open(
         &f.genesis.vault_id(),
@@ -608,6 +613,7 @@ fn vault_cannot_be_opened_with_a_foreign_genesis() {
         &[f.signed_list()],
         &sign(&f.first(), OWNER),
         &[],
+        None,
     );
     assert_eq!(result.err(), Some(Error::WrongSubject));
 }

@@ -18,6 +18,9 @@ pub enum Kind {
     Share,
     ServerChallenge,
     EmergencyAccess,
+    OrgGenesis,
+    OrgState,
+    OrgRootApproval,
 }
 
 impl Kind {
@@ -31,6 +34,9 @@ impl Kind {
             Kind::Share => "share",
             Kind::ServerChallenge => "server-challenge",
             Kind::EmergencyAccess => "emergency-access",
+            Kind::OrgGenesis => "org-genesis",
+            Kind::OrgState => "org-state",
+            Kind::OrgRootApproval => "org-root-approval",
         }
     }
 }

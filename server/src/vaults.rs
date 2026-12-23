@@ -86,6 +86,7 @@ pub(crate) fn create(
         &decode_all(&push.lists)?,
         &Signed::decode(&push.manifest.0)?,
         &payloads(&push.headers),
+        None,
     )?;
     let role = vault
         .members()
@@ -155,6 +156,7 @@ pub(crate) fn push(
         &Signed::decode(&push.manifest.0)?,
         &payloads(&push.headers),
         &decode_all(&push.lists)?,
+        None,
     )?;
     match outcome {
         Outcome::Advanced => store(tx, user_id, role, &vault_id, &vault, known_list, push),

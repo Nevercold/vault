@@ -1,0 +1,140 @@
+# Organizations
+
+Status: draft. The rules for the organization state and for vaults are implemented in `core/state`. Invitations and recovery are not implemented yet.
+
+An organization is a list of people with roles, signed by a root key or by admins. It owns vaults that do not depend on a single account. The types and notation are those of the [state model](state-model.md).
+
+## 1. Keys
+
+| Key | Held by | Purpose |
+| --- | --- | --- |
+| Root key (Ed25519) | owners | Appoints admins and owners, replaces the recovery key |
+| Recovery key (X-Wing) | owners | Opens vaults whose managers are all gone |
+| Identity keys | each member | Everything else |
+
+The private root and recovery keys are stored in an item of the owners vault, an ordinary organization vault that only owners may be members of. The `account_key` of a member is never encrypted for the organization.
+
+## 2. Genesis (`org-genesis`)
+
+```cddl
+org_genesis = {
+  1: 1,
+  2: bytes .size 32,                  ; random
+  3: fingerprint,                     ; first root key
+}
+```
+
+`org_id = H(org_genesis)`. It is signed by the root key.
+
+## 3. Organization state (`org-state`)
+
+```cddl
+org_state = {
+  1: 1,
+  2: hash,                            ; org_id
+  3: u,                               ; number, starts at 1
+  4: hash / null,                     ; H of the previous state, null only for number 1
+  5: fingerprint,                     ; root key
+  6: tstr,                            ; name, 1 to 100 characters
+  7: bytes .size 1216,                ; public recovery key
+  8: hash,                            ; vault_id of the owners vault
+  9: 0 / 1,                           ; whether members may export items
+  10: [+ org_member],                 ; sorted by user_id, no duplicates
+}
+org_member = {
+  1: id,                              ; user_id
+  2: fingerprint,
+  3: 0 / 1 / 2,                       ; member, admin, owner
+}
+```
+
+Rules:
+
+1. State 1 is signed by the key from the genesis record and names it in field 5.
+2. State n+1 references state n in field 4.
+3. The root key may change everything except field 5.
+4. Admins and owners may sign with their identity key. They may only add, change or remove entries that have role 0 before and after.
+5. Members and admins may sign a state that differs only in the absence of their own entry. This is how they leave.
+6. There is always at least one owner. Fingerprints are unique, and none of them is the root key.
+7. Field 5 changes only as described in section 4.
+
+Clients and the server keep all states. A client never replaces a state it knows by another one with the same number. If it is shown one, the server or an owner is misbehaving, and the client stops all changes in the organization.
+
+A chain has two advantages over certificates: a removal is a state like any other and needs no revocation list that a server could withhold, and vaults can refer to a certain state.
+
+## 4. Replacing the root key
+
+An owner who leaves knows the root key, so it has to be replaced. A signature by the old key is not enough for that, because a former owner could make one too.
+
+```cddl
+root_approval = {                     ; signed, type "org-root-approval"
+  1: 1,
+  2: hash,                            ; H of the state with the new root key
+}
+```
+
+A state with another key in field 5 is signed by the old root key. Clients accept it if approvals by more than half of the owners in the previous state exist, signed with their identity keys.
+
+If there are not enough owners left, members have to get the hash of the new state through another channel, as in a new invitation. A state confirmed that way may be signed by the old or the new root key. The hash also covers all states before it.
+
+The recovery key and the keys of all organization vaults are replaced at the same time.
+
+## 5. Vaults
+
+The genesis record of an organization vault has kind 1. Field 4 is the fingerprint of the admin who created it and signed the record, field 5 the `org_id`. The member list has one more field:
+
+```cddl
+  6: { 1: u, 2: hash },               ; number and H of an organization state
+```
+
+These rules replace rules 1 to 5 for private vaults:
+
+1. List 1 is signed by the key from the genesis record.
+2. List n+1 references list n. Its signer has role 2 (`manage`) in list n, or is the root key in the state from field 6 of list n+1.
+3. The number in field 6 never decreases, and the hash is that of the state with this number.
+4. Role 3 does not exist. At least one member has role 2.
+5. All members are in the state named in field 6, with the same fingerprint. Those with role 2 are admins or owners there. In the owners vault, everyone is an owner.
+6. The signer of the newest list is an admin, an owner or the root key in the newest state the client knows.
+7. The signer of the newest manifest is in the newest state the client knows, in addition to the rules for manifests.
+
+Rule 6 and 7 apply to what a client receives, not to what it has accepted before. The newest signer confirms everything before it through the hashes, so older signers may have left. Without rule 6, a former admin could sign a list that refers to an old state.
+
+When someone leaves, the vaults they had access to get a new `vault_key`, a new member list and a new manifest, signed by one of the remaining managers. Until that has happened, a device without an earlier state of the vault cannot open it. It reports this as unconfirmed, not as an attack.
+
+A client that receives a list referring to an organization state it does not know fetches the missing states first. The server cannot hide a removal from someone who sees newer changes to a vault.
+
+## 6. Recovery
+
+Each `vault_key` of an organization vault is also encrypted for the recovery key. If a vault has no manager left, an owner opens it with the recovery key and signs a new member list with the root key. All members see in the list that this has happened.
+
+Private vaults of members are not covered. Losing all owners means losing the root key.
+
+## 7. Invitations
+
+An invitation is a link that the organization sends through its own channels, never through the server:
+
+```
+https://<server>/#org.<org_id>.<H(newest state)>.<invitation_id>.<secret>
+```
+
+Browsers do not send the part after `#`. `secret` consists of 32 random bytes and is stored in the home vault of the admin who created the invitation. All values are base64url without padding.
+
+1. The new member's client loads the states and requires that the state with the hash from the link is one of them.
+2. It sends `user_id`, its fingerprint and `HMAC-SHA-256(secret, request)` to the server, where `request` is the CBOR array `["vault/v1/org-join", org_id, invitation_id, user_id, fingerprint]`.
+3. The admin's client checks the code and adds the member to a new state. An invitation works once and expires after 7 days.
+
+The link authenticates both sides: the organization through the hash, and the new member through the secret. Whoever sees the link before it is used can take the place of the invited person, so admins see the email address of the account before they confirm.
+
+## 8. Required test cases
+
+The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
+
+1. An admin who appoints another admin, changes the name or removes an owner.
+2. A member who removes someone else, or changes their own role.
+3. Two different states with the same number.
+4. A new root key without approvals, with half of the owners, with approvals by former owners, and with a hash from another channel.
+5. A removed admin who signs a member list that refers to an old state.
+6. A removed member who signs a manifest.
+7. A member list with someone who is not in the organization, or with a manager who is not an admin.
+8. A vault of one organization presented with the state of another one.
+9. An owners vault with an admin in it.

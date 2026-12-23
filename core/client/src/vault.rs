@@ -214,6 +214,7 @@ impl LocalVault {
         let genesis = Genesis {
             random: vault_crypto::random()?,
             owner,
+            organization: None,
         };
         let vault_id = genesis.vault_id();
         let genesis = keys.identity.sign(Kind::VaultGenesis, genesis.encode());
@@ -222,6 +223,7 @@ impl LocalVault {
             number: 1,
             previous: None,
             members: others.to_vec(),
+            organization: None,
         };
         members.members.push(Member {
             user_id: *keys.user_id,
@@ -249,6 +251,7 @@ impl LocalVault {
             std::slice::from_ref(&list),
             &manifest,
             &[],
+            None,
         )?;
         let grant = own_grant(keys.account_key, keys.user_id, &vault_id, 1, &key)?;
         let vault = LocalVault {
@@ -513,7 +516,7 @@ impl LocalVault {
         let headers = payloads(&remote.headers);
         let lists = decode_all(&remote.lists)?;
         let mut state = self.state.clone();
-        let outcome = state.accept(&signed, &headers, &lists)?;
+        let outcome = state.accept(&signed, &headers, &lists, None)?;
         let signer_may_write = match outcome {
             Outcome::Unchanged => return Ok(Received::Unchanged),
             Outcome::ServerBehind => return Ok(Received::ServerBehind),
@@ -644,6 +647,7 @@ impl LocalVault {
                 number: members.number + 1,
                 previous: Some(members.hash()),
                 members: new,
+                organization: None,
             };
             members.members.sort_by_key(|m| m.user_id);
             lists.push(identity.sign(Kind::MemberList, members.encode()));
@@ -763,9 +767,9 @@ impl LocalVault {
 
     /// Makes a change permanent after the server has accepted it.
     pub fn adopt(&mut self, store: &Store, prepared: Prepared) -> Result<(), Error> {
-        let outcome = self
-            .state
-            .accept(&prepared.signed, &prepared.headers, &prepared.lists)?;
+        let outcome =
+            self.state
+                .accept(&prepared.signed, &prepared.headers, &prepared.lists, None)?;
         if outcome != Outcome::Advanced {
             return Err(Error::DamagedStorage);
         }
@@ -830,6 +834,7 @@ pub(crate) fn verify_new(vault_id: &Hash, remote: &api::VaultState) -> Result<Va
         &decode_all(&remote.lists)?,
         &Signed::decode(&remote.manifest.0)?,
         &payloads(&remote.headers),
+        None,
     )?)
 }
 

@@ -51,8 +51,8 @@ genesis = {
   1: 1,                               ; format version
   2: bytes .size 32,                  ; random
   3: 0 / 1,                           ; 0 = private, 1 = organization
-  4: fingerprint,                     ; owner or organization root key
-  ? 5: id,                            ; org_id, present only for kind 1
+  4: fingerprint,                     ; owner, or creator for kind 1
+  ? 5: hash,                          ; org_id, present only for kind 1
 }
 ```
 
@@ -85,7 +85,7 @@ Rules for private vaults:
 4. There is always exactly one owner. Clients reject any change to the owner's entry. An owner with a new identity key moves to a new vault, see section 9.
 5. Fingerprints are unique within a list.
 
-The server keeps all lists, because a new device verifies the chain from list 1. For organization vaults, a certificate chain to the root key replaces rules 1 to 3. That document does not exist yet.
+The server keeps all lists, because a new device verifies the chain from list 1. Vaults of an [organization](organizations.md) have another field and other rules.
 
 ## 5. Manifest (`manifest`)
 
