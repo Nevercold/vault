@@ -1,6 +1,7 @@
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
-use vault_state::cbor::Value;
+use sha2::{Digest, Sha256};
+use vault_state::cbor::{Value, record};
 use vault_state::{Hash, Id};
 use zeroize::Zeroizing;
 
@@ -102,6 +103,23 @@ pub struct SealedItem {
 }
 
 impl SealedItem {
+    /// The blob stored on the server.
+    pub fn encode(&self) -> Vec<u8> {
+        record([
+            Value::Bytes(self.wrapped_key.clone()),
+            Value::Bytes(self.ciphertext.clone()),
+        ])
+        .encode()
+    }
+
+    pub fn decode(blob: &[u8]) -> Result<Self, Error> {
+        let [wrapped_key, ciphertext] = Value::decode(blob)?.fields()?;
+        Ok(SealedItem {
+            wrapped_key: wrapped_key.bytes()?,
+            ciphertext: ciphertext.bytes()?,
+        })
+    }
+
     /// Encrypts with a new item key. `plaintext` must already be padded.
     pub fn seal(vault_key: &VaultKey, item: &ItemRef, plaintext: &[u8]) -> Result<Self, Error> {
         let key = ItemKey::generate()?;
@@ -128,4 +146,36 @@ impl SealedItem {
             &self.ciphertext,
         )
     }
+}
+
+/// Identifies a blob or an encrypted item list.
+pub fn blob_hash(blob: &[u8]) -> Hash {
+    Sha256::digest(blob).into()
+}
+
+fn list_context(vault_id: &Hash, seq: u64) -> Value {
+    Value::Array(vec![
+        Value::Text("vault/v1/item-list".into()),
+        Value::Bytes(vault_id.to_vec()),
+        Value::Uint(seq),
+    ])
+}
+
+/// Encrypts an item list. `plaintext` must already be padded.
+pub fn seal_list(
+    key: &VaultKey,
+    vault_id: &Hash,
+    seq: u64,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, Error> {
+    seal(key.expose(), &list_context(vault_id, seq), plaintext)
+}
+
+pub fn open_list(
+    key: &VaultKey,
+    vault_id: &Hash,
+    seq: u64,
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    open(key.expose(), &list_context(vault_id, seq), sealed)
 }

@@ -80,6 +80,7 @@ The `account_key` is wrapped up to four times: with a key from the OPAQUE `expor
 | Wrapped `item_key` | purpose, `vault_id`, `item_id`, `revision` |
 | Wrapped `account_key` | purpose, `user_id`, kind of wrap, `device_id` for devices |
 | Private keys | purpose, `user_id`, key version |
+| Item list | purpose, `vault_id`, `seq` |
 | Shared `vault_key` | purpose, `vault_id`, `key_epoch`, recipient, role |
 | Attachment block | purpose, `vault_id`, `item_id`, `attachment_id`, block number, last-block flag |
 
@@ -202,14 +203,15 @@ Users can give a trusted contact access to selected vaults after a waiting perio
 
 Item types are login, passkey, TOTP, note, card, address, identity, bank account and SSH key. The type is encrypted. Card and address fields follow the HTML `autocomplete` tokens.
 
-A signed manifest per vault lists the valid items with their revision and ciphertext hash. Manifests form a hash chain. Clients accept a new manifest only if it descends from the last one they verified. The rules are in [`spec/state-model.md`](../spec/state-model.md).
+A signed manifest per vault commits to the list of valid items with their revision and ciphertext hash. Manifests form a hash chain. Clients accept a new manifest only if it descends from the last one they verified. The rules are in [`spec/state-model.md`](../spec/state-model.md).
 
 - Merges are done by the client, per field. The later change wins, based on a hybrid logical clock. Losing values are kept in the item's history.
 - If one side deletes an item and the other edits it, the edit wins and the user is told.
-- Deleted items stay listed as deleted for 30 days.
+- Deleted items can be restored for 30 days.
 - Passkeys are only created or deleted, never merged. Their signature counter is always 0.
 - Attachments are encrypted in blocks with their own key, which is stored inside the encrypted item.
-- The server keeps the last 20 revisions of an item by default.
+- An item carries the last 20 values of each field in its encrypted content.
+- The list of items is encrypted too. The server stores blobs without knowing which item they belong to.
 
 ## Platforms
 

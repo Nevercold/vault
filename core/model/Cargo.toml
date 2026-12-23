@@ -1,0 +1,20 @@
+[package]
+name = "vault-model"
+description = "Items, item lists and merging"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2.0"
+vault-crypto = { path = "../crypto" }
+vault-state = { path = "../state" }
+zeroize = "1.9"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

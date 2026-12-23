@@ -96,7 +96,7 @@ manifest = {
   3: u,                               ; seq, starts at 1
   4: u,                               ; key_epoch, starts at 1
   5: [* hash],                        ; parents, sorted, no duplicates
-  6: hash,                            ; root of the item list
+  6: hash,                            ; hash of the encrypted item list
   7: u,                               ; member list number
   8: hash,                            ; H of that member list
 }
@@ -114,7 +114,7 @@ For a manifest M with parents P:
 
 The server accepts a new member list only together with the manifest that references it, in one transaction.
 
-The item list holds the `item_id`, `revision`, ciphertext hash and status (active or deleted) of each item, plus history entries. Its structure and root are open (O2).
+`items_root` is the SHA-256 of the encrypted item list, which is defined in [items](items.md).
 
 ## 6. Accepting a manifest
 
@@ -230,8 +230,7 @@ The cases are implemented in `core/state/tests/state_model.rs`. JSON test vector
 ## 12. Open questions
 
 - O1: Changing the owner, or the owner's identity key. The genesis record keeps naming the old key. Likely a separate object signed by both keys. If the old key is compromised, only comparing fingerprints in person counts.
-- O2: Structure of the item list. Start with a flat sorted list and only move to a Merkle tree if measurements call for it.
 - O3: How to present and resolve diverged member lists.
 - O4: How a new device learns the pinned contacts and vault anchors. An encrypted system item in the private vault would be covered by its manifest.
 - O5: Headers and lists grow forever. Truncating them needs signed checkpoints with their own rules.
-- O6: The server can read manifest headers and member lists. The item list should be encrypted if possible.
+- O6: The server can read manifest headers and member lists.

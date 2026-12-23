@@ -53,10 +53,11 @@ The associated data is a deterministic CBOR array. Its first element names the p
 | --- | --- | --- |
 | Item | `item_key` | `["vault/v1/item", vault_id, item_id, revision]` |
 | `item_key` | `vault_key` | `["vault/v1/item-key", vault_id, item_id, revision]` |
+| Item list | `vault_key` | `["vault/v1/item-list", vault_id, seq]` |
 | `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local"]` |
 | Identity | `account_key` | `["vault/v1/identity", user_id, number]` |
 
-Every item revision has a new `item_key`. Items are padded before encryption; the item format will define how.
+Every item revision has a new `item_key`. Items and item lists are padded before encryption as described in [items](items.md).
 
 XChaCha20-Poly1305 does not commit to its key. A ciphertext could therefore be built to decrypt under two different keys. For items the manifest fixes the ciphertext hash, and an authorized writer gains nothing beyond what they can write anyway.
 

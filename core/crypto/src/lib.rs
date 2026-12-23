@@ -8,7 +8,7 @@ pub mod opaque;
 mod password;
 mod share;
 
-pub use aead::{ItemRef, SealedItem, WrapKind};
+pub use aead::{ItemRef, SealedItem, WrapKind, blob_hash, open_list, seal_list};
 pub use error::Error;
 pub use identity::{Identity, KeyBundle};
 pub use keys::{AccountKey, Kek, RecoveryKey, SecretKey, VaultKey};
