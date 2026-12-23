@@ -9,6 +9,7 @@ mod client;
 mod emergency;
 mod error;
 mod generate;
+mod identity;
 mod kit;
 mod matching;
 mod pairing;

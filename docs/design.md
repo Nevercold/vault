@@ -145,7 +145,7 @@ Using the recovery key runs the same rotation, and also replaces the Secret Key 
 The app offers two levels. In both, the device is removed from the account state, its sessions end, the Secret Key and `account_key` are replaced, and the user's own vaults are re-encrypted. For shared vaults, the user rotates the key if they manage the vault. Otherwise the managers are asked to.
 
 - Lost while locked: the remaining devices receive a signed package with the new `account_key` and Secret Key. Each device asks for the master password once and recreates its own local wrap.
-- Compromised: the attacker may have the identity key and could sign such packages. There are no packages. The user gets a new identity key, all devices sign in again, contacts verify the new fingerprint, and organizations issue a new certificate.
+- Compromised: the attacker may have the identity key and could sign such packages. There are no packages. The user gets a new identity key and new vaults with the same items, all devices are set up again, contacts verify the new fingerprint, and organizations issue a new certificate. The app reminds the user to change the stored passwords as well.
 
 ## Sharing
 

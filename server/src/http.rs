@@ -68,9 +68,10 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::ReplaceCredentials>(r, |_, tx, s, c| {
         accounts::replace_credentials(tx, s, c)
     });
+    r = private::<api::ReplaceIdentity>(r, |_, tx, s, c| accounts::replace_identity(tx, s, c));
     r = private::<api::FindUser>(r, |_, tx, _, c| accounts::find(tx, c));
     r = private::<api::ListVaults>(r, |_, tx, s, _| vaults::list(tx, &s.user_id));
-    r = private::<api::CreateVault>(r, |_, tx, s, c| vaults::create(tx, &s.user_id, c));
+    r = private::<api::CreateVault>(r, |_, tx, s, c| vaults::create(tx, &s.user_id, c, None));
     r = private::<api::Pull>(r, |_, tx, s, c| vaults::pull(tx, &s.user_id, c));
     r = private::<api::PushVault>(r, |_, tx, s, c| vaults::push(tx, &s.user_id, c));
     r = private::<api::DeleteVault>(r, |_, tx, s, c| vaults::delete(tx, &s.user_id, c));

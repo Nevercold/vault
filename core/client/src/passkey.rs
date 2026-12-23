@@ -4,6 +4,7 @@
 //! new passkey in an encrypted file, which the app takes over when it is
 //! unlocked and with each sync.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use vault_model::{Item, Passkey};
@@ -44,6 +45,13 @@ impl Pending {
             item: item.fixed().ok()?,
             passkey: Passkey::from_field(&name, &value)?,
         })
+    }
+
+    /// Follows a vault that was replaced.
+    pub(crate) fn follow(&mut self, replaced: &BTreeMap<Hash, Hash>) {
+        if let Some(new) = replaced.get(&self.vault) {
+            self.vault = *new;
+        }
     }
 
     fn write(&self, item: &mut ItemWriter) -> Result<(), Error> {

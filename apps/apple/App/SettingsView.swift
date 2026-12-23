@@ -112,7 +112,7 @@ private struct EmergencySettings: View {
 
 private struct AccountSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var isChangingPassword = false
+    @State private var newKeys: NewKeys?
     @State private var isKeyVisible = false
     @State private var isRemoving = false
 
@@ -134,16 +134,22 @@ private struct AccountSettings: View {
                     }
                 }
                 Section("Fingerprint") {
-                    Text(session.fingerprint())
+                    Text(model.snapshot.fingerprint)
                         .font(.body.monospaced())
                         .textSelection(.enabled)
                 }
                 Section {
-                    Button("Change Master Password…") { isChangingPassword = true }
+                    Button("Change Master Password…") { newKeys = .password }
                     Button("Remove Account from This Mac…") { isRemoving = true }
                 }
+                Section {
+                    Button("Replace All Keys…") { newKeys = .everything }
+                } footer: {
+                    Text("Do this if someone had access to one of your devices while Vault was unlocked.")
+                        .foregroundStyle(.secondary)
+                }
             }
-            .sheet(isPresented: $isChangingPassword) { NewKeysForm(removing: nil) }
+            .sheet(item: $newKeys) { NewKeysForm(reason: $0) }
             .alert("Remove the account from this Mac?", isPresented: $isRemoving) {
                 Button("Cancel", role: .cancel) {}
                 Button("Remove") {
@@ -166,7 +172,7 @@ private struct AccountSettings: View {
 
 private struct DeviceSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var deviceToRemove: DeviceInfo?
+    @State private var newKeys: NewKeys?
     @State private var isAdding = false
 
     var body: some View {
@@ -181,7 +187,7 @@ private struct DeviceSettings: View {
                             if device.isCurrent {
                                 Text("This Mac")
                             } else {
-                                Button("Remove…") { deviceToRemove = device }
+                                Button("Remove…") { newKeys = .device(device) }
                             }
                         } label: {
                             Text(device.id.prefix(8)).monospaced()
@@ -192,7 +198,7 @@ private struct DeviceSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .sheet(item: $deviceToRemove) { NewKeysForm(removing: $0) }
+            .sheet(item: $newKeys) { NewKeysForm(reason: $0) }
             .sheet(isPresented: $isAdding) { AddDeviceView() }
         } else {
             LockedNotice()
@@ -200,13 +206,34 @@ private struct DeviceSettings: View {
     }
 }
 
-extension DeviceInfo: Identifiable {}
+/// Why the user needs new keys.
+private enum NewKeys: Identifiable {
+    case password
+    case device(DeviceInfo)
+    case everything
 
-/// Changes the password, or removes a device. Both create new keys.
+    var id: String {
+        switch self {
+        case .password: "password"
+        case .device(let device): device.id
+        case .everything: "everything"
+        }
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .password: "Change Password"
+        case .device: "Remove Device"
+        case .everything: "Replace All Keys"
+        }
+    }
+}
+
 private struct NewKeysForm: View {
-    let removing: DeviceInfo?
+    let reason: NewKeys
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var wasUnlocked = false
     @State private var password = ""
     @State private var newPassword = ""
     @State private var repeated = ""
@@ -214,17 +241,36 @@ private struct NewKeysForm: View {
     @State private var message: String?
     @State private var isWorking = false
 
+    private var device: DeviceInfo? {
+        if case .device(let device) = reason { device } else { nil }
+    }
+
+    /// Whoever used an unlocked device may have the identity key as well.
+    private var replacesIdentity: Bool {
+        if case .everything = reason { true } else { wasUnlocked }
+    }
+
+    private var needsNewPassword: Bool { device == nil || replacesIdentity }
+
     private var isValid: Bool {
         if password.isEmpty { return false }
-        return removing != nil
+        return !needsNewPassword
             || (isStrongPassword(password: newPassword, email: model.session?.email() ?? "") && newPassword == repeated)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                SecureField(removing == nil ? "Current Password" : "Master Password", text: $password)
-                if removing == nil {
+                if device != nil {
+                    Section {
+                        Toggle("Someone may have used it unlocked", isOn: $wasUnlocked)
+                    } footer: {
+                        Text("Also turn this on if someone may know your master password.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                SecureField(needsNewPassword ? "Current Password" : "Master Password", text: $password)
+                if needsNewPassword {
                     Section {
                         SecureField("New Password", text: $newPassword)
                         SecureField("Repeat Password", text: $repeated)
@@ -233,12 +279,20 @@ private struct NewKeysForm: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if replacesIdentity {
+                    Section {
+                        Text(
+                            "You get a new fingerprint. Contacts have to compare it with you before they can share with you again. Members who are not your contacts lose access to your vaults."
+                        )
+                        Text("Your stored passwords may be known to someone else. Change the important ones afterwards.")
+                    }
+                }
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
             .fixedSize(horizontal: false, vertical: true)
             .disabled(isWorking)
-            .navigationTitle(removing == nil ? "Change Password" : "Remove Device")
+            .navigationTitle(reason.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -262,8 +316,8 @@ private struct NewKeysForm: View {
     private func createKit() {
         do {
             var kit = try newEmergencyKit()
-            // Only a lost device makes the old Secret Key unsafe.
-            if removing == nil, let session = model.session { kit.secretKey = session.secretKey() }
+            // The old Secret Key stays safe when only the password changes.
+            if case .password = reason, let session = model.session { kit.secretKey = session.secretKey() }
             self.kit = kit
         } catch {
             message = error.userMessage
@@ -273,17 +327,21 @@ private struct NewKeysForm: View {
     private func submit(_ kit: EmergencyKit) {
         isWorking = true
         message = nil
-        let (old, new, device) = (password, newPassword, removing?.id)
+        let (old, new, device) = (password, newPassword, device?.id)
+        let replacesIdentity = replacesIdentity
         Task {
             do {
                 try await model.perform { session in
-                    if let device {
+                    if replacesIdentity {
+                        try session.replaceIdentity(old: old, new: new, kit: kit)
+                    } else if let device {
                         try session.removeDevice(id: device, password: old, kit: kit)
                     } else {
                         try session.changePassword(old: old, new: new, kit: kit)
                     }
                     QuickUnlock.passwordWasUsed(in: session)
                 }
+                if replacesIdentity { model.place = .all }
                 model.sync()
                 dismiss()
             } catch {

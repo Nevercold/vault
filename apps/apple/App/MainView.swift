@@ -32,6 +32,7 @@ struct MainView: View {
             case .renameVault(let vault): VaultNameView(vault: vault)
             case .members(let vault): MembersView(vaultId: vault.id)
             case .addContact: AddContactView()
+            case .compare(let contact): AddContactView(changed: contact)
             case .export: ExportView()
             case .reconnect: ReconnectView()
             case .codeSetup(let setup): CodeSetupView(setup: setup)
@@ -144,6 +145,7 @@ struct SidebarView: View {
         .safeAreaInset(edge: .top) {
             VStack(spacing: 0) {
                 EmergencyNotice()
+                ChangedContactNotice()
                 SyncStatus()
             }
         }
@@ -157,6 +159,17 @@ struct SidebarView: View {
             }
         } message: {
             Text("The vault is deleted for all its members. This can’t be undone.")
+        }
+        .alert(
+            "Remove “\(model.vaultToForget?.name ?? "")” from this Mac?",
+            isPresented: Binding { model.vaultToForget != nil } set: { if !$0 { model.vaultToForget = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove") {
+                if let vault = model.vaultToForget { model.forget(vault) }
+            }
+        } message: {
+            Text("The vault is not on the server anymore. This may be the only copy of its items.")
         }
     }
 }
@@ -172,8 +185,12 @@ struct VaultActions: View {
         if !vault.isHome {
             Button("Members…", systemImage: "person.2") { model.sheet = .members(vault) }
             Divider()
-            Button("Delete…", systemImage: "trash") { model.vaultToDelete = vault }
-                .disabled(vault.role != .owner)
+            if vault.isAvailable {
+                Button("Delete…", systemImage: "trash") { model.vaultToDelete = vault }
+                    .disabled(vault.role != .owner)
+            } else {
+                Button("Remove from This Mac…", systemImage: "trash") { model.vaultToForget = vault }
+            }
         }
     }
 }
@@ -218,6 +235,27 @@ private struct EmergencyNotice: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Contacts with a new identity get nothing until the user has compared it.
+private struct ChangedContactNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let contact = model.report.changedContacts.first {
+            Button { model.sheet = .compare(contact) } label: {
+                Label("\(contact.email) has a new fingerprint", systemImage: "person.badge.shield.exclamationmark")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Compare fingerprints again to keep sharing with this person")
         }
     }
 }

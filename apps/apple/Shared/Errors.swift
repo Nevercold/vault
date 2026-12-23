@@ -18,6 +18,11 @@ extension Error {
             String(localized: "Your session has ended. Sign in again to sync.")
         case .DeviceRemoved:
             String(localized: "This Mac was removed from the account.")
+        case .IdentityReplaced:
+            String(
+                localized:
+                    "Your keys were replaced on another device. Remove the account from this Mac in the settings, then sign in again."
+            )
         case .EmailTaken:
             String(localized: "There is already an account with this email address.")
         case .RegistrationClosed:

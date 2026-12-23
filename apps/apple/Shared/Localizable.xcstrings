@@ -3430,6 +3430,156 @@
           }
         }
       }
+    },
+    "Your keys were replaced on another device. Remove the account from this Mac in the settings, then sign in again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem Mac und melde dich dann neu an."
+          }
+        }
+      }
+    },
+    "Remove “%@” from this Mac?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ von diesem Mac entfernen?"
+          }
+        }
+      }
+    },
+    "The vault is not on the server anymore. This may be the only copy of its items." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Tresor ist nicht mehr auf dem Server. Das ist vielleicht die einzige Kopie seiner Einträge."
+          }
+        }
+      }
+    },
+    "Remove from This Mac…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Von diesem Mac entfernen …"
+          }
+        }
+      }
+    },
+    "%@ has a new fingerprint" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ hat einen neuen Fingerabdruck"
+          }
+        }
+      }
+    },
+    "Compare fingerprints again to keep sharing with this person" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergleicht die Fingerabdrücke erneut, um weiter miteinander zu teilen"
+          }
+        }
+      }
+    },
+    "Confirm" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätigen"
+          }
+        }
+      }
+    },
+    "This person has replaced their keys, or someone is pretending to be them. Only confirm if they told you about it themselves." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Person hat ihre Schlüssel ersetzt, oder jemand gibt sich für sie aus. Bestätige nur, wenn sie dir selbst davon erzählt hat."
+          }
+        }
+      }
+    },
+    "Replace All Keys…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Schlüssel ersetzen …"
+          }
+        }
+      }
+    },
+    "Replace All Keys" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Schlüssel ersetzen"
+          }
+        }
+      }
+    },
+    "Do this if someone had access to one of your devices while Vault was unlocked." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mach das, wenn jemand Zugriff auf eines deiner Geräte hatte, während Vault entsperrt war."
+          }
+        }
+      }
+    },
+    "Someone may have used it unlocked" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jemand könnte es entsperrt benutzt haben"
+          }
+        }
+      }
+    },
+    "Also turn this on if someone may know your master password." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schalte das auch ein, wenn jemand dein Master-Passwort kennen könnte."
+          }
+        }
+      }
+    },
+    "You get a new fingerprint. Contacts have to compare it with you before they can share with you again. Members who are not your contacts lose access to your vaults." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du bekommst einen neuen Fingerabdruck. Kontakte müssen ihn mit dir vergleichen, bevor sie wieder mit dir teilen können. Mitglieder, die nicht zu deinen Kontakten gehören, verlieren den Zugriff auf deine Tresore."
+          }
+        }
+      }
+    },
+    "Your stored passwords may be known to someone else. Change the important ones afterwards." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jemand anderes könnte deine gespeicherten Passwörter kennen. Ändere danach die wichtigen."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

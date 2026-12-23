@@ -79,10 +79,10 @@ member = {
 
 Rules for private vaults:
 
-1. List 1 is signed by the key from the genesis record and names it as the only owner.
+1. List 1 is signed by the key from the genesis record and names it as the only owner. It may contain other members.
 2. List n+1 references list n in field 4. Its signer has role 2 or 3 in list n.
 3. Only the owner may grant role 2 or 3, or change entries that have one of them. Managers may remove themselves.
-4. There is always exactly one owner. A transfer needs both signatures (see O1). Until that is specified, clients reject any change to the owner's entry.
+4. There is always exactly one owner. Clients reject any change to the owner's entry. An owner with a new identity key moves to a new vault, see section 9.
 5. Fingerprints are unique within a list.
 
 The server keeps all lists, because a new device verifies the chain from list 1. For organization vaults, a certificate chain to the root key replaces rules 1 to 3. That document does not exist yet.
@@ -196,7 +196,17 @@ account_state = {
 - The OPAQUE level and the minimum format version never decrease.
 - A removed `device_id` MUST NOT return. A device that comes back gets a new one.
 - Diverged states are not merged automatically. The user decides on an unlocked device. Anything removed on one side stays removed.
-- Replacing the identity key starts a new chain at 1. Other devices only adopt it by signing in again.
+
+### Replacing the identity key
+
+A user replaces the identity key when someone else may have it, for example because a device was used while it was unlocked. A signature by the old key proves nothing from then on, so nothing links the new key to the old one. Contacts compare the new fingerprint in person.
+
+- The new key starts a new chain at 1. Its only device is the one that replaced the key. Other devices are set up again and MUST NOT adopt the new key on their own.
+- The genesis record of a vault names the old key, so every vault the user owns is replaced by a new one with new keys. Items keep their ids and their history. Attachments are encrypted again.
+- The new vault starts with the members of the old one whose fingerprint belongs to a contact of the user. Others are left out, because whoever has the old key could have added them.
+- The server replaces everything in one transaction and deletes the old vaults.
+- The user's role in the vaults of others stays with the old fingerprint. Once the owner, or a manager for roles below `manage`, has verified the new one, their client updates the entry and replaces the `vault_key`.
+- A client that has verified a newer fingerprint of an owner accepts no more changes to vaults of the old one.
 
 ## 10. Restore mode
 
@@ -230,7 +240,7 @@ The cases are implemented in `core/state/tests/state_model.rs`. JSON test vector
 
 ## 12. Open questions
 
-- O1: Changing the owner, or the owner's identity key. The genesis record keeps naming the old key. Likely a separate object signed by both keys. If the old key is compromised, only comparing fingerprints in person counts.
+- O1: Handing a vault over to another owner. Until this is specified, the new owner has to copy the items.
 - O3: How to present and resolve diverged member lists.
 - O5: Headers and lists grow forever. Truncating them needs signed checkpoints with their own rules.
 - O6: The server can read manifest headers and member lists.

@@ -106,13 +106,13 @@ fn log_in(
 }
 
 /// Both OPAQUE registrations, between their two steps.
-struct NewCredentials {
+pub(crate) struct NewCredentials {
     password: Registration,
     recovery: Registration,
 }
 
 impl NewCredentials {
-    fn start(password: &str, kit: &Kit) -> Result<(Self, api::Bytes, api::Bytes), Error> {
+    pub fn start(password: &str, kit: &Kit) -> Result<(Self, api::Bytes, api::Bytes), Error> {
         let input = PasswordInput::new(&kit.secret_key, password)?;
         let (password, password_request) = Registration::start(Credential::Password(input))?;
         let recovery = Credential::Recovery(kit.recovery_key.clone());
@@ -124,7 +124,7 @@ impl NewCredentials {
         ))
     }
 
-    fn finish(
+    pub fn finish(
         self,
         started: &api::RegisterStarted,
         keys: &Keys,
@@ -168,7 +168,7 @@ impl Profile {
 
     /// Protects the `account_key` with the master password for unlocking
     /// without the server. The quick key stops working.
-    fn protect(
+    pub(crate) fn protect(
         &mut self,
         password: &str,
         secret_key: &SecretKey,
@@ -491,15 +491,20 @@ impl Client {
         // They can't be read with the new key.
         self.take_pending()?;
         let account = self.call(&api::GetAccount {})?;
+        let wrap = &account.credentials.password_wrap.0;
+        // Only someone with the password can have created this wrap, so this
+        // is not the server showing another account.
+        if let Ok(key) = AccountKey::unwrap(wrap, kek, &self.user_id(), WrapKind::Opaque)
+            && let Ok((identity, _)) = open(&account, &key)
+            && identity.fingerprint() != self.fingerprint()
+        {
+            return Err(Error::IdentityReplaced);
+        }
         if self.server_is_behind(&account)? {
             return self.repair_account(&account);
         }
-        let wrap = &account.credentials.password_wrap.0;
         let account_key = AccountKey::unwrap(wrap, kek, &self.user_id(), WrapKind::Opaque)?;
         let (identity, chain) = open(&account, &account_key)?;
-        if identity.fingerprint() != self.fingerprint() {
-            return Err(Error::ChangedIdentity);
-        }
         let mut profile = self.profile.clone();
         profile.protect(password, &self.secret_key(), &account_key)?;
         if account_key.expose() == self.account_key.expose() {
@@ -563,14 +568,17 @@ impl Client {
         let request = api::ReplaceCredentials {
             credentials: self.state.account.credentials.clone(),
             states: missing.to_vec(),
-            pushes: self.own_grants()?,
+            pushes: self.own_grants(&self.account_key)?,
         };
         self.call(&request)?;
         Ok(())
     }
 
     /// Current keys of all vaults, wrapped for the user's own devices.
-    fn own_grants(&self) -> Result<Vec<api::PushVault>, Error> {
+    pub(crate) fn own_grants(
+        &self,
+        account_key: &AccountKey,
+    ) -> Result<Vec<api::PushVault>, Error> {
         let available = self.call(&api::ListVaults {})?.vaults;
         self.vaults
             .values()
@@ -580,7 +588,7 @@ impl Client {
                     .iter()
                     .any(|h| h.vault_id.0 == *vault.id() && h.manifest.0 == *vault.state.head())
             })
-            .map(|vault| self.regrant(vault, &self.account_key))
+            .map(|vault| self.regrant(vault, account_key))
             .collect()
     }
 
@@ -650,8 +658,8 @@ impl Client {
     }
 
     /// Removes lost devices and replaces everything they knew. `kit` needs a
-    /// new Secret Key. The identity key stays the same, so this is not enough
-    /// if a device was taken over while it was unlocked.
+    /// new Secret Key. The identity key stays the same. If a device was taken
+    /// over while it was unlocked, use [`Self::replace_identity`].
     pub fn remove_devices(
         &mut self,
         devices: &[Id],

@@ -23,6 +23,8 @@ pub struct Contact {
     pub item_id: Id,
     pub person: Person,
     pub emergency: Option<EmergencySettings>,
+    /// Fingerprints that were replaced by the current one.
+    pub(crate) previous: Vec<Hash>,
 }
 
 pub(crate) fn verify_bundle(user: &api::User, fingerprint: &Hash) -> Result<KeyBundle, Error> {
@@ -67,6 +69,10 @@ impl Client {
                         fingerprint: bytes(item, "fingerprint")?,
                     },
                     emergency: emergency::settings(item),
+                    previous: item
+                        .history("fingerprint")
+                        .filter_map(|(_, value)| value.clone().fixed().ok())
+                        .collect(),
                 })
             })
             .collect()
@@ -118,12 +124,13 @@ impl Client {
                 vault_id: (*vault_id).into(),
             })?
             .users;
-        // Accounts that no longer exist have no keys.
-        members
+        // Accounts that no longer exist have no keys, and people with a new
+        // identity get none until someone has verified it.
+        Ok(members
             .iter()
             .filter_map(|m| Some((m, users.iter().find(|u| u.user_id.0 == m.user_id)?)))
-            .map(|(m, user)| Ok((m.user_id, verify_bundle(user, &m.fingerprint)?)))
-            .collect()
+            .filter_map(|(m, user)| Some((m.user_id, verify_bundle(user, &m.fingerprint).ok()?)))
+            .collect())
     }
 
     /// Shares a vault with a contact, or changes their role.
@@ -147,8 +154,90 @@ impl Client {
             fingerprint: contact.fingerprint,
             role,
         };
-        let keys = BTreeMap::from([(contact.user_id, bundle)]);
-        self.change_members(vault_id, &contact.user_id, Some((member, keys)))
+        self.change_members(vault_id, &contact.user_id, Some((member, bundle)))
+    }
+
+    /// Whether the user has verified a newer identity of this person.
+    pub(crate) fn is_outdated(&self, fingerprint: &Hash) -> bool {
+        self.contacts()
+            .iter()
+            .any(|c| c.person.fingerprint != *fingerprint && c.previous.contains(fingerprint))
+    }
+
+    /// Gives contacts access with their new identity once the user has
+    /// verified it. The vaults get new keys, because someone else may have the
+    /// old identity. Vaults with problems are tried again with the next sync.
+    pub(crate) fn renew_members(&mut self) -> Result<(), Error> {
+        let own = self.fingerprint();
+        let contacts = self.contacts();
+        let mut outdated = Vec::new();
+        for (id, vault) in self.vaults.iter().filter(|(_, v)| v.available) {
+            let role = vault.role(&own);
+            for member in &vault.state.members().members {
+                // An unknown identity may be newer than the one verified here.
+                let contact = contacts.iter().find(|c| {
+                    c.person.user_id == member.user_id
+                        && c.person.fingerprint != member.fingerprint
+                        && c.previous.contains(&member.fingerprint)
+                });
+                if let Some(contact) = contact
+                    && member.role != Role::Owner
+                    && (role == Some(Role::Owner)
+                        || role == Some(Role::Manage) && member.role < Role::Manage)
+                {
+                    outdated.push((*id, contact.person.email.clone(), member.role));
+                }
+            }
+        }
+        for (id, email, role) in outdated {
+            if let Err(Error::Network(e)) = self.share_vault(&id, &email, role) {
+                return Err(Error::Network(e));
+            }
+        }
+        Ok(())
+    }
+
+    /// Contacts whose identity on the server is not the verified one. The user
+    /// has to compare fingerprints again.
+    pub(crate) fn changed_contacts(&self, invitations: &[Hash]) -> Result<Vec<Person>, Error> {
+        let shared = self
+            .vaults
+            .iter()
+            .filter(|(_, vault)| vault.available && vault.state.members().members.len() > 1);
+        let mut users: Vec<api::User> = Vec::new();
+        for id in shared.map(|(id, _)| id).chain(invitations) {
+            let request = api::ListMembers {
+                vault_id: (*id).into(),
+            };
+            match self.call(&request) {
+                Ok(members) => users.extend(members.users),
+                Err(Error::Network(e)) => return Err(Error::Network(e)),
+                Err(_) => {}
+            }
+        }
+        let emergency = &self.state.emergency;
+        let entries = emergency.given.iter().chain(&emergency.received);
+        users.extend(entries.map(|entry| entry.user.clone()));
+
+        let contacts = self.contacts();
+        let changed: BTreeMap<Id, Person> = users
+            .iter()
+            .filter_map(|user| {
+                let contact = contacts
+                    .iter()
+                    .find(|c| c.person.user_id == user.user_id.0)?;
+                let bundle = Signed::decode(&user.key_bundle.0).ok()?;
+                let (_, fingerprint) = bundle.verify(Kind::KeyBundle).ok()?;
+                (fingerprint != contact.person.fingerprint).then(|| {
+                    let person = Person {
+                        fingerprint,
+                        ..contact.person.clone()
+                    };
+                    (person.user_id, person)
+                })
+            })
+            .collect();
+        Ok(changed.into_values().collect())
     }
 
     /// Removes a member and replaces the key of the vault. They may have kept
@@ -165,7 +254,7 @@ impl Client {
         &mut self,
         vault_id: &Hash,
         user_id: &Id,
-        added: Option<(Member, BTreeMap<Id, KeyBundle>)>,
+        added: Option<(Member, KeyBundle)>,
     ) -> Result<(), Error> {
         self.require_role(vault_id, Role::Manage)?;
         if self.home() == Some(*vault_id) {
@@ -174,26 +263,27 @@ impl Client {
         for _ in 0..3 {
             self.sync_vault(vault_id)?;
             let mut members = self.vault(vault_id)?.state.members().members.clone();
-            members.retain(|m| m.user_id != *user_id);
-            let result = match &added {
-                Some((member, keys)) => {
-                    members.push(member.clone());
-                    let change = Change {
-                        members: Some(members),
-                        new_key: false,
-                    };
-                    self.publish_members(vault_id, change, keys)
-                }
-                None => {
-                    let keys = self.member_keys(vault_id)?;
-                    let change = Change {
-                        members: Some(members),
-                        new_key: true,
-                    };
-                    self.publish_members(vault_id, change, &keys)
-                }
+            let old = members.iter().position(|m| m.user_id == *user_id);
+            let old = old.map(|index| members.remove(index));
+            // Someone else may have the old identity.
+            let new_key = match (&old, &added) {
+                (Some(old), Some((new, _))) => old.fingerprint != new.fingerprint,
+                (_, added) => added.is_none(),
             };
-            match result {
+            let mut keys = if new_key {
+                self.member_keys(vault_id)?
+            } else {
+                BTreeMap::new()
+            };
+            if let Some((member, bundle)) = &added {
+                members.push(member.clone());
+                keys.insert(member.user_id, bundle.clone());
+            }
+            let change = Change {
+                members: Some(members),
+                new_key,
+            };
+            match self.publish_members(vault_id, change, &keys) {
                 Err(Error::Refused(api::ErrorCode::Conflict)) => {}
                 other => return other,
             }

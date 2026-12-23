@@ -797,6 +797,151 @@ fn restored_servers_get_attachments_back() {
 }
 
 #[test]
+fn a_new_identity_replaces_own_vaults() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let work = a.create_vault("Work").unwrap();
+    let id = add_login(&mut a, &work, "Wiki", "old");
+    set(&mut a, &work, &id, "password", "secret");
+    let contents = pattern(Attachment::BLOCK + 1);
+    attach(&mut a, &work, &id, "scan.pdf", &contents);
+    add_login(&mut a, &home, "Mail", "x");
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    let old = a.fingerprint();
+    let passkey = Client::new_passkey("example.org", "ada", b"1").unwrap();
+    Client::read(a.directory.path(), PASSWORD)
+        .unwrap()
+        .add_passkey(passkey.clone(), None)
+        .unwrap();
+
+    let new_kit = Kit::generate().unwrap();
+    assert!(matches!(
+        a.replace_identity("wrong", NEW_PASSWORD, &new_kit),
+        Err(Error::WrongPassword)
+    ));
+    assert_eq!(a.fingerprint(), old);
+    a.replace_identity(PASSWORD, NEW_PASSWORD, &new_kit)
+        .unwrap();
+    assert_ne!(a.fingerprint(), old);
+    assert_eq!(a.devices().len(), 1);
+    sync(&mut a);
+
+    // The old vaults are gone, and the new ones have everything.
+    let check = |client: &Client| {
+        let vaults = client.vaults();
+        assert_eq!(vaults.len(), 2);
+        assert!(vaults.iter().all(|v| v.id != home && v.id != work));
+        let new = vaults.iter().find(|v| v.name == "Work").unwrap().id;
+        assert_eq!(titles(client, &new), ["Wiki"]);
+        assert_eq!(text(client, &new, &id, "password"), "secret");
+        let item = client.item(&new, &id).unwrap();
+        assert!(item.history("password").next().is_some());
+        let files: Vec<Attachment> = item
+            .fields()
+            .filter_map(|(name, value)| Attachment::from_field(name, value))
+            .collect();
+        assert_eq!(files.len(), 1);
+        assert!(attached(client, &new, &id, &files[0].id).unwrap() == contents);
+        assert!(client.passkey(&passkey.credential_id).is_some());
+    };
+    check(&a);
+
+    // Other devices have to be set up again.
+    assert!(matches!(
+        b.sync(),
+        Err(Error::Refused(ErrorCode::Unauthorized))
+    ));
+    assert!(b.reconnect(PASSWORD, None).is_err());
+    assert!(matches!(
+        b.reconnect(NEW_PASSWORD, Some(&new_kit.secret_key)),
+        Err(Error::IdentityReplaced)
+    ));
+    let directory = TempDir::new().unwrap();
+    let c = Client::sign_in(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        NEW_PASSWORD,
+        &new_kit.secret_key,
+    )
+    .unwrap();
+    assert_eq!(c.fingerprint(), a.fingerprint());
+    check(&c);
+
+    let Device { directory, client } = a;
+    drop(client);
+    check(&Client::unlock(directory.path(), NEW_PASSWORD).unwrap());
+}
+
+#[test]
+fn contacts_have_to_verify_a_new_identity() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let (mut b, _) = register(&server, "bob@example.org");
+    introduce(&mut a, &mut b);
+    let bob = b.find_person("bob@example.org").unwrap().user_id;
+    let family = a.create_vault("Family").unwrap();
+    add_login(&mut a, &family, "Router", "x");
+    a.share_vault(&family, "bob@example.org", Role::Write)
+        .unwrap();
+    let club = b.create_vault("Club").unwrap();
+    let id = add_login(&mut b, &club, "Shop", "one");
+    b.share_vault(&club, "ada@example.org", Role::Write)
+        .unwrap();
+    let settings = EmergencySettings {
+        days: 0,
+        vaults: vec![family],
+    };
+    a.set_emergency_access(&bob, Some(settings)).unwrap();
+    sync(&mut a);
+    sync(&mut b);
+
+    let new_kit = Kit::generate().unwrap();
+    a.replace_identity(PASSWORD, NEW_PASSWORD, &new_kit)
+        .unwrap();
+    sync(&mut a);
+    let vaults = a.vaults();
+    let new_family = vaults.iter().find(|v| v.name == "Family").unwrap().id;
+    let contact = a.emergency_contacts().remove(0);
+    assert_eq!(contact.settings.vaults, [new_family]);
+    assert!(contact.active);
+
+    // Bob gets nothing from the new identity until he has compared it.
+    let report = b.sync().unwrap();
+    assert_eq!(report.invitations.len(), 1);
+    assert_eq!(report.invitations[0].owner, a.fingerprint());
+    assert_eq!(report.changed_contacts.len(), 1);
+    assert_eq!(report.changed_contacts[0].fingerprint, a.fingerprint());
+    assert!(!b.emergency_offers()[0].trusted);
+    assert!(b.items(&new_family).is_err());
+
+    // A key rotation must not wait for him either.
+    set(&mut b, &club, &id, "password", "two");
+    b.sync().unwrap();
+    b.add_contact(&report.changed_contacts[0]).unwrap();
+    let report = b.sync().unwrap();
+    assert!(report.changed_contacts.is_empty());
+    assert!(report.invitations.is_empty());
+    assert_eq!(titles(&b, &new_family), ["Router"]);
+    assert!(b.emergency_offers()[0].trusted);
+
+    // Ada has her access to Bob's vault back.
+    sync(&mut a);
+    assert_eq!(text(&a, &club, &id, "password"), "two");
+    set(&mut a, &club, &id, "password", "three");
+    sync(&mut a);
+    b.sync().unwrap();
+    assert_eq!(text(&b, &club, &id, "password"), "three");
+    let router = *b.items(&new_family).unwrap().next().unwrap().0;
+    set(&mut b, &new_family, &router, "password", "y");
+    b.sync().unwrap();
+    sync(&mut a);
+    assert_eq!(text(&a, &new_family, &router, "password"), "y");
+}
+
+#[test]
 fn deleted_vaults_disappear_everywhere() {
     let server = Server::new(RegistrationMode::Open);
     let (mut a, kit) = register(&server, "ada@example.org");

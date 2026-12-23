@@ -90,6 +90,7 @@ The fingerprint users compare covers only the Ed25519 key. The key bundle ties t
 - `number` MUST NOT be lower than the highest one seen for this fingerprint. Otherwise the server could bring back a replaced key.
 - Unknown suites are ignored. At least one known suite MUST be present.
 - A client computes its own public keys from its private keys.
+- A new identity key is not announced with a signature by the old one. Clients notice that the key bundle on the server has another fingerprint than the contact, stop sharing with this contact, and ask the user to compare fingerprints again. See [state model](state-model.md#replacing-the-identity-key).
 
 | Suite | HPKE base mode |
 | --- | --- |
@@ -205,4 +206,3 @@ Only the server enforces the waiting period. A malicious server can let the cont
 
 - K1: Format of a package that gives the remaining devices new keys after one was lost.
 - K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.
-- K4: How identity changes are announced to contacts.

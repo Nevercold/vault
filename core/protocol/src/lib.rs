@@ -38,6 +38,7 @@ calls! {
     AppendStates => Empty, "account/states";
     CredentialsStart => RegisterStarted, "account/credentials/start";
     ReplaceCredentials => Empty, "account/credentials/finish";
+    ReplaceIdentity => Empty, "account/identity";
     ReconcileStart => ReconcileStarted, "reconcile/start";
     ReconcileFinish => Reconciled, "reconcile/finish";
     FindUser => User, "user/find";
@@ -210,6 +211,28 @@ pub struct ReplaceCredentials {
     pub credentials: Credentials,
     pub states: Vec<Bytes>,
     pub pushes: Vec<PushVault>,
+}
+
+/// Replaces the identity key and everything that depends on it in one
+/// transaction. All other sessions end.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaceIdentity {
+    pub credentials: Credentials,
+    /// A new chain, signed by the new key.
+    pub states: Vec<Bytes>,
+    /// All vaults the user owns.
+    pub vaults: Vec<ReplaceVault>,
+    /// New grants for the vaults of others.
+    pub pushes: Vec<PushVault>,
+}
+
+/// A vault that takes the place of another one. Its blobs have to be uploaded
+/// to the old one before.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaceVault {
+    /// The state that was copied. Nothing happens if there is a newer one.
+    pub old: Head,
+    pub new: CreateVault,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

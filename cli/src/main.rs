@@ -135,6 +135,9 @@ enum Command {
     Password,
     /// Remove a lost device and replace all keys.
     RemoveDevice { id: String },
+    /// Replace all keys and the fingerprint, after someone had access to an
+    /// unlocked device.
+    ReplaceIdentity,
     /// Delete the local copy.
     Forget,
 }
@@ -428,6 +431,18 @@ impl Session {
                     .remove_devices(&[*device], &self.password, &kit)?;
                 println!("Removed. Your other devices need the new Secret Key.");
             }
+            Command::ReplaceIdentity => {
+                let new = self.prompt.new_secret("New master password")?;
+                vault_client::check_password(&new, self.client.email())?;
+                let kit = Kit::generate()?;
+                save_kit(&self.prompt, &kit, &self.account(), true)?;
+                self.client.replace_identity(&self.password, &new, &kit)?;
+                println!(
+                    "Replaced. Set up your other devices again and let your contacts compare the \
+                     new fingerprint:\n  {}",
+                    fingerprint(&self.client.fingerprint())
+                );
+            }
             Command::Register { .. }
             | Command::SignIn(_)
             | Command::Recover(_)
@@ -479,6 +494,13 @@ impl Session {
                 "Someone shares a vault with you. Add its owner as a contact to open it. Their \
                  fingerprint is\n  {}",
                 fingerprint(&invitation.owner)
+            );
+        }
+        for person in &report.changed_contacts {
+            eprintln!(
+                "{} has a new fingerprint. Compare it with them and add them again:\n  {}",
+                person.email,
+                fingerprint(&person.fingerprint)
             );
         }
         for (vault, error) in &report.problems {

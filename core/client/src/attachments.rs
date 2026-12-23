@@ -129,10 +129,11 @@ impl Client {
     /// Encrypts the files of an item again for a copy of it. Files the server
     /// has lost are left out.
     pub(crate) fn copy_attachments(
-        &mut self,
+        &self,
         (vault, id, item): (&Hash, &Id, &Item),
         (new_vault, new_id): (&Hash, &Id),
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<Attachment>, Error> {
+        let mut copies = Vec::new();
         for attachment in attachments(item) {
             match self.fetch_attachment(vault, &attachment) {
                 Err(Error::Refused(vault_protocol::ErrorCode::NotFound)) => continue,
@@ -140,13 +141,13 @@ impl Client {
             }
             let mut contents = Zeroizing::new(Vec::new());
             self.read_attachment(vault, id, &attachment, &mut *contents)?;
-            self.add_attachment(
+            copies.push(self.encrypt_file(
                 new_vault,
                 new_id,
                 &attachment.name,
                 &mut contents.as_slice(),
-            )?;
+            )?);
         }
-        Ok(())
+        Ok(copies)
     }
 }

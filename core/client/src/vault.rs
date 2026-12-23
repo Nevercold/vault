@@ -105,7 +105,7 @@ fn blocks(item: &Item) -> Vec<Hash> {
 }
 
 /// Stores a new revision of an item.
-fn seal_item(
+pub(crate) fn seal_item(
     store: &Store,
     key: &VaultKey,
     vault_id: Hash,
@@ -137,6 +137,24 @@ pub(crate) fn own_grant(
         key_epoch: epoch,
         kind: api::GrantKind::Own,
         data: key.wrap(account_key, vault_id, epoch)?.into(),
+    })
+}
+
+/// A `vault_key` for another member.
+pub(crate) fn share_grant(
+    identity: &Identity,
+    member: &Member,
+    bundle: &KeyBundle,
+    vault_id: &Hash,
+    epoch: u64,
+    key: &VaultKey,
+) -> Result<api::Grant, Error> {
+    let share = Share::create(identity, bundle, vault_id, epoch, member.role, key)?;
+    Ok(api::Grant {
+        user_id: member.user_id.into(),
+        key_epoch: epoch,
+        kind: api::GrantKind::Share,
+        data: share.encode().into(),
     })
 }
 
@@ -180,6 +198,18 @@ pub(crate) struct Keys<'a> {
 impl LocalVault {
     /// Creates an empty vault and the request that publishes it.
     pub fn create(keys: &Keys) -> Result<(LocalVault, api::CreateVault), Error> {
+        let (vault, grant) = Self::create_with(keys, &[], |_, _| Ok(ItemList::default()))?;
+        let request = vault.create_request(vec![grant])?;
+        Ok((vault, request))
+    }
+
+    /// Creates a vault with members and items. `fill` gets its id and key.
+    /// Returns the user's own grant.
+    pub fn create_with(
+        keys: &Keys,
+        others: &[Member],
+        fill: impl FnOnce(&Hash, &VaultKey) -> Result<ItemList, Error>,
+    ) -> Result<(LocalVault, api::Grant), Error> {
         let owner = keys.identity.fingerprint();
         let genesis = Genesis {
             random: vault_crypto::random()?,
@@ -187,18 +217,21 @@ impl LocalVault {
         };
         let vault_id = genesis.vault_id();
         let genesis = keys.identity.sign(Kind::VaultGenesis, genesis.encode());
-        let members = MemberList {
+        let mut members = MemberList {
             vault_id,
             number: 1,
             previous: None,
-            members: vec![Member {
-                user_id: *keys.user_id,
-                fingerprint: owner,
-                role: Role::Owner,
-            }],
+            members: others.to_vec(),
         };
+        members.members.push(Member {
+            user_id: *keys.user_id,
+            fingerprint: owner,
+            role: Role::Owner,
+        });
+        members.members.sort_by_key(|m| m.user_id);
         let key = VaultKey::generate()?;
-        let (item_list, items_root) = ItemList::default().seal(&key, &vault_id, 1)?;
+        let items = fill(&vault_id, &key)?;
+        let (item_list, items_root) = items.seal(&key, &vault_id, 1)?;
         let manifest = Manifest {
             vault_id,
             seq: 1,
@@ -225,14 +258,13 @@ impl LocalVault {
             manifest: manifest.encode().into(),
             item_list: item_list.into(),
             keys: BTreeMap::from([(1, key)]),
-            published: ItemList::default(),
-            working: ItemList::default(),
+            published: items.clone(),
+            working: items,
             items: BTreeMap::new(),
             files: BTreeMap::new(),
             available: true,
         };
-        let request = vault.create_request(vec![grant])?;
-        Ok((vault, request))
+        Ok((vault, grant))
     }
 
     /// Publishes the vault on a server that does not know it.
@@ -358,7 +390,7 @@ impl LocalVault {
 
     /// Decrypts all items. Unreadable ones keep their entry, but are not
     /// shown.
-    fn read_items(&mut self, store: &Store) {
+    pub fn read_items(&mut self, store: &Store) {
         let Ok((_, key)) = self.key() else { return };
         let vault_id = *self.id();
         let read = |id: &Id, entry: &Entry| open_item(store, key, vault_id, *id, entry).ok();
@@ -777,20 +809,8 @@ impl LocalVault {
         others
             .filter_map(|member| Some((member, bundles.get(&member.user_id)?)))
             .map(|(member, bundle)| {
-                let share = Share::create(
-                    identity,
-                    bundle,
-                    self.id(),
-                    prepared.key.0,
-                    member.role,
-                    &prepared.key.1,
-                )?;
-                Ok(api::Grant {
-                    user_id: member.user_id.into(),
-                    key_epoch: prepared.key.0,
-                    kind: api::GrantKind::Share,
-                    data: share.encode().into(),
-                })
+                let (epoch, key) = &prepared.key;
+                share_grant(identity, member, bundle, self.id(), *epoch, key)
             })
             .collect()
     }

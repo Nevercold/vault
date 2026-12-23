@@ -145,6 +145,8 @@ pub struct EmergencyOffer {
 /// Everything there is to show.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct Snapshot {
+    /// The user's own.
+    pub fingerprint: String,
     pub emergency_contacts: Vec<EmergencyContact>,
     pub emergency_offers: Vec<EmergencyOffer>,
     pub vaults: Vec<Vault>,
@@ -170,6 +172,9 @@ pub struct VaultProblem {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SyncReport {
     pub invitations: Vec<Invitation>,
+    /// Contacts with a new identity. The user has to compare the fingerprint
+    /// again before [`Session::add_contact`].
+    pub changed_contacts: Vec<Contact>,
     pub problems: Vec<VaultProblem>,
 }
 
@@ -486,7 +491,6 @@ pub struct Session {
     snapshot: RwLock<Snapshot>,
     email: String,
     server: String,
-    fingerprint: String,
 }
 
 impl Session {
@@ -495,7 +499,6 @@ impl Session {
             snapshot: RwLock::new(snapshot(&client)),
             email: client.email().to_owned(),
             server: client.server().to_owned(),
-            fingerprint: fingerprint(&client.fingerprint()),
             client: Mutex::new(client),
         })
     }
@@ -588,6 +591,7 @@ fn snapshot(client: &Client) -> Snapshot {
             available_at: offer.available_at,
         });
     Snapshot {
+        fingerprint: fingerprint(&own),
         emergency_contacts: emergency_contacts.collect(),
         emergency_offers: emergency_offers.collect(),
         vaults,
@@ -691,10 +695,6 @@ impl Session {
         self.server.clone()
     }
 
-    pub fn fingerprint(&self) -> String {
-        self.fingerprint.clone()
-    }
-
     pub fn secret_key(&self) -> String {
         self.client().secret_key().to_text().to_string()
     }
@@ -718,6 +718,11 @@ impl Session {
                     vault_id: to_hex(&invitation.vault_id),
                     owner_fingerprint: fingerprint(&invitation.owner),
                 })
+                .collect(),
+            changed_contacts: report
+                .changed_contacts
+                .into_iter()
+                .map(Contact::from)
                 .collect(),
             problems: report
                 .problems
@@ -881,6 +886,12 @@ impl Session {
         self.update(|client| client.rename_vault(&id, name))
     }
 
+    /// Removes the local copy of a vault that is not on the server anymore.
+    pub fn forget_vault(&self, id: &str) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.forget_vault(&id))
+    }
+
     /// Deletes a vault for all its members.
     pub fn delete_vault(&self, id: &str) -> Result<()> {
         let id = from_hex(id)?;
@@ -976,6 +987,14 @@ impl Session {
     pub fn remove_device(&self, id: &str, password: &str, kit: EmergencyKit) -> Result<()> {
         let (id, kit) = (from_hex(id)?, kit.parse()?);
         self.update(|client| client.remove_devices(&[id], password, &kit))
+    }
+
+    /// Replaces the identity and all keys, after someone had access to an
+    /// unlocked device. `kit` needs a new Secret Key. All vaults the user owns
+    /// get new ids.
+    pub fn replace_identity(&self, old: &str, new: &str, kit: EmergencyKit) -> Result<()> {
+        let kit = kit.parse()?;
+        self.update(|client| client.replace_identity(old, new, &kit))
     }
 
     /// Deletes the local copy. The session must not be used afterwards.

@@ -11,7 +11,11 @@ enum Place: Hashable {
 
 extension Snapshot {
     static let empty = Snapshot(
-        emergencyContacts: [], emergencyOffers: [], vaults: [], items: [], contacts: [], devices: [])
+        fingerprint: "", emergencyContacts: [], emergencyOffers: [], vaults: [], items: [], contacts: [], devices: [])
+}
+
+extension SyncReport {
+    static let empty = SyncReport(invitations: [], changedContacts: [], problems: [])
 }
 
 extension Vault {
@@ -40,6 +44,7 @@ enum Sheet: Identifiable {
     case renameVault(Vault)
     case members(Vault)
     case addContact
+    case compare(Contact)
     case export
     case reconnect
     case codeSetup(CodeSetup)
@@ -52,6 +57,7 @@ enum Sheet: Identifiable {
         case .renameVault: "renameVault"
         case .members: "members"
         case .addContact: "addContact"
+        case .compare: "compare"
         case .export: "export"
         case .reconnect: "reconnect"
         }
@@ -78,7 +84,7 @@ final class AppModel {
     private(set) var phase: Phase
     private(set) var snapshot = Snapshot.empty
     private(set) var syncState = SyncState.idle
-    private(set) var report = SyncReport(invitations: [], problems: [])
+    private(set) var report = SyncReport.empty
 
     var place: Place? = .all
     var selection: String?
@@ -86,6 +92,7 @@ final class AppModel {
     var sheet: Sheet?
     var isImporting = false
     var vaultToDelete: Vault?
+    var vaultToForget: Vault?
     var errorMessage: String?
 
     /// Waits until the account is unlocked and no other sheet is open.
@@ -175,12 +182,13 @@ final class AppModel {
         watchTask?.cancel()
         phase = .locked
         snapshot = .empty
-        report = SyncReport(invitations: [], problems: [])
+        report = .empty
         selection = nil
         search = ""
         sheet = nil
         codeSetup = nil
         vaultToDelete = nil
+        vaultToForget = nil
         errorMessage = nil
         undoManager?.removeAllActions()
     }
@@ -252,7 +260,7 @@ final class AppModel {
                 state = .failed(error.userMessage)
             }
             guard self.session === session else {
-                report = SyncReport(invitations: [], problems: [])
+                report = .empty
                 return
             }
             syncState = state
@@ -391,5 +399,11 @@ final class AppModel {
     func delete(_ vault: Vault) {
         if place == .vault(vault.id) { place = .all }
         performAndSync { try $0.deleteVault(id: vault.id) }
+    }
+
+    /// Removes the copy of a vault that is not on the server anymore.
+    func forget(_ vault: Vault) {
+        if place == .vault(vault.id) { place = .all }
+        performAndSync { try $0.forgetVault(id: vault.id) }
     }
 }

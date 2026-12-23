@@ -35,6 +35,10 @@ pub enum Error {
     UnverifiedContact,
     #[error("the identity of this person has changed")]
     ChangedIdentity,
+    /// Another device replaced the user's identity. This one has to be set up
+    /// again.
+    #[error("the identity of this account was replaced")]
+    IdentityReplaced,
     /// Another device removed this one from the account.
     #[error("this device was removed from the account")]
     DeviceRemoved,

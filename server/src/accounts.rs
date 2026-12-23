@@ -258,7 +258,7 @@ impl App {
             ErrorCode::Invalid,
         )?;
         for vault in request.vaults {
-            vaults::create(tx, &user_id, vault)?;
+            vaults::create(tx, &user_id, vault, None)?;
         }
         Ok(api::Empty {})
     }
@@ -515,13 +515,30 @@ pub(crate) fn replace_credentials(
         [session.user_id],
         |row| row.get(0),
     )?;
+    store_credentials(tx, &session.user_id, &fingerprint, &new)?;
+    // A device that only repairs a restored server sends the same wrap again.
+    if old_wrap != new.password_wrap.0 {
+        forget_old_keys(tx, session)?;
+    }
+    for push in request.pushes {
+        vaults::push(tx, &session.user_id, push)?;
+    }
+    Ok(api::Empty {})
+}
+
+fn store_credentials(
+    tx: &Transaction,
+    user_id: &Id,
+    fingerprint: &Hash,
+    new: &api::Credentials,
+) -> Result<(), Error> {
     tx.execute(
         "UPDATE users SET status = 'active', level = ?2, password_record = ?3,
             password_wrap = ?4, recovery_record = ?5, recovery_wrap = ?6, identity = ?7,
-            key_bundle = ?8
+            key_bundle = ?8, fingerprint = ?9
          WHERE id = ?1",
         params![
-            session.user_id,
+            user_id,
             new.level as i64,
             new.password_record.0,
             new.password_wrap.0,
@@ -529,22 +546,50 @@ pub(crate) fn replace_credentials(
             new.recovery_wrap.0,
             new.identity.0,
             new.key_bundle.0,
+            fingerprint,
         ],
     )?;
-    // A device that only repairs a restored server sends the same wrap again.
-    if old_wrap != new.password_wrap.0 {
-        // Grants under the old account key are useless from now on.
-        tx.execute(
-            "DELETE FROM grants WHERE user_id = ?1 AND kind = 'own'",
-            [session.user_id],
-        )?;
-        tx.execute(
-            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
-            params![session.user_id, session.token_hash],
-        )?;
-    }
+    Ok(())
+}
+
+/// Grants under the old account key are useless, and devices that only know
+/// that key have to log in again.
+fn forget_old_keys(tx: &Transaction, session: &Session) -> Result<(), Error> {
+    tx.execute(
+        "DELETE FROM grants WHERE user_id = ?1 AND kind = 'own'",
+        [session.user_id],
+    )?;
+    tx.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+        params![session.user_id, session.token_hash],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn replace_identity(
+    tx: &Transaction,
+    session: &Session,
+    request: api::ReplaceIdentity,
+) -> Result<api::Empty, Error> {
+    session.require_fresh()?;
+    let new = request.credentials;
+    let user_id = session.user_id;
+    let new_fingerprint = check_credentials(&user_id, &new)?;
+    ensure(
+        new_fingerprint != fingerprint(tx, &user_id)?,
+        ErrorCode::Invalid,
+    )?;
+    let state = replace_states(tx, &user_id, &new_fingerprint, &request.states)?;
+    ensure(
+        state.opaque_level == new.level
+            && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+        ErrorCode::Invalid,
+    )?;
+    store_credentials(tx, &user_id, &new_fingerprint, &new)?;
+    forget_old_keys(tx, session)?;
+    vaults::replace_owned(tx, &user_id, request.vaults)?;
     for push in request.pushes {
-        vaults::push(tx, &session.user_id, push)?;
+        vaults::push(tx, &user_id, push)?;
     }
     Ok(api::Empty {})
 }

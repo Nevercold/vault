@@ -64,10 +64,13 @@ fn load(tx: &Transaction, vault_id: &Hash) -> Result<Vault, Error> {
     )?)
 }
 
+/// Creates a vault. It takes over the blobs it needs from the vault it
+/// replaces.
 pub(crate) fn create(
     tx: &Transaction,
     user_id: &Id,
     request: api::CreateVault,
+    replaced: Option<&Hash>,
 ) -> Result<api::Empty, Error> {
     let vault_id = request.vault_id.0;
     let exists: bool = tx.query_row(
@@ -96,7 +99,44 @@ pub(crate) fn create(
          VALUES (?1, ?2, x'', x'', x'')",
         params![vault_id, request.genesis.0],
     )?;
+    if let Some(old) = replaced {
+        for blob in &push.blobs {
+            tx.execute(
+                "UPDATE blobs SET vault_id = ?1 WHERE vault_id = ?2 AND hash = ?3",
+                params![vault_id, old, blob.0],
+            )?;
+        }
+    }
     store(tx, user_id, Role::Owner, &vault_id, &vault, 0, push)
+}
+
+/// Puts new vaults in the place of all vaults the user owns.
+pub(crate) fn replace_owned(
+    tx: &Transaction,
+    user_id: &Id,
+    vaults: Vec<api::ReplaceVault>,
+) -> Result<(), Error> {
+    let mut query = tx.prepare(
+        "SELECT id, head FROM vaults JOIN members ON vault_id = id
+         WHERE user_id = ?1 AND role = ?2",
+    )?;
+    let owned: HashMap<Hash, Hash> = query
+        .query_map(params![user_id, Role::Owner as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let known: HashMap<Hash, Hash> = vaults
+        .iter()
+        .map(|vault| (vault.old.vault_id.0, vault.old.manifest.0))
+        .collect();
+    ensure(known.len() == vaults.len(), ErrorCode::Invalid)?;
+    ensure(owned == known, ErrorCode::Conflict)?;
+    for vault in vaults {
+        let old = vault.old.vault_id.0;
+        create(tx, user_id, vault.new, Some(&old))?;
+        tx.execute("DELETE FROM vaults WHERE id = ?1", [old])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn push(

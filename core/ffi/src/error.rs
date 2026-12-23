@@ -20,6 +20,9 @@ pub enum VaultError {
     SignedOut,
     #[error("this device was removed from the account")]
     DeviceRemoved,
+    /// The account has to be removed from this device and set up again.
+    #[error("the identity of this account was replaced")]
+    IdentityReplaced,
     #[error("the email address is already in use")]
     EmailTaken,
     #[error("the server does not accept new accounts without an invitation")]
@@ -59,6 +62,7 @@ impl From<Error> for VaultError {
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,
             Error::DeviceRemoved => VaultError::DeviceRemoved,
+            Error::IdentityReplaced => VaultError::IdentityReplaced,
             Error::Model(vault_model::Error::TooLarge) => VaultError::TooLarge,
             Error::AccountFork
             | Error::VaultFork(_)

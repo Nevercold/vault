@@ -17,7 +17,7 @@ use crate::vault::{ABOUT, Change, LocalVault, verify_new};
 use crate::{Client, Contact, Error, Person};
 
 const DAYS: &str = "emergency.days";
-const VAULTS: &str = "emergency.vaults";
+pub(crate) const VAULTS: &str = "emergency.vaults";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmergencySettings {
@@ -340,7 +340,12 @@ impl Client {
                         .filter(|(name, _)| !Attachment::is_field(name))
                         .try_for_each(|(name, value)| copy.set(name, value.clone()))
                 })?;
-                self.copy_attachments((&id, item_id, item), (&new, &copy_id))?;
+                let files = self.copy_attachments((&id, item_id, item), (&new, &copy_id))?;
+                self.edit_item(&new, &copy_id, |copy| {
+                    files.iter().try_for_each(|file| {
+                        copy.set(&Attachment::field_name(&file.id), file.to_value())
+                    })
+                })?;
             }
             created.push(new);
         }

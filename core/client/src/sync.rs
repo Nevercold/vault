@@ -10,7 +10,7 @@ use crate::client::now;
 use crate::store::Store;
 use crate::transport::{Transport, call};
 use crate::vault::{ABOUT, Change, LocalVault, Prepared, Received, own_grant, verify_new};
-use crate::{Client, Error};
+use crate::{Client, Error, Person};
 
 const ATTEMPTS: usize = 5;
 /// Size of a batch of blobs in one request.
@@ -21,6 +21,9 @@ const BATCH: usize = 8 << 20;
 pub struct Report {
     /// Shared vaults whose owner has not been verified.
     pub invitations: Vec<Invitation>,
+    /// Contacts with a new identity. The user has to compare fingerprints
+    /// again and pass them to [`Client::add_contact`].
+    pub changed_contacts: Vec<Person>,
     pub problems: Vec<(Hash, Error)>,
 }
 
@@ -64,14 +67,17 @@ impl Client {
     pub fn sync(&mut self) -> Result<Report, Error> {
         self.take_pending()?;
         self.sync_account()?;
-        let report = self.sync_vaults()?;
+        let mut report = self.sync_vaults()?;
         if self.state.offer_files {
             self.offer_files()?;
         }
         // The contacts may be outdated if their vault has a problem.
         let home = self.home();
         if home.is_some() && report.problems.iter().all(|(id, _)| Some(*id) != home) {
+            self.renew_members()?;
             self.sync_emergency()?;
+            let invitations: Vec<Hash> = report.invitations.iter().map(|i| i.vault_id).collect();
+            report.changed_contacts = self.changed_contacts(&invitations)?;
         }
         self.collect_garbage()?;
         Ok(report)
@@ -126,7 +132,12 @@ impl Client {
             let result = if self.is_deleted(&id) {
                 self.finish_deletion(&id, offered.contains(&id))
             } else if offered.contains(&id) {
-                self.sync_vault(&id)
+                // Whoever has the old identity of the owner could still sign
+                // changes.
+                match self.vault(&id).map(|vault| *vault.owner()) {
+                    Ok(owner) if self.is_outdated(&owner) => Err(Error::ChangedIdentity),
+                    _ => self.sync_vault(&id),
+                }
             } else {
                 self.handle_missing(&id)
             };

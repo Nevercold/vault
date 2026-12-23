@@ -39,6 +39,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `account/get` | S | Wraps, encrypted private keys, key bundle, OPAQUE records and all account states |
 | `account/states` | S | Appends signed account states |
 | `account/credentials/start`, `account/credentials/finish` | S | Replaces credentials and rotates vault keys |
+| `account/identity` | S | Replaces the identity key, all credentials and the user's own vaults |
 | `reconcile/start`, `reconcile/finish` | | After a restore, see section 7 |
 | `user/find` | S | Key bundle for an email address |
 
@@ -48,6 +49,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - A new state MUST have a higher number than the newest stored one. Otherwise the call fails with `conflict`.
 - Removing a device from the account state ends its sessions and needs a fresh login.
 - `account/credentials/finish` needs a fresh login. It contains all vault pushes that belong to the rotation, so either everything changes or nothing. If the password wrap differs from the stored one, all other sessions end and all wraps under the old `account_key` are deleted.
+- `account/identity` needs a fresh login, and new registrations from `account/credentials/start`. It contains a new chain of account states and a replacement for every vault the user owns, together with the manifest that was copied. If the user owns other vaults or one of them has changed, the call fails with `conflict`. The new vaults take over the blobs they refer to, which were uploaded to the old ones. All other sessions end.
 - For unknown email addresses `login/start` returns a stable fake `user_id` and the current level. The login then fails in the second step like one with a wrong password.
 - `register/finish` does reveal whether an address is registered. Servers in the invite mode check the invite first.
 

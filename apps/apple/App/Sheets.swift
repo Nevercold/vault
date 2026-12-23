@@ -200,20 +200,31 @@ struct MembersView: View {
 
 /// Looks a person up and lets the user compare fingerprints before trusting them.
 struct AddContactView: View {
+    /// A contact with a new identity.
+    var changed: Contact?
     @Environment(AppModel.self) private var model
     @State private var email = ""
-    @State private var contact: Contact?
+    @State private var found: Contact?
     @State private var isCompared = false
 
     var body: some View {
-        if let contact {
-            ActionForm(title: "Compare Fingerprints", action: "Add Contact", isValid: isCompared) {
+        if let contact = changed ?? found {
+            ActionForm(
+                title: "Compare Fingerprints",
+                action: changed == nil ? "Add Contact" : "Confirm",
+                isValid: isCompared
+            ) {
                 try await model.perform { try $0.addContact(contact: contact) }
                 model.sync()
             } content: {
+                if changed != nil {
+                    Text(
+                        "This person has replaced their keys, or someone is pretending to be them. Only confirm if they told you about it themselves."
+                    )
+                }
                 Section {
                     fingerprint(contact.email, contact.fingerprint)
-                    fingerprint(String(localized: "You"), model.session?.fingerprint() ?? "")
+                    fingerprint(String(localized: "You"), model.snapshot.fingerprint)
                 } footer: {
                     Text(
                         "Call each other or meet, and compare both fingerprints. This makes sure that the server didn’t swap the keys."
@@ -223,7 +234,7 @@ struct AddContactView: View {
                 Toggle("Both fingerprints match", isOn: $isCompared)
             }
         } else {
-            FindPersonForm(email: $email, contact: $contact)
+            FindPersonForm(email: $email, contact: $found)
         }
     }
 
