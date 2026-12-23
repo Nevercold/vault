@@ -116,7 +116,7 @@ impl MemberList {
 
     /// Decodes a list and checks everything that does not depend on its
     /// predecessor.
-    fn decode(payload: &[u8]) -> Result<MemberList, Error> {
+    pub fn decode(payload: &[u8]) -> Result<MemberList, Error> {
         let [version, vault_id, number, previous, members] = Value::decode(payload)?.fields()?;
         if version.uint()? != 1 {
             return Err(Error::Version);

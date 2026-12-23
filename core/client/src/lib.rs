@@ -1,0 +1,26 @@
+//! Everything a client needs besides a user interface: accounts, encrypted
+//! local storage, offline edits, sync and sharing.
+//!
+//! All calls block. Apps run them on a background thread.
+
+mod account;
+mod client;
+mod error;
+mod kit;
+mod sharing;
+mod store;
+mod sync;
+mod transport;
+mod vault;
+
+pub use client::{Client, ItemWriter, VaultInfo};
+pub use error::Error;
+pub use kit::{Kit, check_password};
+pub use sharing::{Contact, Person};
+pub use sync::{Invitation, Report, Watcher};
+pub use transport::{Http, Transport, server_info};
+pub use vault_crypto::{RecoveryKey, SecretKey};
+pub use vault_model::Item;
+pub use vault_protocol::{ErrorCode, Info, RegistrationMode};
+pub use vault_state::cbor::Value;
+pub use vault_state::{Hash, Id, Role};

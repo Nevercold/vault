@@ -37,7 +37,7 @@ There is one exception to the first point. Organizations can run a key server fo
 
 All clients share a Rust core for cryptography, sync and import. Only the user interface is native to each platform.
 
-The server stores blobs, manages accounts, sessions and shares, and distributes sync signals. It runs as one container with Postgres, or SQLite for small installations.
+The server stores blobs, manages accounts, sessions and shares, and distributes sync signals. It runs as one container and keeps everything in a SQLite database. Postgres may follow for large installations. Clients learn about changes through a request that stays open until something happens.
 
 Releases include Docker images for amd64 and arm64. They run as an unprivileged user, need no writable root filesystem, and are signed. Tags follow the server version.
 
@@ -252,13 +252,13 @@ Store apps update themselves, but self-hosted servers often lag behind by months
 
 ## Backup and restore
 
-The server creates daily backups, encrypted to a public key whose private half only the admin has. A backup includes the OPAQUE server state (`oprf_seed` and the server's private key). Without it no existing password or recovery login works.
+The server creates daily backups, encrypted with age to a public key whose private half only the admin has. Backups may be kept for years, so the keys are post-quantum hybrids. A backup includes the OPAQUE server state (`oprf_seed` and the server's private key). Without it no existing password or recovery login works.
 
 Backups are tested in three ways:
 
 1. Before encryption, the server restores each snapshot into a temporary database and checks it.
-2. Once a week it reads the latest backup back from its destination and compares the hash.
-3. The admin runs `backup verify` with the private key on their own machine. The admin interface sends a reminder every 90 days.
+2. Once a day it reads all stored backups back and compares their hashes.
+3. The admin runs `vault-server verify` with the private key on their own machine.
 
 After a restore the server is older than its clients. Clients cannot tell this apart from a rollback attack, so they never accept the older state. They upload their newer signed state. Password and recovery logins stay blocked for an account until one of its devices has reconciled it or the admin has released it.
 

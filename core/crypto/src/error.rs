@@ -18,6 +18,8 @@ pub enum Error {
     UnsupportedSuite,
     #[error("key bundle is older than one seen before")]
     StaleKeyBundle,
+    #[error("mistyped or incomplete key")]
+    KeyText,
     #[error(transparent)]
     State(#[from] vault_state::Error),
 }

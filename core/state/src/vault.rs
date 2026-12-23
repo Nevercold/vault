@@ -33,11 +33,15 @@ impl Vault {
     /// Opens a vault on a device that has no earlier state of it. The server
     /// can present an old state here. Devices that were set up from another
     /// device have to compare the result with the state they received.
+    ///
+    /// `headers` are the payloads of all earlier manifests. Without them, later
+    /// merges could not be verified.
     pub fn open(
         vault_id: &Hash,
         genesis: &Signed,
         lists: &[Signed],
         manifest: &Signed,
+        headers: &[Vec<u8>],
     ) -> Result<Vault, Error> {
         let genesis = Genesis::verify(genesis, vault_id)?;
         let list = MemberList::advance(&genesis, None, lists)?;
@@ -48,12 +52,45 @@ impl Vault {
         }
         check_authority(&manifest, &signer, &list)?;
         let head = hash(Kind::Manifest, payload);
+        let (history, _) = walk(&HashMap::new(), head, manifest, headers)?;
         Ok(Vault {
             genesis,
             list,
             head,
-            history: HashMap::from([(head, manifest)]),
+            history,
         })
+    }
+
+    /// Rebuilds a vault from storage. Everything passed here must have been
+    /// verified before it was stored. `headers` has to include the head.
+    pub fn from_trusted(
+        genesis: Genesis,
+        list: MemberList,
+        head: Hash,
+        headers: &[Vec<u8>],
+    ) -> Result<Vault, Error> {
+        let history: HashMap<Hash, Manifest> = headers
+            .iter()
+            .map(|payload| Ok((hash(Kind::Manifest, payload), Manifest::decode(payload)?)))
+            .collect::<Result<_, Error>>()?;
+        if !history.contains_key(&head) {
+            return Err(Error::MissingHeader);
+        }
+        Ok(Vault {
+            genesis,
+            list,
+            head,
+            history,
+        })
+    }
+
+    pub fn genesis(&self) -> &Genesis {
+        &self.genesis
+    }
+
+    /// Verified headers with their hashes, in no particular order.
+    pub fn headers(&self) -> impl Iterator<Item = (&Hash, &Manifest)> {
+        self.history.iter()
     }
 
     pub fn head(&self) -> &Hash {
@@ -91,8 +128,8 @@ impl Vault {
         }
 
         let list = MemberList::advance(&self.genesis, Some(&self.list), lists)?;
-        let (visited, descends) = self.walk(new_hash, new.clone(), headers)?;
-        if !descends {
+        let (visited, reached) = walk(&self.history, new_hash, new.clone(), headers)?;
+        if !reached.contains(&self.head) {
             return Ok(Outcome::Fork {
                 signer_may_write: list.role_of(&signer) >= Some(Role::Write),
             });
@@ -104,48 +141,48 @@ impl Vault {
         self.head = new_hash;
         Ok(Outcome::Advanced)
     }
+}
 
-    /// Follows parents from `new` until every branch ends in our history or
-    /// at a first manifest. Checks the rules for each header on the way.
-    /// Returns the new headers and whether our head is among the ancestors.
-    fn walk(
-        &self,
-        new_hash: Hash,
-        new: Manifest,
-        headers: &[Vec<u8>],
-    ) -> Result<(HashMap<Hash, Manifest>, bool), Error> {
-        let mut available: HashMap<Hash, &[u8]> = headers
-            .iter()
-            .map(|payload| (hash(Kind::Manifest, payload), payload.as_slice()))
-            .collect();
-        let mut visited = HashMap::from([(new_hash, new)]);
-        let mut pending = vec![new_hash];
-        let mut reached: HashSet<Hash> = HashSet::new();
+/// Follows parents from `new` until every branch ends in `history` or at a
+/// first manifest. Checks the rules for each header on the way. Returns the
+/// new headers and the hashes in `history` that were reached.
+fn walk(
+    history: &HashMap<Hash, Manifest>,
+    new_hash: Hash,
+    new: Manifest,
+    headers: &[Vec<u8>],
+) -> Result<(HashMap<Hash, Manifest>, HashSet<Hash>), Error> {
+    let mut available: HashMap<Hash, &[u8]> = headers
+        .iter()
+        .map(|payload| (hash(Kind::Manifest, payload), payload.as_slice()))
+        .collect();
+    let mut visited = HashMap::from([(new_hash, new)]);
+    let mut pending = vec![new_hash];
+    let mut reached = HashSet::new();
 
-        while let Some(current) = pending.pop() {
-            let parents = visited
-                .get(&current)
-                .map(|m| m.parents.clone())
-                .unwrap_or_default();
-            for parent in &parents {
-                if self.history.contains_key(parent) {
-                    reached.insert(*parent);
-                } else if !visited.contains_key(parent) {
-                    let payload = available.remove(parent).ok_or(Error::MissingHeader)?;
-                    visited.insert(*parent, Manifest::decode(payload)?);
-                    pending.push(*parent);
-                }
-            }
-            let resolved: Vec<&Manifest> = parents
-                .iter()
-                .filter_map(|p| visited.get(p).or_else(|| self.history.get(p)))
-                .collect();
-            if let Some(manifest) = visited.get(&current) {
-                manifest.check_parents(&resolved)?;
+    while let Some(current) = pending.pop() {
+        let parents = visited
+            .get(&current)
+            .map(|m| m.parents.clone())
+            .unwrap_or_default();
+        for parent in &parents {
+            if history.contains_key(parent) {
+                reached.insert(*parent);
+            } else if !visited.contains_key(parent) {
+                let payload = available.remove(parent).ok_or(Error::MissingHeader)?;
+                visited.insert(*parent, Manifest::decode(payload)?);
+                pending.push(*parent);
             }
         }
-        Ok((visited, reached.contains(&self.head)))
+        let resolved: Vec<&Manifest> = parents
+            .iter()
+            .filter_map(|p| visited.get(p).or_else(|| history.get(p)))
+            .collect();
+        if let Some(manifest) = visited.get(&current) {
+            manifest.check_parents(&resolved)?;
+        }
     }
+    Ok((visited, reached))
 }
 
 fn check_authority(manifest: &Manifest, signer: &Hash, list: &MemberList) -> Result<(), Error> {

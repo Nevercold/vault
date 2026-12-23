@@ -1,0 +1,633 @@
+//! Runs real clients against a real server.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+use vault_client::{
+    Client, Error, ErrorCode, Hash, Id, Invitation, Kit, RegistrationMode, Role, SecretKey,
+};
+use vault_server::{App, Config, Database, backup};
+
+const PASSWORD: &str = "correct horse battery staple";
+const NEW_PASSWORD: &str = "seven purple lamps in winter";
+
+struct Server {
+    directory: TempDir,
+    database: PathBuf,
+    runtime: Option<Runtime>,
+    app: std::sync::Arc<App>,
+    url: String,
+}
+
+impl Server {
+    fn new(registration: RegistrationMode) -> Server {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("vault.db");
+        let (runtime, app, url) = Self::run(&database, registration, "127.0.0.1:0");
+        Server {
+            directory,
+            database,
+            runtime: Some(runtime),
+            app,
+            url,
+        }
+    }
+
+    fn run(
+        database: &Path,
+        registration: RegistrationMode,
+        address: &str,
+    ) -> (Runtime, std::sync::Arc<App>, String) {
+        let config = Config {
+            registration,
+            behind_proxy: false,
+        };
+        let app = App::new(Database::open(database).unwrap(), config).unwrap();
+        let runtime = Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind(address))
+            .unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        runtime.spawn(vault_server::serve(app.clone(), listener));
+        (runtime, app, url)
+    }
+
+    /// Creates a backup and returns what is needed to restore it.
+    fn back_up(&self) -> (PathBuf, PathBuf) {
+        let identity = age::pq::Identity::generate();
+        let identity_file = self.directory.path().join("identity.txt");
+        let text = age::secrecy::ExposeSecret::expose_secret(&identity.to_string()).to_owned();
+        std::fs::write(&identity_file, format!("# comment\n{text}\n")).unwrap();
+        let backups = self.directory.path().join("backups");
+        let backup = self
+            .app
+            .back_up(&backups, &identity.to_public().to_string())
+            .unwrap();
+        backup::check_stored(&backup).unwrap();
+        (backup, identity_file)
+    }
+
+    /// Replaces the server by one with the contents of a backup.
+    fn restore(&mut self, (backup, identity): &(PathBuf, PathBuf)) {
+        self.runtime.take().unwrap().shutdown_background();
+        self.database = self.directory.path().join("restored.db");
+        backup::restore(backup, identity, &self.database).unwrap();
+        let address = self.url.strip_prefix("http://").unwrap().to_owned();
+        // The old listener may need a moment to go away.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (runtime, app, _) = Self::run(&self.database, RegistrationMode::Open, &address);
+        self.runtime = Some(runtime);
+        self.app = app;
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+struct Device {
+    directory: TempDir,
+    client: Client,
+}
+
+impl std::ops::Deref for Device {
+    type Target = Client;
+
+    fn deref(&self) -> &Client {
+        &self.client
+    }
+}
+
+impl std::ops::DerefMut for Device {
+    fn deref_mut(&mut self) -> &mut Client {
+        &mut self.client
+    }
+}
+
+fn register(server: &Server, email: &str) -> (Device, Kit) {
+    let directory = TempDir::new().unwrap();
+    let kit = Kit::generate().unwrap();
+    let client =
+        Client::register(directory.path(), &server.url, email, PASSWORD, &kit, None).unwrap();
+    (Device { directory, client }, kit)
+}
+
+fn sign_in(server: &Server, email: &str, secret_key: &SecretKey) -> Device {
+    let directory = TempDir::new().unwrap();
+    let client =
+        Client::sign_in(directory.path(), &server.url, email, PASSWORD, secret_key).unwrap();
+    Device { directory, client }
+}
+
+fn add_login(client: &mut Client, vault: &Hash, title: &str, password: &str) -> Id {
+    client
+        .create_item(vault, |item| {
+            item.set_text("type", "login")?;
+            item.set_text("title", title)?;
+            item.set_text("password", password)
+        })
+        .unwrap()
+}
+
+fn set(client: &mut Client, vault: &Hash, id: &Id, name: &str, value: &str) {
+    client
+        .edit_item(vault, id, |item| item.set_text(name, value))
+        .unwrap();
+}
+
+fn text(client: &Client, vault: &Hash, id: &Id, name: &str) -> String {
+    let item = client.item(vault, id).unwrap();
+    item.text(name).unwrap_or_default().to_owned()
+}
+
+fn titles(client: &Client, vault: &Hash) -> Vec<String> {
+    let mut titles: Vec<String> = client
+        .items(vault)
+        .unwrap()
+        .map(|(_, item)| item.text("title").unwrap().to_owned())
+        .collect();
+    titles.sort();
+    titles
+}
+
+/// Syncs without any problem.
+fn sync(client: &mut Client) {
+    let report = client.sync().unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert!(client.vaults().iter().all(|v| !v.has_changes));
+}
+
+#[test]
+fn items_reach_other_devices() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "first");
+    sync(&mut a);
+
+    let mut b = sign_in(&server, "Ada@example.org ", &kit.secret_key);
+    assert_eq!(b.home(), Some(home));
+    assert_eq!(b.vaults()[0].name, "Personal");
+    assert_eq!(text(&b, &home, &id, "password"), "first");
+
+    let watcher = a.watcher();
+    let waiting = std::thread::spawn(move || watcher.wait());
+    set(&mut b, &home, &id, "password", "second");
+    sync(&mut b);
+    assert!(waiting.join().unwrap().unwrap());
+    sync(&mut a);
+    assert_eq!(text(&a, &home, &id, "password"), "second");
+    assert_eq!(a.devices().len(), 2);
+
+    b.delete_item(&home, &id).unwrap();
+    sync(&mut b);
+    sync(&mut a);
+    assert!(titles(&a, &home).is_empty());
+    a.restore_item(&home, &id).unwrap();
+    sync(&mut a);
+    sync(&mut b);
+    assert_eq!(titles(&b, &home), ["Mail"]);
+}
+
+#[test]
+fn offline_edits_are_merged_and_survive_a_restart() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "old");
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+
+    set(&mut a, &home, &id, "username", "ada");
+    set(&mut b, &home, &id, "password", "new");
+    add_login(&mut b, &home, "Bank", "x");
+
+    let Device { directory, client } = b;
+    assert!(matches!(
+        Client::unlock(directory.path(), PASSWORD),
+        Err(Error::InUse)
+    ));
+    drop(client);
+    assert!(matches!(
+        Client::unlock(directory.path(), "wrong password"),
+        Err(Error::WrongPassword)
+    ));
+    let client = Client::unlock(directory.path(), PASSWORD).unwrap();
+    let mut b = Device { directory, client };
+
+    sync(&mut a);
+    sync(&mut b);
+    sync(&mut a);
+    for client in [&a, &b] {
+        assert_eq!(text(client, &home, &id, "username"), "ada");
+        assert_eq!(text(client, &home, &id, "password"), "new");
+        assert_eq!(titles(client, &home), ["Bank", "Mail"]);
+    }
+}
+
+#[test]
+fn wrong_credentials_are_rejected() {
+    let server = Server::new(RegistrationMode::Open);
+    let (_a, kit) = register(&server, "ada@example.org");
+    let try_sign_in = |email: &str, password: &str, key: &SecretKey| {
+        let directory = TempDir::new().unwrap();
+        Client::sign_in(directory.path(), &server.url, email, password, key).err()
+    };
+    let other = SecretKey::generate().unwrap();
+    for result in [
+        try_sign_in("ada@example.org", "wrong", &kit.secret_key),
+        try_sign_in("ada@example.org", PASSWORD, &other),
+        try_sign_in("nobody@example.org", PASSWORD, &kit.secret_key),
+    ] {
+        assert!(matches!(result, Some(Error::WrongPassword)), "{result:?}");
+    }
+
+    let directory = TempDir::new().unwrap();
+    let result = Client::register(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        PASSWORD,
+        &kit,
+        None,
+    );
+    assert!(matches!(
+        result.err(),
+        Some(Error::Refused(ErrorCode::Taken))
+    ));
+    let result = Client::register(
+        directory.path(),
+        &server.url,
+        "bob@example.org",
+        "password1234",
+        &kit,
+        None,
+    );
+    assert!(matches!(result.err(), Some(Error::WeakPassword)));
+}
+
+#[test]
+fn invites_work_once() {
+    let server = Server::new(RegistrationMode::Invite);
+    let code = Database::open(&server.database)
+        .unwrap()
+        .create_invite()
+        .unwrap();
+    let kit = Kit::generate().unwrap();
+    let register = |email: &str, invite: Option<&str>| {
+        let directory = TempDir::new().unwrap();
+        Client::register(directory.path(), &server.url, email, PASSWORD, &kit, invite)
+            .map(drop)
+            .err()
+    };
+    let closed = |result| matches!(result, Some(Error::Refused(ErrorCode::RegistrationClosed)));
+    assert!(closed(register("ada@example.org", None)));
+    assert!(register("ada@example.org", Some(&code)).is_none());
+    assert!(closed(register("bob@example.org", Some(&code))));
+}
+
+#[test]
+fn password_change_rotates_everything() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "secret");
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    set(&mut b, &home, &id, "username", "offline edit");
+
+    let new_kit = Kit {
+        secret_key: kit.secret_key.clone(),
+        recovery_key: Kit::generate().unwrap().recovery_key,
+    };
+    assert!(matches!(
+        a.change_password("wrong", NEW_PASSWORD, &new_kit),
+        Err(Error::WrongPassword)
+    ));
+    a.change_password(PASSWORD, NEW_PASSWORD, &new_kit).unwrap();
+    set(&mut a, &home, &id, "notes", "after");
+    sync(&mut a);
+
+    // The other device lost its session and needs the new password.
+    assert!(matches!(
+        b.sync(),
+        Err(Error::Refused(ErrorCode::Unauthorized))
+    ));
+    assert!(matches!(
+        b.reconnect(PASSWORD, None),
+        Err(Error::WrongPassword)
+    ));
+    b.reconnect(NEW_PASSWORD, None).unwrap();
+    sync(&mut b);
+    sync(&mut a);
+    for client in [&a, &b] {
+        assert_eq!(text(client, &home, &id, "username"), "offline edit");
+        assert_eq!(text(client, &home, &id, "notes"), "after");
+    }
+
+    // Unlocking uses the new password as well.
+    let Device { directory, client } = b;
+    drop(client);
+    assert!(Client::unlock(directory.path(), PASSWORD).is_err());
+    assert!(Client::unlock(directory.path(), NEW_PASSWORD).is_ok());
+}
+
+#[test]
+fn recovery_replaces_all_credentials() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "secret");
+    sync(&mut a);
+
+    let new_kit = Kit::generate().unwrap();
+    let recover = |key| {
+        let directory = TempDir::new().unwrap();
+        Client::recover(
+            directory.path(),
+            &server.url,
+            "ada@example.org",
+            key,
+            NEW_PASSWORD,
+            &new_kit,
+        )
+        .map(|client| Device { directory, client })
+    };
+    let c = recover(&kit.recovery_key).unwrap();
+    assert_eq!(text(&c, &home, &id, "password"), "secret");
+    assert!(matches!(
+        recover(&kit.recovery_key).err(),
+        Some(Error::WrongPassword)
+    ));
+
+    // The old device needs both the new password and the new Secret Key.
+    assert!(a.reconnect(NEW_PASSWORD, None).is_err());
+    a.reconnect(NEW_PASSWORD, Some(&new_kit.secret_key))
+        .unwrap();
+    sync(&mut a);
+}
+
+#[test]
+fn removed_devices_lose_access() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    sync(&mut a);
+    let lost = a.devices().iter().find(|(_, own)| !own).unwrap().0;
+    let new_kit = Kit::generate().unwrap();
+    a.remove_devices(&[lost], PASSWORD, &new_kit).unwrap();
+    assert_eq!(a.devices().len(), 1);
+    assert!(b.sync().is_err());
+    assert!(b.reconnect(PASSWORD, None).is_err());
+    assert!(matches!(
+        b.reconnect(PASSWORD, Some(&new_kit.secret_key)),
+        Err(Error::DeviceRemoved)
+    ));
+}
+
+/// Makes two people trust each other.
+fn introduce(a: &mut Client, b: &mut Client) {
+    let person = a.find_person(b.email()).unwrap();
+    assert_eq!(person.fingerprint, b.fingerprint());
+    a.add_contact(&person).unwrap();
+    let person = b.find_person(a.email()).unwrap();
+    b.add_contact(&person).unwrap();
+}
+
+#[test]
+fn vaults_are_shared_with_verified_contacts() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let (mut b, kit) = register(&server, "bob@example.org");
+    let family = a.create_vault("Family").unwrap();
+    let id = add_login(&mut a, &family, "Router", "one");
+    sync(&mut a);
+
+    assert!(matches!(
+        a.share_vault(&family, "bob@example.org", Role::Read),
+        Err(Error::UnverifiedContact)
+    ));
+    let person = a.find_person("bob@example.org").unwrap();
+    a.add_contact(&person).unwrap();
+    let home = a.home().unwrap();
+    assert!(matches!(
+        a.share_vault(&home, "bob@example.org", Role::Read),
+        Err(Error::HomeVault)
+    ));
+    a.share_vault(&family, "bob@example.org", Role::Read)
+        .unwrap();
+
+    // Bob has not verified the owner yet.
+    let report = b.sync().unwrap();
+    let invitation = Invitation {
+        vault_id: family,
+        owner: a.fingerprint(),
+    };
+    assert_eq!(report.invitations, [invitation]);
+    assert_eq!(b.vaults().len(), 1);
+    introduce(&mut a, &mut b);
+    sync(&mut b);
+    assert_eq!(text(&b, &family, &id, "password"), "one");
+    assert!(matches!(
+        b.edit_item(&family, &id, |item| item.set_text("password", "two")),
+        Err(Error::NotPermitted)
+    ));
+
+    a.share_vault(&family, "bob@example.org", Role::Write)
+        .unwrap();
+    sync(&mut b);
+    set(&mut b, &family, &id, "password", "two");
+    sync(&mut b);
+    sync(&mut a);
+    assert_eq!(text(&a, &family, &id, "password"), "two");
+
+    // Contacts and shares are there on a second device.
+    let b2 = sign_in(&server, "bob@example.org", &kit.secret_key);
+    assert_eq!(b2.contacts().len(), 1);
+    assert_eq!(titles(&b2, &family), ["Router"]);
+
+    // Bob's password change does not depend on Ada.
+    let new_kit = Kit::generate().unwrap();
+    b.change_password(PASSWORD, NEW_PASSWORD, &new_kit).unwrap();
+    sync(&mut b);
+    assert_eq!(titles(&b, &family), ["Router"]);
+    // Neither does Ada's, which rotates the key of the shared vault.
+    let new_kit = Kit::generate().unwrap();
+    a.change_password(PASSWORD, NEW_PASSWORD, &new_kit).unwrap();
+    set(&mut a, &family, &id, "password", "three");
+    sync(&mut a);
+    sync(&mut b);
+    assert_eq!(text(&b, &family, &id, "password"), "three");
+
+    let bob = person.user_id;
+    a.remove_member(&family, &bob).unwrap();
+    set(&mut a, &family, &id, "password", "four");
+    sync(&mut a);
+    b.sync().unwrap();
+    let vaults = b.vaults();
+    let vault = vaults.iter().find(|v| v.id == family).unwrap();
+    assert!(!vault.available);
+    assert_eq!(text(&b, &family, &id, "password"), "three");
+    b.forget_vault(&family).unwrap();
+    assert_eq!(b.vaults().len(), 1);
+}
+
+#[test]
+fn deleted_vaults_disappear_everywhere() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let work = a.create_vault("Work").unwrap();
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(b.vaults().len(), 2);
+    let home = a.home().unwrap();
+    assert!(matches!(a.delete_vault(&home), Err(Error::HomeVault)));
+    a.delete_vault(&work).unwrap();
+    sync(&mut b);
+    for client in [&a, &b] {
+        assert_eq!(client.vaults().len(), 1);
+    }
+}
+
+#[test]
+fn restored_servers_catch_up() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "old");
+    sync(&mut a);
+    let backup = server.back_up();
+
+    set(&mut a, &home, &id, "password", "new");
+    sync(&mut a);
+    let work = a.create_vault("Work").unwrap();
+    add_login(&mut a, &work, "Wiki", "x");
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    set(&mut b, &home, &id, "username", "ada");
+    sync(&mut b);
+
+    server.restore(&backup);
+    // Nobody can log in before a device has shown the newest state.
+    let directory = TempDir::new().unwrap();
+    let result = Client::sign_in(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        PASSWORD,
+        &kit.secret_key,
+    );
+    assert!(matches!(
+        result.err(),
+        Some(Error::Refused(ErrorCode::ReconcileRequired))
+    ));
+
+    assert!(a.sync().is_err());
+    a.reconnect(PASSWORD, None).unwrap();
+    sync(&mut a);
+    // B has seen more than A.
+    b.reconnect(PASSWORD, None).unwrap();
+    sync(&mut b);
+    sync(&mut a);
+    for client in [&a, &b] {
+        assert_eq!(text(client, &home, &id, "password"), "new");
+        assert_eq!(text(client, &home, &id, "username"), "ada");
+        assert_eq!(titles(client, &work), ["Wiki"]);
+    }
+    let c = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(titles(&c, &work), ["Wiki"]);
+}
+
+#[test]
+fn restored_servers_accept_newer_credentials() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    add_login(&mut a, &home, "Mail", "old");
+    sync(&mut a);
+    let backup = server.back_up();
+    let new_kit = Kit::generate().unwrap();
+    a.change_password(PASSWORD, NEW_PASSWORD, &new_kit).unwrap();
+
+    server.restore(&backup);
+    a.reconnect(NEW_PASSWORD, None).unwrap();
+    sync(&mut a);
+
+    // The credentials from the backup are useless now.
+    let directory = TempDir::new().unwrap();
+    let old = Client::sign_in(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        PASSWORD,
+        &kit.secret_key,
+    );
+    assert!(matches!(old.err(), Some(Error::WrongPassword)));
+    let new = Client::sign_in(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        NEW_PASSWORD,
+        &new_kit.secret_key,
+    )
+    .unwrap();
+    assert_eq!(titles(&new, &home), ["Mail"]);
+}
+
+#[test]
+fn diverged_histories_are_merged() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "old");
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    sync(&mut a);
+    let backup = server.back_up();
+
+    // Only A sees this change before the server forgets it.
+    set(&mut a, &home, &id, "username", "from a");
+    sync(&mut a);
+    server.restore(&backup);
+    b.reconnect(PASSWORD, None).unwrap();
+    set(&mut b, &home, &id, "notes", "from b");
+    sync(&mut b);
+
+    a.reconnect(PASSWORD, None).unwrap();
+    sync(&mut a);
+    sync(&mut b);
+    for client in [&a, &b] {
+        assert_eq!(text(client, &home, &id, "username"), "from a");
+        assert_eq!(text(client, &home, &id, "notes"), "from b");
+    }
+    // A new device can verify the merged history.
+    let c = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(text(&c, &home, &id, "username"), "from a");
+}
+
+#[test]
+fn local_files_contain_no_plaintext() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    add_login(&mut a, &home, "Unmistakable title", "unmistakable password");
+    sync(&mut a);
+
+    let mut files = vec![server.database.clone()];
+    files.push(server.database.with_extension("db-wal"));
+    files.push(a.directory.path().join("account.json"));
+    let blobs = std::fs::read_dir(a.directory.path().join("blobs")).unwrap();
+    files.extend(blobs.map(|entry| entry.unwrap().path()));
+    assert!(files.len() > 3);
+    for file in files {
+        let contents = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).to_lowercase();
+        assert!(!contents.contains("unmistakable"), "{}", file.display());
+    }
+}

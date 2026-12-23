@@ -1,0 +1,15 @@
+//! Server that stores encrypted vaults. It never sees plaintext or keys.
+
+mod accounts;
+mod app;
+pub mod backup;
+mod db;
+mod error;
+mod http;
+mod limits;
+mod vaults;
+
+pub use app::{App, Config};
+pub use db::Database;
+pub use error::Error;
+pub use http::{router, serve};

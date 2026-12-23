@@ -92,6 +92,12 @@ impl Credential {
 
 pub type SessionKey = Zeroizing<Vec<u8>>;
 
+/// Bearer token for the API. Both sides derive it, so it is never part of a
+/// response.
+pub fn session_token(key: &SessionKey) -> Result<[u8; 32], Error> {
+    Kek::derive(key, "vault/v1/session").map(|token| token.0)
+}
+
 /// Client side of a registration.
 pub struct Registration {
     credential: Credential,

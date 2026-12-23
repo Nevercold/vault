@@ -1,0 +1,195 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use vault_crypto::blob_hash;
+use vault_protocol::{Account, Bytes, Fixed, Hash, Id};
+
+use crate::Error;
+
+const ACCOUNT: &str = "account.json";
+const FORMAT: u32 = 1;
+
+/// The only file with state. It is always replaced as a whole.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Profile {
+    format: u32,
+    pub server: String,
+    pub email: String,
+    pub user_id: Id,
+    pub device_id: Id,
+    pub secret_key: Fixed<16>,
+    pub level: u64,
+    pub local_salt: Fixed<16>,
+    /// The `account_key`, encrypted with the master password.
+    pub local_wrap: Bytes,
+    /// [`State`], encrypted with the `account_key`.
+    pub state: Bytes,
+}
+
+impl Profile {
+    pub fn new(server: String, email: String, user_id: Id, device_id: Id) -> Self {
+        Profile {
+            format: FORMAT,
+            server,
+            email,
+            user_id,
+            device_id,
+            secret_key: Fixed([0; 16]),
+            level: 0,
+            local_salt: Fixed([0; 16]),
+            local_wrap: Bytes::default(),
+            state: Bytes::default(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct State {
+    pub token: Option<Hash>,
+    pub device_key: Bytes,
+    /// The newest verified account.
+    pub account: Account,
+    pub vaults: BTreeMap<Hash, VaultData>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct VaultData {
+    pub genesis: Bytes,
+    pub lists: Vec<Bytes>,
+    /// The last verified manifest with its signature.
+    pub manifest: Bytes,
+    /// Payloads of all verified manifests.
+    pub headers: Vec<Bytes>,
+    pub item_list: Bytes,
+    /// Vault keys by epoch.
+    pub keys: BTreeMap<u64, Hash>,
+    /// Encoded item list with local changes.
+    pub working: Bytes,
+    /// Whether the server still offers the vault.
+    pub available: bool,
+}
+
+/// Directory with the data of one account. Only one process can use it.
+pub(crate) struct Store {
+    directory: PathBuf,
+    _lock: File,
+}
+
+fn private(options: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+    options
+}
+
+fn hex(hash: &vault_state::Hash) -> String {
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Store {
+    pub fn open(directory: &Path) -> Result<Store, Error> {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.recursive(true).create(directory.join("blobs"))?;
+        let lock = private(OpenOptions::new().write(true).create(true).truncate(false))
+            .open(directory.join("lock"))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(Error::InUse),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        Ok(Store {
+            directory: directory.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    /// Writes to a temporary file first, so that a crash leaves either the old
+    /// or the new contents.
+    fn write(&self, path: &Path, contents: &[u8]) -> Result<(), Error> {
+        let temporary = self.directory.join("new.tmp");
+        let mut file =
+            private(OpenOptions::new().write(true).create(true).truncate(true)).open(&temporary)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)?;
+        Ok(())
+    }
+
+    pub fn has_profile(&self) -> bool {
+        self.directory.join(ACCOUNT).exists()
+    }
+
+    pub fn load(&self) -> Result<Profile, Error> {
+        let contents = match fs::read(self.directory.join(ACCOUNT)) {
+            Ok(contents) => contents,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::NoAccount),
+            Err(e) => return Err(e.into()),
+        };
+        let profile: Profile =
+            serde_json::from_slice(&contents).map_err(|_| Error::DamagedStorage)?;
+        if profile.format != FORMAT {
+            return Err(Error::DamagedStorage);
+        }
+        Ok(profile)
+    }
+
+    pub fn save(&self, profile: &Profile) -> Result<(), Error> {
+        let contents = serde_json::to_vec(profile).map_err(|_| Error::DamagedStorage)?;
+        self.write(&self.directory.join(ACCOUNT), &contents)?;
+        // Makes the renamed files durable as well.
+        #[cfg(unix)]
+        for directory in [self.directory.join("blobs"), self.directory.clone()] {
+            File::open(directory)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    /// Removes all data of the account.
+    pub fn clear(&self) -> Result<(), Error> {
+        match fs::remove_file(self.directory.join(ACCOUNT)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        self.retain_blobs(&HashSet::new())
+    }
+
+    fn blob_path(&self, hash: &vault_state::Hash) -> PathBuf {
+        self.directory.join("blobs").join(hex(hash))
+    }
+
+    pub fn has_blob(&self, hash: &vault_state::Hash) -> bool {
+        self.blob_path(hash).exists()
+    }
+
+    pub fn blob(&self, hash: &vault_state::Hash) -> Result<Vec<u8>, Error> {
+        let blob = fs::read(self.blob_path(hash))?;
+        if blob_hash(&blob) == *hash {
+            Ok(blob)
+        } else {
+            Err(Error::DamagedStorage)
+        }
+    }
+
+    pub fn put_blob(&self, blob: &[u8]) -> Result<vault_state::Hash, Error> {
+        let hash = blob_hash(blob);
+        if !self.has_blob(&hash) {
+            self.write(&self.blob_path(&hash), blob)?;
+        }
+        Ok(hash)
+    }
+
+    pub fn retain_blobs(&self, keep: &HashSet<vault_state::Hash>) -> Result<(), Error> {
+        let keep: HashSet<String> = keep.iter().map(hex).collect();
+        for entry in fs::read_dir(self.directory.join("blobs"))? {
+            let entry = entry?;
+            if !keep.contains(entry.file_name().to_string_lossy().as_ref()) {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+}

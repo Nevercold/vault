@@ -1,0 +1,156 @@
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use vault_crypto::opaque::Server as Opaque;
+
+use crate::Error;
+use crate::app::{now, random};
+
+/// Each entry upgrades the schema by one version.
+const MIGRATIONS: &[&str] = &["
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) STRICT;
+    CREATE TABLE users (
+        id BLOB PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL,
+        fingerprint BLOB NOT NULL,
+        level INTEGER NOT NULL,
+        password_record BLOB NOT NULL,
+        password_wrap BLOB NOT NULL,
+        recovery_record BLOB NOT NULL,
+        recovery_wrap BLOB NOT NULL,
+        identity BLOB NOT NULL,
+        key_bundle BLOB NOT NULL
+    ) STRICT;
+    CREATE TABLE account_states (
+        user_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (user_id, number)
+    ) STRICT;
+    CREATE TABLE sessions (
+        token_hash BLOB PRIMARY KEY,
+        user_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        device_id BLOB NOT NULL,
+        fresh_until INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE invites (code_hash BLOB PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
+    CREATE TABLE vaults (
+        id BLOB PRIMARY KEY,
+        genesis BLOB NOT NULL,
+        head BLOB NOT NULL,
+        manifest BLOB NOT NULL,
+        item_list BLOB NOT NULL
+    ) STRICT;
+    CREATE TABLE headers (
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        hash BLOB NOT NULL,
+        payload BLOB NOT NULL,
+        PRIMARY KEY (vault_id, hash)
+    ) STRICT;
+    CREATE TABLE member_lists (
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (vault_id, number)
+    ) STRICT;
+    CREATE TABLE members (
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        user_id BLOB NOT NULL,
+        role INTEGER NOT NULL,
+        PRIMARY KEY (vault_id, user_id)
+    ) STRICT;
+    CREATE INDEX members_by_user ON members (user_id);
+    CREATE TABLE grants (
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        user_id BLOB NOT NULL,
+        key_epoch INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (vault_id, user_id, key_epoch)
+    ) STRICT;
+    CREATE TABLE blobs (
+        vault_id BLOB NOT NULL REFERENCES vaults (id) ON DELETE CASCADE,
+        hash BLOB NOT NULL,
+        data BLOB NOT NULL,
+        released_at INTEGER,
+        PRIMARY KEY (vault_id, hash)
+    ) STRICT;
+"];
+
+pub struct Database(pub(crate) Connection);
+
+impl Database {
+    /// Opens or creates a database and brings its schema up to date.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let mut connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(10))?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "secure_delete", true)?;
+        migrate(&mut connection)?;
+        Ok(Database(connection))
+    }
+
+    /// Creates a code for one registration.
+    pub fn create_invite(&self) -> Result<String, Error> {
+        let code = vault_protocol::Id::from(random()?).to_string();
+        let hash: [u8; 32] = Sha256::digest(&code).into();
+        self.0.execute(
+            "INSERT INTO invites (code_hash, expires_at) VALUES (?1, ?2)",
+            params![hash, now() + 7 * 24 * 60 * 60],
+        )?;
+        Ok(code)
+    }
+
+    /// Unlocks an account after a restore. Returns whether there was one.
+    pub fn release(&self, email: &str) -> Result<bool, Error> {
+        let changed = self.0.execute(
+            "UPDATE users SET status = 'active' WHERE email = ?1 AND status != 'active'",
+            [email.trim().to_lowercase()],
+        )?;
+        Ok(changed == 1)
+    }
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), Error> {
+    let tx = connection.transaction()?;
+    let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let applied = usize::try_from(version).unwrap_or(usize::MAX);
+    let Some(pending) = MIGRATIONS.get(applied..) else {
+        return Err(Error::Internal(
+            "the database was created by a newer version of the server".into(),
+        ));
+    };
+    for migration in pending {
+        tx.execute_batch(migration)?;
+    }
+    if version == 0 {
+        let entries = [
+            ("opaque", Opaque::generate().to_bytes().to_vec()),
+            ("enumeration_key", random::<32>()?.to_vec()),
+            ("server_id", random::<16>()?.to_vec()),
+        ];
+        for (key, value) in entries {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )?;
+        }
+    }
+    tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn meta(connection: &Connection, key: &str) -> Result<Vec<u8>, Error> {
+    connection
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| Error::Internal(format!("{key} is missing from the database")))
+}

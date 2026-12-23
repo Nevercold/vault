@@ -16,6 +16,7 @@ pub enum Kind {
     AccountState,
     KeyBundle,
     Share,
+    ServerChallenge,
 }
 
 impl Kind {
@@ -27,6 +28,7 @@ impl Kind {
             Kind::AccountState => "account-state",
             Kind::KeyBundle => "key-bundle",
             Kind::Share => "share",
+            Kind::ServerChallenge => "server-challenge",
         }
     }
 }

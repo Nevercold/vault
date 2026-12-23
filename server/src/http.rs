@@ -1,0 +1,210 @@
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::http::{HeaderMap, header};
+use axum::response::Json;
+use axum::routing::{get, post};
+use rusqlite::Transaction;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+use vault_protocol as api;
+use vault_protocol::{Call, ErrorCode};
+
+use crate::accounts::{self, Session};
+use crate::app::ensure;
+use crate::{App, Error, vaults};
+
+/// How long a request for changes stays open.
+const POLL: Duration = Duration::from_secs(25);
+
+type Reply<T> = Result<Json<T>, Error>;
+type Routes = Router<Arc<App>>;
+
+pub async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), Error> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
+    let server = axum::serve(listener, service);
+    // Open polls would delay a graceful shutdown. Transactions are atomic, so
+    // stopping right away is safe.
+    tokio::select! {
+        result = async { server.await } => result?,
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+    Ok(())
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    let mut r = Router::new()
+        .route("/api/info", get(info))
+        .route("/healthz", get(health))
+        .route(api::WaitForChanges::PATH, post(wait_for_changes));
+
+    r = public::<api::RegisterStart>(r, |app, _, c| app.register_start(c).map(Ok));
+    r = public::<api::RegisterFinish>(r, |app, tx, c| app.register_finish(tx, c).map(Ok));
+    r = public::<api::LoginStart>(r, |app, tx, c| app.login_start(tx, c).map(Ok));
+    r = public::<api::LoginFinish>(r, |app, tx, c| app.login_finish(tx, c).map(Ok));
+    r = public::<api::ReconcileStart>(r, |app, tx, c| app.reconcile_start(tx, c).map(Ok));
+    r = public::<api::ReconcileFinish>(r, |app, tx, c| app.reconcile_finish(tx, c));
+
+    r = private::<api::Logout>(r, |_, tx, s, _| accounts::logout(tx, s));
+    r = private::<api::GetAccount>(r, |_, tx, s, _| accounts::get(tx, s));
+    r = private::<api::AppendStates>(r, |_, tx, s, c| accounts::append(tx, s, c));
+    r = private::<api::CredentialsStart>(r, |app, _, s, c| accounts::credentials_start(app, s, c));
+    r = private::<api::ReplaceCredentials>(r, |_, tx, s, c| {
+        accounts::replace_credentials(tx, s, c)
+    });
+    r = private::<api::FindUser>(r, |_, tx, _, c| accounts::find(tx, c));
+    r = private::<api::ListVaults>(r, |_, tx, s, _| vaults::list(tx, &s.user_id));
+    r = private::<api::CreateVault>(r, |_, tx, s, c| vaults::create(tx, &s.user_id, c));
+    r = private::<api::Pull>(r, |_, tx, s, c| vaults::pull(tx, &s.user_id, c));
+    r = private::<api::PushVault>(r, |_, tx, s, c| vaults::push(tx, &s.user_id, c));
+    r = private::<api::DeleteVault>(r, |_, tx, s, c| vaults::delete(tx, &s.user_id, c));
+    r = private::<api::FetchBlobs>(r, |_, tx, s, c| vaults::blobs(tx, &s.user_id, c));
+
+    r = private::<api::FindMissingBlobs>(r, |_, tx, s, c| vaults::missing(tx, &s.user_id, c));
+    r = private::<api::UploadBlobs>(r, |_, tx, s, c| vaults::upload(tx, &s.user_id, c));
+    r = private::<api::ListMembers>(r, |_, tx, s, c| vaults::members(tx, &s.user_id, c));
+
+    r.layer(DefaultBodyLimit::max(api::MAX_BODY))
+        .with_state(app)
+}
+
+type Public<C> =
+    fn(&App, &Transaction, C) -> Result<Result<<C as Call>::Response, ErrorCode>, Error>;
+type Private<C> = fn(&App, &Transaction, &Session, C) -> Result<<C as Call>::Response, Error>;
+
+/// Adds a call that needs no session. An inner error is returned to the
+/// client, but the transaction is committed.
+fn public<C>(router: Routes, f: Public<C>) -> Routes
+where
+    C: Call + Send + 'static,
+    C::Response: Send + 'static,
+{
+    let handler = move |State(app): State<Arc<App>>,
+                        ConnectInfo(peer): ConnectInfo<SocketAddr>,
+                        headers: HeaderMap,
+                        body: Bytes| async move {
+        let address = client_address(&app, peer, &headers);
+        ensure(
+            app.attempts_by_address.allow(address),
+            ErrorCode::TooManyRequests,
+        )?;
+        blocking(app, move |app| {
+            let call = parse(&body)?;
+            Ok(app.transaction(|tx| f(app, tx, call))??)
+        })
+        .await
+    };
+    router.route(C::PATH, post(handler))
+}
+
+/// Adds a call that needs a session.
+fn private<C>(router: Routes, f: Private<C>) -> Routes
+where
+    C: Call + Send + 'static,
+    C::Response: Send + 'static,
+{
+    let handler = move |State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes| async move {
+        let token = token(&headers)?;
+        blocking(app, move |app| {
+            app.transaction(|tx| {
+                let session = Session::find(tx, &token)?;
+                f(app, tx, &session, parse(&body)?)
+            })
+        })
+        .await
+    };
+    router.route(C::PATH, post(handler))
+}
+
+async fn blocking<T: Send + 'static>(
+    app: Arc<App>,
+    f: impl FnOnce(&App) -> Result<T, Error> + Send + 'static,
+) -> Reply<T> {
+    tokio::task::spawn_blocking(move || f(&app))
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?
+        .map(Json)
+}
+
+fn parse<C: Call>(body: &[u8]) -> Result<C, Error> {
+    serde_json::from_slice(body).map_err(|_| ErrorCode::Malformed.into())
+}
+
+fn token(headers: &HeaderMap) -> Result<[u8; 32], Error> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .and_then(|token| token.parse::<api::Hash>().ok())
+        .map(|token| token.0)
+        .ok_or(ErrorCode::Unauthorized.into())
+}
+
+fn client_address(app: &App, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    let forwarded = || {
+        let value = headers.get_all("x-forwarded-for").iter().next_back()?;
+        value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
+    };
+    app.config
+        .behind_proxy
+        .then(forwarded)
+        .flatten()
+        .unwrap_or(peer.ip())
+}
+
+async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
+    Json(api::Info {
+        version: env!("CARGO_PKG_VERSION").into(),
+        api: vec![1],
+        capabilities: vec!["sharing".into()],
+        registration: app.config.registration,
+    })
+}
+
+async fn health(State(app): State<Arc<App>>) -> Reply<api::Empty> {
+    blocking(app, |app| {
+        app.transaction(|tx| crate::db::meta(tx, "server_id"))?;
+        Ok(api::Empty {})
+    })
+    .await
+}
+
+async fn wait_for_changes(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Reply<api::Changed> {
+    let token = token(&headers)?;
+    let mut known = parse::<api::WaitForChanges>(&body)?;
+    known.vaults.sort_by_key(|head| head.vault_id);
+    let known = Arc::new(known);
+    let mut changes = app.subscribe();
+    let deadline = tokio::time::Instant::now() + POLL;
+    loop {
+        changes.borrow_and_update();
+        let known = known.clone();
+        let Json(changed) = blocking(app.clone(), move |app| {
+            app.transaction(|tx| {
+                let session = Session::find(tx, &token)?;
+                Ok(vaults::list(tx, &session.user_id)?.vaults != known.vaults
+                    || accounts::latest_state_number(tx, &session.user_id)? != known.state_number)
+            })
+        })
+        .await?;
+        if changed {
+            return Ok(Json(api::Changed { changed }));
+        }
+        if tokio::time::timeout_at(deadline, changes.changed())
+            .await
+            .is_err()
+        {
+            return Ok(Json(api::Changed { changed: false }));
+        }
+    }
+}

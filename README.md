@@ -2,7 +2,7 @@
 
 A self-hosted password manager with end-to-end encryption. `vault` is only the package name; the app does not have a name yet.
 
-This is an early draft. So far there is a design, part of the specification, and Rust crates for state validation (`core/state`) the key hierarchy (`core/crypto`) and items (`core/model`). Nothing has been reviewed externally. Do not use it for real passwords.
+This is an early draft. There is a design, a specification of the formats, a server and a client library. There are no apps yet. Nothing has been reviewed externally. Do not use it for real passwords.
 
 - [Design](docs/design.md)
 - [Specification](spec/README.md)
@@ -20,10 +20,9 @@ More directories will follow for the push relay, the organization services and t
 
 ## Development
 
-Rust 1.88 or newer is required.
+Rust 1.89 or newer is required.
 
 ```
-cd core
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```

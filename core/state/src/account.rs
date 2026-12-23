@@ -54,6 +54,14 @@ impl AccountState {
 
     fn verify(signed: &Signed) -> Result<AccountState, Error> {
         let (payload, signer) = signed.verify(Kind::AccountState)?;
+        let state = AccountState::decode(payload)?;
+        if state.identity != signer {
+            return Err(Error::NotPermitted);
+        }
+        Ok(state)
+    }
+
+    pub fn decode(payload: &[u8]) -> Result<AccountState, Error> {
         let [
             version,
             user_id,
@@ -91,9 +99,6 @@ impl AccountState {
             min_format: min_format.uint()?,
             devices,
         };
-        if state.identity != signer {
-            return Err(Error::NotPermitted);
-        }
         if !state.devices.is_sorted_by(|a, b| a.id < b.id) {
             return Err(Error::InvalidAccountState);
         }

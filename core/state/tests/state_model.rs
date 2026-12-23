@@ -92,6 +92,7 @@ impl Fixture {
             &Signed::sign(Kind::VaultGenesis, self.genesis.encode(), &key(OWNER)),
             &[self.signed_list()],
             &sign(manifest, OWNER),
+            &[],
         )
         .unwrap()
     }
@@ -606,6 +607,7 @@ fn vault_cannot_be_opened_with_a_foreign_genesis() {
         &Signed::sign(Kind::VaultGenesis, foreign.encode(), &key(WRITER)),
         &[f.signed_list()],
         &sign(&f.first(), OWNER),
+        &[],
     );
     assert_eq!(result.err(), Some(Error::WrongSubject));
 }

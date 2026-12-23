@@ -139,7 +139,7 @@ accept(new, headers, lists):
 - The ancestor search follows `parents` by hash. Intermediate headers need no permission check of their own, since the signer of `new` commits to them through the hashes.
 - If a header or list is missing, the client accepts nothing and reports it.
 - Ancestry is decided by hashes. `seq` alone never decides anything.
-- A device without `known` verifies the lists from genesis and accepts `new` without an ancestor check. If it was set up from another device, it received a state from there and uses that as `known`.
+- A device without `known` verifies the lists from genesis, needs all headers back to `seq` 1, and accepts `new` without an ancestor check. If it was set up from another device, it received a state from there and uses that as `known`.
 
 ## 7. Server behind, forks and merges
 
@@ -207,7 +207,8 @@ account_state = {
 | `blocked` | Nothing until the admin decides |
 
 - `pending` to `reconciled`: a device answers the challenge (`server-challenge`: server ID, nonce, `user_id`, `device_id`), its account state is equal to or descends from the server's, and the OPAQUE records match the hashes in it or have been registered again.
-- `pending` to `blocked`: two devices present states where neither is an ancestor of the other, or states with different identity keys.
+- `pending` to `blocked`: a device presents a state where neither it nor the server's is an ancestor of the other.
+- A device whose identity key is not the one the server knows is rejected and the account stays `pending`. The key may have been replaced after the backup or before it. Only the admin can tell.
 - The admin can move `pending` and `blocked` accounts to `reconciled` after verifying the person. This is logged and reported to the account's devices.
 
 Restore mode protects against stale credentials after an honest restore. Only sections 4 to 9 protect against a malicious server.
@@ -231,6 +232,5 @@ The cases are implemented in `core/state/tests/state_model.rs`. JSON test vector
 
 - O1: Changing the owner, or the owner's identity key. The genesis record keeps naming the old key. Likely a separate object signed by both keys. If the old key is compromised, only comparing fingerprints in person counts.
 - O3: How to present and resolve diverged member lists.
-- O4: How a new device learns the pinned contacts and vault anchors. An encrypted system item in the private vault would be covered by its manifest.
 - O5: Headers and lists grow forever. Truncating them needs signed checkpoints with their own rules.
 - O6: The server can read manifest headers and member lists.

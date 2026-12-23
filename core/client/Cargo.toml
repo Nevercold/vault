@@ -1,0 +1,29 @@
+[package]
+name = "vault-client"
+description = "Accounts, local storage, sync and sharing for clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+ureq = { version = "3.6", features = ["platform-verifier"] }
+vault-crypto = { path = "../crypto" }
+vault-model = { path = "../model" }
+vault-protocol = { path = "../protocol" }
+vault-state = { path = "../state" }
+zeroize = "1.9"
+zxcvbn = { version = "3.1", default-features = false }
+
+[dev-dependencies]
+age = { version = "0.13", default-features = false }
+tempfile = "3"
+tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
+vault-server = { path = "../../server" }
+
+[lints]
+workspace = true

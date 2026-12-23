@@ -76,6 +76,59 @@ impl AccountKey {
     }
 }
 
+fn local_context(user_id: &Id) -> Value {
+    Value::Array(vec![
+        Value::Text("vault/v1/local-state".into()),
+        Value::Bytes(user_id.to_vec()),
+    ])
+}
+
+impl AccountKey {
+    /// Encrypts data that stays on the device.
+    pub fn seal_local(&self, user_id: &Id, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        seal(self.expose(), &local_context(user_id), plaintext)
+    }
+
+    pub fn open_local(&self, user_id: &Id, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        open(self.expose(), &local_context(user_id), sealed)
+    }
+}
+
+fn vault_key_context(vault_id: &Hash, key_epoch: u64) -> Value {
+    Value::Array(vec![
+        Value::Text("vault/v1/vault-key".into()),
+        Value::Bytes(vault_id.to_vec()),
+        Value::Uint(key_epoch),
+    ])
+}
+
+impl VaultKey {
+    /// Wraps the key for the user's own devices.
+    pub fn wrap(
+        &self,
+        key: &AccountKey,
+        vault_id: &Hash,
+        key_epoch: u64,
+    ) -> Result<Vec<u8>, Error> {
+        seal(
+            key.expose(),
+            &vault_key_context(vault_id, key_epoch),
+            self.expose(),
+        )
+    }
+
+    pub fn unwrap(
+        wrapped: &[u8],
+        key: &AccountKey,
+        vault_id: &Hash,
+        key_epoch: u64,
+    ) -> Result<Self, Error> {
+        let context = vault_key_context(vault_id, key_epoch);
+        let bytes = open(key.expose(), &context, wrapped)?;
+        to_key(&bytes).map(Self::from_bytes)
+    }
+}
+
 /// Position of an item revision. Ciphertexts are bound to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemRef {

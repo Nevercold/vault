@@ -1,0 +1,578 @@
+use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::{OptionalExtension, Transaction, params};
+use sha2::{Digest, Sha256};
+use vault_crypto::opaque::{Server as Opaque, Slot, session_token};
+use vault_crypto::{KeyBundle, Level};
+use vault_protocol as api;
+use vault_protocol::ErrorCode;
+use vault_state::cbor::Value;
+use vault_state::{AccountChain, AccountState, Hash, Id, Kind, Signed};
+
+use crate::app::{App, LoginAttempt, ensure, now, random};
+use crate::{Error, vaults};
+
+const SESSION_LIFETIME: i64 = 30 * 24 * 60 * 60;
+/// How long a login counts as fresh, in seconds.
+const FRESH: i64 = 10 * 60;
+
+pub(crate) struct Session {
+    pub user_id: Id,
+    token_hash: Hash,
+    fresh: bool,
+}
+
+impl Session {
+    pub fn find(tx: &Transaction, token: &[u8; 32]) -> Result<Session, Error> {
+        let token_hash = sha256(token);
+        tx.query_row(
+            "SELECT user_id, fresh_until > ?2 FROM sessions
+             WHERE token_hash = ?1 AND expires_at > ?2",
+            params![token_hash, now()],
+            |row| {
+                Ok(Session {
+                    user_id: row.get(0)?,
+                    token_hash,
+                    fresh: row.get(1)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or(ErrorCode::Unauthorized.into())
+    }
+
+    fn create(tx: &Transaction, token: &[u8; 32], user: &Id, device: &Id) -> Result<(), Error> {
+        let now = now();
+        tx.execute(
+            "INSERT INTO sessions (token_hash, user_id, device_id, fresh_until, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                sha256(token),
+                user,
+                device,
+                now + FRESH,
+                now + SESSION_LIFETIME
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn require_fresh(&self) -> Result<(), Error> {
+        ensure(self.fresh, ErrorCode::FreshLoginRequired)
+    }
+}
+
+fn sha256(data: impl AsRef<[u8]>) -> Hash {
+    Sha256::digest(data).into()
+}
+
+fn normalize_email(email: &str) -> Result<String, Error> {
+    let email = email.trim().to_lowercase();
+    let valid = email.len() <= 254
+        && !email.contains(char::is_whitespace)
+        && email
+            .split_once('@')
+            .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty());
+    ensure(valid, ErrorCode::Invalid)?;
+    Ok(email)
+}
+
+fn status(tx: &Transaction, user_id: &Id) -> Result<String, Error> {
+    tx.query_row("SELECT status FROM users WHERE id = ?1", [user_id], |row| {
+        row.get(0)
+    })
+    .optional()?
+    .ok_or(ErrorCode::NotFound.into())
+}
+
+fn records(tx: &Transaction, user_id: &Id) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    Ok(tx.query_row(
+        "SELECT password_record, recovery_record FROM users WHERE id = ?1",
+        [user_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+
+fn fingerprint(tx: &Transaction, user_id: &Id) -> Result<Hash, Error> {
+    Ok(tx.query_row(
+        "SELECT fingerprint FROM users WHERE id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn decode_all(items: &[api::Bytes]) -> Result<Vec<Signed>, Error> {
+    items.iter().map(|s| Ok(Signed::decode(&s.0)?)).collect()
+}
+
+fn stored_states(tx: &Transaction, user_id: &Id) -> Result<Vec<api::Bytes>, Error> {
+    let mut query =
+        tx.prepare("SELECT data FROM account_states WHERE user_id = ?1 ORDER BY number")?;
+    let rows = query.query_map([user_id], |row| row.get(0).map(api::Bytes))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Verifies a complete chain and stores it in place of the old one.
+fn replace_states(
+    tx: &Transaction,
+    user_id: &Id,
+    fingerprint: &Hash,
+    states: &[api::Bytes],
+) -> Result<AccountState, Error> {
+    let chain = AccountChain::open(user_id, fingerprint, &decode_all(states)?)?;
+    tx.execute("DELETE FROM account_states WHERE user_id = ?1", [user_id])?;
+    for (number, state) in (1i64..).zip(states) {
+        tx.execute(
+            "INSERT INTO account_states (user_id, number, data) VALUES (?1, ?2, ?3)",
+            params![user_id, number, state.0],
+        )?;
+    }
+    Ok(chain.current().clone())
+}
+
+/// Appends states and ends the sessions of removed devices.
+fn append_states(
+    tx: &Transaction,
+    session: &Session,
+    new: &[api::Bytes],
+) -> Result<AccountState, Error> {
+    let fingerprint = fingerprint(tx, &session.user_id)?;
+    let stored = stored_states(tx, &session.user_id)?;
+    let old = AccountChain::open(&session.user_id, &fingerprint, &decode_all(&stored)?)?;
+    // A state with a known number was created without seeing the newest one.
+    for signed in decode_all(new)? {
+        let (payload, _) = signed.verify(Kind::AccountState)?;
+        let number = AccountState::decode(payload)?.number;
+        ensure(number > old.current().number, ErrorCode::Conflict)?;
+    }
+    let all = [stored, new.to_vec()].concat();
+    let state = replace_states(tx, &session.user_id, &fingerprint, &all)?;
+
+    let mut removed = old.current().devices.clone();
+    removed.retain(|device| state.devices.iter().all(|d| d.id != device.id));
+    if !removed.is_empty() {
+        session.require_fresh()?;
+    }
+    for device in removed {
+        tx.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND device_id = ?2 AND token_hash != ?3",
+            params![session.user_id, device.id, session.token_hash],
+        )?;
+    }
+    Ok(state)
+}
+
+fn records_match(state: &AccountState, password_record: &[u8], recovery_record: &[u8]) -> bool {
+    state.opaque_record == Some(sha256(password_record))
+        && state.recovery_record == sha256(recovery_record)
+}
+
+/// Checks the formats and returns the fingerprint of the identity key.
+fn check_credentials(user_id: &Id, new: &api::Credentials) -> Result<Hash, Error> {
+    Level::from_number(new.level)?;
+    Opaque::check_record(&new.password_record.0)?;
+    Opaque::check_record(&new.recovery_record.0)?;
+    let bundle = Signed::decode(&new.key_bundle.0)?;
+    let (_, fingerprint) = bundle.verify(Kind::KeyBundle)?;
+    KeyBundle::verify(&bundle, user_id, &fingerprint, 1)?;
+    Ok(fingerprint)
+}
+
+impl App {
+    pub(crate) fn register_start(
+        &self,
+        request: api::RegisterStart,
+    ) -> Result<api::RegisterStarted, Error> {
+        ensure(
+            self.config.registration != api::RegistrationMode::Closed,
+            ErrorCode::RegistrationClosed,
+        )?;
+        self.registration_responses(
+            &request.user_id.0,
+            &request.password_request,
+            &request.recovery_request,
+        )
+    }
+
+    fn registration_responses(
+        &self,
+        user_id: &Id,
+        password: &api::Bytes,
+        recovery: &api::Bytes,
+    ) -> Result<api::RegisterStarted, Error> {
+        let password = self.opaque.register(&password.0, user_id, Slot::Password)?;
+        let recovery = self.opaque.register(&recovery.0, user_id, Slot::Recovery)?;
+        Ok(api::RegisterStarted {
+            password_response: password.into(),
+            recovery_response: recovery.into(),
+        })
+    }
+
+    pub(crate) fn register_finish(
+        &self,
+        tx: &Transaction,
+        request: api::RegisterFinish,
+    ) -> Result<api::Empty, Error> {
+        match self.config.registration {
+            api::RegistrationMode::Open => {}
+            api::RegistrationMode::Closed => return Err(ErrorCode::RegistrationClosed.into()),
+            api::RegistrationMode::Invite => {
+                let code = request.invite.unwrap_or_default();
+                let used = tx.execute(
+                    "DELETE FROM invites WHERE code_hash = ?1 AND expires_at > ?2",
+                    params![sha256(code), now()],
+                )?;
+                ensure(used == 1, ErrorCode::RegistrationClosed)?;
+            }
+        }
+        let user_id = request.user_id.0;
+        let email = normalize_email(&request.email)?;
+        let new = request.credentials;
+        let fingerprint = check_credentials(&user_id, &new)?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 OR email = ?2)",
+            params![user_id, email],
+            |row| row.get(0),
+        )?;
+        ensure(!exists, ErrorCode::Taken)?;
+        tx.execute(
+            "INSERT INTO users (id, email, status, fingerprint, level, password_record,
+                password_wrap, recovery_record, recovery_wrap, identity, key_bundle)
+             VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                user_id,
+                email,
+                fingerprint,
+                new.level as i64,
+                new.password_record.0,
+                new.password_wrap.0,
+                new.recovery_record.0,
+                new.recovery_wrap.0,
+                new.identity.0,
+                new.key_bundle.0,
+            ],
+        )?;
+        let state = replace_states(tx, &user_id, &fingerprint, &request.states)?;
+        ensure(
+            state.opaque_level == new.level
+                && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+            ErrorCode::Invalid,
+        )?;
+        for vault in request.vaults {
+            vaults::create(tx, &user_id, vault)?;
+        }
+        Ok(api::Empty {})
+    }
+
+    pub(crate) fn login_start(
+        &self,
+        tx: &Transaction,
+        request: api::LoginStart,
+    ) -> Result<api::LoginStarted, Error> {
+        let email = normalize_email(&request.email)?;
+        ensure(
+            self.attempts_by_email.allow(email.clone()),
+            ErrorCode::TooManyRequests,
+        )?;
+        let (query, slot) = match request.slot {
+            api::Slot::Password => (
+                "SELECT id, level, password_record FROM users WHERE email = ?1",
+                Slot::Password,
+            ),
+            api::Slot::Recovery => (
+                "SELECT id, level, recovery_record FROM users WHERE email = ?1",
+                Slot::Recovery,
+            ),
+        };
+        let user: Option<(Id, i64, Vec<u8>)> = tx
+            .query_row(query, [&email], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()?;
+        let (user_id, level, record) = match &user {
+            Some((id, level, record)) => (*id, *level as u64, Some(record.as_slice())),
+            None => (self.fake_user_id(&email)?, Level::CURRENT as u64, None),
+        };
+        let (state, response) =
+            self.opaque
+                .start_login(&request.request.0, &user_id, slot, record)?;
+        let login_id: Id = random()?;
+        let attempt = LoginAttempt {
+            user_id: user.map(|(id, ..)| id),
+            state,
+        };
+        ensure(
+            self.logins.insert(login_id, attempt),
+            ErrorCode::TooManyRequests,
+        )?;
+        Ok(api::LoginStarted {
+            login_id: login_id.into(),
+            user_id: user_id.into(),
+            level,
+            response: response.into(),
+        })
+    }
+
+    /// Stable, so that repeated requests for an unknown address look like
+    /// those for an account.
+    fn fake_user_id(&self, email: &str) -> Result<Id, Error> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.enumeration_key)
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        mac.update(email.as_bytes());
+        let digest: Hash = mac.finalize().into_bytes().into();
+        digest
+            .first_chunk()
+            .copied()
+            .ok_or_else(|| Error::Internal("digest is too short".into()))
+    }
+
+    pub(crate) fn login_finish(
+        &self,
+        tx: &Transaction,
+        request: api::LoginFinish,
+    ) -> Result<api::Empty, Error> {
+        let attempt = self
+            .logins
+            .take(&request.login_id.0)
+            .ok_or(ErrorCode::Unauthorized)?;
+        let session_key = attempt.state.finish(&request.finalization.0)?;
+        let user_id = attempt.user_id.ok_or(ErrorCode::Unauthorized)?;
+        match status(tx, &user_id)?.as_str() {
+            "active" => {}
+            "pending" => return Err(ErrorCode::ReconcileRequired.into()),
+            _ => return Err(ErrorCode::AccountBlocked.into()),
+        }
+        let token = session_token(&session_key)?;
+        Session::create(tx, &token, &user_id, &request.device_id.0)?;
+        Ok(api::Empty {})
+    }
+
+    pub(crate) fn reconcile_start(
+        &self,
+        tx: &Transaction,
+        request: api::ReconcileStart,
+    ) -> Result<api::ReconcileStarted, Error> {
+        let user_id = request.user_id.0;
+        ensure(status(tx, &user_id)? == "pending", ErrorCode::Forbidden)?;
+        let nonce: Hash = random()?;
+        ensure(
+            self.challenges.insert(nonce, user_id),
+            ErrorCode::TooManyRequests,
+        )?;
+        Ok(api::ReconcileStarted {
+            server_id: self.server_id.into(),
+            nonce: nonce.into(),
+        })
+    }
+
+    /// The inner error is reported to the client while the account stays
+    /// blocked.
+    pub(crate) fn reconcile_finish(
+        &self,
+        tx: &Transaction,
+        request: api::ReconcileFinish,
+    ) -> Result<Result<api::Reconciled, ErrorCode>, Error> {
+        let user_id = request.user_id.0;
+        ensure(status(tx, &user_id)? == "pending", ErrorCode::Forbidden)?;
+
+        let signed = Signed::decode(&request.challenge.0)?;
+        let (payload, signer) = signed.verify(Kind::ServerChallenge)?;
+        let [version, server_id, nonce, subject, device_id] = Value::decode(payload)?.fields()?;
+        let nonce: Hash = nonce.fixed()?;
+        let device_id: Id = device_id.fixed()?;
+        ensure(
+            version.uint()? == 1
+                && server_id.fixed::<16>()? == self.server_id
+                && subject.fixed::<16>()? == user_id
+                && self.challenges.take(&nonce) == Some(user_id),
+            ErrorCode::Unauthorized,
+        )?;
+        // A replaced identity key cannot be told apart from an attacker's.
+        // Rejecting it leaves the decision to the admin.
+        let fingerprint = fingerprint(tx, &user_id)?;
+        ensure(signer == fingerprint, ErrorCode::Unauthorized)?;
+
+        let stored = stored_states(tx, &user_id)?;
+        if !starts_with(&request.states, &stored)? {
+            // The device may simply have an older state than the server.
+            ensure(!starts_with(&stored, &request.states)?, ErrorCode::Conflict)?;
+            tx.execute(
+                "UPDATE users SET status = 'blocked' WHERE id = ?1",
+                [user_id],
+            )?;
+            return Ok(Err(ErrorCode::AccountBlocked));
+        }
+        let state = replace_states(tx, &user_id, &fingerprint, &request.states)?;
+        ensure(
+            state.devices.iter().any(|d| d.id == device_id),
+            ErrorCode::Unauthorized,
+        )?;
+        let (password_record, recovery_record) = records(tx, &user_id)?;
+        let current = records_match(&state, &password_record, &recovery_record);
+        if current {
+            tx.execute(
+                "UPDATE users SET status = 'active' WHERE id = ?1",
+                [user_id],
+            )?;
+        }
+        let token: Hash = random()?;
+        Session::create(tx, &token, &user_id, &device_id)?;
+        Ok(Ok(api::Reconciled {
+            token: token.into(),
+            credentials_outdated: !current,
+        }))
+    }
+}
+
+/// Compares payloads, because signatures are not part of a state's identity.
+fn starts_with(states: &[api::Bytes], prefix: &[api::Bytes]) -> Result<bool, Error> {
+    let payloads = |states: &[api::Bytes]| -> Result<Vec<Vec<u8>>, Error> {
+        decode_all(states)?
+            .iter()
+            .map(|s| Ok(s.verify(Kind::AccountState)?.0.to_vec()))
+            .collect()
+    };
+    Ok(payloads(states)?.starts_with(&payloads(prefix)?))
+}
+
+pub(crate) fn logout(tx: &Transaction, session: &Session) -> Result<api::Empty, Error> {
+    tx.execute(
+        "DELETE FROM sessions WHERE token_hash = ?1",
+        [session.token_hash],
+    )?;
+    Ok(api::Empty {})
+}
+
+pub(crate) fn get(tx: &Transaction, session: &Session) -> Result<api::Account, Error> {
+    let states = stored_states(tx, &session.user_id)?;
+    Ok(tx.query_row(
+        "SELECT email, level, password_record, password_wrap, recovery_record, recovery_wrap,
+            identity, key_bundle
+         FROM users WHERE id = ?1",
+        [session.user_id],
+        |row| {
+            Ok(api::Account {
+                user_id: session.user_id.into(),
+                email: row.get(0)?,
+                credentials: api::Credentials {
+                    level: row.get::<_, i64>(1)? as u64,
+                    password_record: api::Bytes(row.get(2)?),
+                    password_wrap: api::Bytes(row.get(3)?),
+                    recovery_record: api::Bytes(row.get(4)?),
+                    recovery_wrap: api::Bytes(row.get(5)?),
+                    identity: api::Bytes(row.get(6)?),
+                    key_bundle: api::Bytes(row.get(7)?),
+                },
+                states,
+            })
+        },
+    )?)
+}
+
+pub(crate) fn append(
+    tx: &Transaction,
+    session: &Session,
+    request: api::AppendStates,
+) -> Result<api::Empty, Error> {
+    let (password_record, recovery_record) = records(tx, &session.user_id)?;
+    let state = append_states(tx, session, &request.states)?;
+    ensure(
+        records_match(&state, &password_record, &recovery_record),
+        ErrorCode::Invalid,
+    )?;
+    Ok(api::Empty {})
+}
+
+pub(crate) fn credentials_start(
+    app: &App,
+    session: &Session,
+    request: api::CredentialsStart,
+) -> Result<api::RegisterStarted, Error> {
+    session.require_fresh()?;
+    app.registration_responses(
+        &session.user_id,
+        &request.password_request,
+        &request.recovery_request,
+    )
+}
+
+pub(crate) fn replace_credentials(
+    tx: &Transaction,
+    session: &Session,
+    request: api::ReplaceCredentials,
+) -> Result<api::Empty, Error> {
+    session.require_fresh()?;
+    let new = request.credentials;
+    let fingerprint = check_credentials(&session.user_id, &new)?;
+    let state = append_states(tx, session, &request.states)?;
+    ensure(
+        state.identity == fingerprint
+            && state.opaque_level == new.level
+            && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+        ErrorCode::Invalid,
+    )?;
+    let old_wrap: Vec<u8> = tx.query_row(
+        "SELECT password_wrap FROM users WHERE id = ?1",
+        [session.user_id],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "UPDATE users SET status = 'active', level = ?2, password_record = ?3,
+            password_wrap = ?4, recovery_record = ?5, recovery_wrap = ?6, identity = ?7,
+            key_bundle = ?8
+         WHERE id = ?1",
+        params![
+            session.user_id,
+            new.level as i64,
+            new.password_record.0,
+            new.password_wrap.0,
+            new.recovery_record.0,
+            new.recovery_wrap.0,
+            new.identity.0,
+            new.key_bundle.0,
+        ],
+    )?;
+    // A device that only repairs a restored server sends the same wrap again.
+    if old_wrap != new.password_wrap.0 {
+        // Grants under the old account key are useless from now on.
+        tx.execute(
+            "DELETE FROM grants WHERE user_id = ?1 AND kind = 'own'",
+            [session.user_id],
+        )?;
+        tx.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+            params![session.user_id, session.token_hash],
+        )?;
+    }
+    for push in request.pushes {
+        vaults::push(tx, &session.user_id, push)?;
+    }
+    Ok(api::Empty {})
+}
+
+pub(crate) fn find(tx: &Transaction, request: api::FindUser) -> Result<api::User, Error> {
+    tx.query_row(
+        "SELECT id, email, key_bundle FROM users WHERE email = ?1",
+        [normalize_email(&request.email)?],
+        read_user,
+    )
+    .optional()?
+    .ok_or(ErrorCode::NotFound.into())
+}
+
+/// Reads the columns `id`, `email` and `key_bundle`.
+pub(crate) fn read_user(row: &rusqlite::Row) -> rusqlite::Result<api::User> {
+    Ok(api::User {
+        user_id: row.get::<_, Id>(0)?.into(),
+        email: row.get(1)?,
+        key_bundle: api::Bytes(row.get(2)?),
+    })
+}
+
+pub(crate) fn latest_state_number(tx: &Transaction, user_id: &Id) -> Result<u64, Error> {
+    let number: i64 = tx.query_row(
+        "SELECT max(number) FROM account_states WHERE user_id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?;
+    Ok(number as u64)
+}

@@ -1,0 +1,853 @@
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use vault_crypto::{AccountKey, Identity, ItemRef, KeyBundle, SealedItem, Share, VaultKey};
+use vault_model::{Entry, Item, ItemList, Resolution, resolve};
+use vault_protocol as api;
+use vault_state::cbor::Value;
+use vault_state::{
+    Genesis, Hash, Id, Kind, Manifest, Member, MemberList, Outcome, Role, Signed, Vault, hash,
+};
+
+use crate::Error;
+use crate::store::{Store, VaultData};
+
+/// The item that describes the vault itself.
+pub(crate) const ABOUT: Id = [0; 16];
+/// How long deleted items can be restored, in milliseconds.
+const RETENTION: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// A vault with its decrypted items.
+#[derive(Clone)]
+pub(crate) struct LocalVault {
+    pub state: Vault,
+    genesis: api::Bytes,
+    lists: Vec<api::Bytes>,
+    manifest: api::Bytes,
+    item_list: api::Bytes,
+    keys: BTreeMap<u64, VaultKey>,
+    /// Contents of `item_list`.
+    published: ItemList,
+    /// `published` with local changes.
+    working: ItemList,
+    items: BTreeMap<Id, Item>,
+    pub available: bool,
+}
+
+/// A signed change that becomes local state once the server has accepted it.
+pub(crate) struct Prepared {
+    signed: Signed,
+    lists: Vec<Signed>,
+    list: ItemList,
+    sealed_list: Vec<u8>,
+    key: (u64, VaultKey),
+    /// Payloads of headers that are new to this device.
+    headers: Vec<Vec<u8>>,
+    released: Vec<api::Hash>,
+    /// Blobs that the server may not have yet.
+    pub blobs: Vec<Hash>,
+}
+
+/// Another history of the vault that is merged into ours.
+struct Other {
+    head: Hash,
+    seq: u64,
+    headers: Vec<Vec<u8>>,
+    lists: Vec<Signed>,
+}
+
+/// What a new manifest should change besides the items.
+#[derive(Default)]
+pub(crate) struct Change {
+    pub members: Option<Vec<Member>>,
+    pub new_key: bool,
+}
+
+fn decode_all(items: &[api::Bytes]) -> Result<Vec<Signed>, Error> {
+    items.iter().map(|s| Ok(Signed::decode(&s.0)?)).collect()
+}
+
+fn payloads(headers: &[api::Bytes]) -> Vec<Vec<u8>> {
+    headers.iter().map(|h| h.0.clone()).collect()
+}
+
+fn decode_list(signed: &Signed) -> Result<MemberList, Error> {
+    Ok(MemberList::decode(signed.verify(Kind::MemberList)?.0)?)
+}
+
+fn position(vault_id: Hash, item_id: Id, entry: &Entry) -> ItemRef {
+    ItemRef {
+        vault_id,
+        item_id,
+        revision: entry.revision,
+    }
+}
+
+fn open_item(
+    store: &Store,
+    key: &VaultKey,
+    vault_id: Hash,
+    item_id: Id,
+    entry: &Entry,
+) -> Result<Item, Error> {
+    let blob = SealedItem::decode(&store.blob(&entry.blob)?)?;
+    Ok(Item::open(&blob, key, &position(vault_id, item_id, entry))?)
+}
+
+/// Stores a new revision of an item.
+fn seal_item(
+    store: &Store,
+    key: &VaultKey,
+    vault_id: Hash,
+    item_id: Id,
+    item: &Item,
+    revision: u64,
+    deleted_at: Option<u64>,
+) -> Result<Entry, Error> {
+    let mut entry = Entry {
+        revision,
+        blob: [0; 32],
+        deleted_at,
+    };
+    let sealed = item.seal(key, &position(vault_id, item_id, &entry))?;
+    entry.blob = store.put_blob(&sealed.encode())?;
+    Ok(entry)
+}
+
+/// A `vault_key` wrapped for the user's own devices.
+pub(crate) fn own_grant(
+    account_key: &AccountKey,
+    user_id: &Id,
+    vault_id: &Hash,
+    epoch: u64,
+    key: &VaultKey,
+) -> Result<api::Grant, Error> {
+    Ok(api::Grant {
+        user_id: (*user_id).into(),
+        key_epoch: epoch,
+        kind: api::GrantKind::Own,
+        data: key.wrap(account_key, vault_id, epoch)?.into(),
+    })
+}
+
+/// Finds the `vault_key` of an epoch among the grants for this user.
+fn key_from_grants(
+    grants: &[api::Grant],
+    epoch: u64,
+    account_key: &AccountKey,
+    identity: &Identity,
+    user_id: &Id,
+    list: &MemberList,
+) -> Result<VaultKey, Error> {
+    let grant = grants
+        .iter()
+        .find(|g| g.key_epoch == epoch && g.user_id.0 == *user_id)
+        .ok_or(Error::NotFound)?;
+    match grant.kind {
+        api::GrantKind::Own => Ok(VaultKey::unwrap(
+            &grant.data.0,
+            account_key,
+            &list.vault_id,
+            epoch,
+        )?),
+        api::GrantKind::Share => {
+            let share = Share::open(&Signed::decode(&grant.data.0)?, identity, user_id, list)?;
+            if share.key_epoch != epoch {
+                return Err(Error::Response);
+            }
+            Ok(share.vault_key)
+        }
+    }
+}
+
+/// Keys of the user, needed to open grants.
+pub(crate) struct Keys<'a> {
+    pub account_key: &'a AccountKey,
+    pub identity: &'a Identity,
+    pub user_id: &'a Id,
+}
+
+impl LocalVault {
+    /// Creates an empty vault and the request that publishes it.
+    pub fn create(keys: &Keys) -> Result<(LocalVault, api::CreateVault), Error> {
+        let owner = keys.identity.fingerprint();
+        let genesis = Genesis {
+            random: vault_crypto::random()?,
+            owner,
+        };
+        let vault_id = genesis.vault_id();
+        let genesis = keys.identity.sign(Kind::VaultGenesis, genesis.encode());
+        let members = MemberList {
+            vault_id,
+            number: 1,
+            previous: None,
+            members: vec![Member {
+                user_id: *keys.user_id,
+                fingerprint: owner,
+                role: Role::Owner,
+            }],
+        };
+        let key = VaultKey::generate()?;
+        let (item_list, items_root) = ItemList::default().seal(&key, &vault_id, 1)?;
+        let manifest = Manifest {
+            vault_id,
+            seq: 1,
+            key_epoch: 1,
+            parents: Vec::new(),
+            items_root,
+            list_number: 1,
+            list_hash: members.hash(),
+        };
+        let list = keys.identity.sign(Kind::MemberList, members.encode());
+        let manifest = keys.identity.sign(Kind::Manifest, manifest.encode());
+        let state = Vault::open(
+            &vault_id,
+            &genesis,
+            std::slice::from_ref(&list),
+            &manifest,
+            &[],
+        )?;
+        let grant = own_grant(keys.account_key, keys.user_id, &vault_id, 1, &key)?;
+        let vault = LocalVault {
+            state,
+            genesis: genesis.encode().into(),
+            lists: vec![list.encode().into()],
+            manifest: manifest.encode().into(),
+            item_list: item_list.into(),
+            keys: BTreeMap::from([(1, key)]),
+            published: ItemList::default(),
+            working: ItemList::default(),
+            items: BTreeMap::new(),
+            available: true,
+        };
+        let request = vault.create_request(vec![grant])?;
+        Ok((vault, request))
+    }
+
+    /// Publishes the vault on a server that does not know it.
+    pub fn create_request(&self, grants: Vec<api::Grant>) -> Result<api::CreateVault, Error> {
+        Ok(api::CreateVault {
+            vault_id: (*self.id()).into(),
+            genesis: self.genesis.clone(),
+            push: self.full_push(grants)?,
+        })
+    }
+
+    /// Verifies a vault this device has not seen before. The caller decides
+    /// whether the owner is trusted. `fetch` gets the hashes of blobs to load.
+    pub fn open(
+        store: &Store,
+        keys: &Keys,
+        vault_id: &Hash,
+        remote: &api::VaultState,
+        fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
+    ) -> Result<LocalVault, Error> {
+        let state = verify_new(vault_id, remote)?;
+        let manifest = state.manifest().ok_or(Error::Response)?;
+        let (epoch, seq, root) = (manifest.key_epoch, manifest.seq, manifest.items_root);
+        let key = key_from_grants(
+            &remote.grants,
+            epoch,
+            keys.account_key,
+            keys.identity,
+            keys.user_id,
+            state.members(),
+        )?;
+        let list = ItemList::open(&remote.item_list.0, &root, &key, vault_id, seq)?;
+        fetch(&missing_blobs(store, &list))?;
+        let mut vault = LocalVault {
+            state,
+            genesis: remote.genesis.clone(),
+            lists: remote.lists.clone(),
+            manifest: remote.manifest.clone(),
+            item_list: remote.item_list.clone(),
+            keys: BTreeMap::from([(epoch, key)]),
+            working: list.clone(),
+            published: list,
+            items: BTreeMap::new(),
+            available: true,
+        };
+        vault.read_items(store);
+        Ok(vault)
+    }
+
+    pub fn load(store: &Store, vault_id: &Hash, data: &VaultData) -> Result<LocalVault, Error> {
+        let genesis = Genesis::verify(&Signed::decode(&data.genesis.0)?, vault_id)?;
+        let lists = decode_all(&data.lists)?;
+        let list = decode_list(lists.last().ok_or(Error::DamagedStorage)?)?;
+        let manifest = Signed::decode(&data.manifest.0)?;
+        let head = hash(Kind::Manifest, manifest.verify(Kind::Manifest)?.0);
+        let state = Vault::from_trusted(genesis, list, head, &payloads(&data.headers))?;
+        let manifest = state.manifest().ok_or(Error::DamagedStorage)?;
+        let keys: BTreeMap<u64, VaultKey> = data
+            .keys
+            .iter()
+            .map(|(epoch, key)| (*epoch, VaultKey::from_bytes(key.0)))
+            .collect();
+        let key = keys.get(&manifest.key_epoch).ok_or(Error::DamagedStorage)?;
+        let published = ItemList::open(
+            &data.item_list.0,
+            &manifest.items_root,
+            key,
+            vault_id,
+            manifest.seq,
+        )?;
+        let mut vault = LocalVault {
+            genesis: data.genesis.clone(),
+            lists: data.lists.clone(),
+            manifest: data.manifest.clone(),
+            item_list: data.item_list.clone(),
+            published,
+            working: ItemList::decode(&data.working.0)?,
+            items: BTreeMap::new(),
+            available: data.available,
+            state,
+            keys,
+        };
+        vault.read_items(store);
+        Ok(vault)
+    }
+
+    pub fn data(&self) -> VaultData {
+        VaultData {
+            genesis: self.genesis.clone(),
+            lists: self.lists.clone(),
+            manifest: self.manifest.clone(),
+            headers: self
+                .state
+                .headers()
+                .map(|(_, h)| h.encode().into())
+                .collect(),
+            item_list: self.item_list.clone(),
+            keys: self
+                .keys
+                .iter()
+                .map(|(epoch, key)| (*epoch, (*key.expose()).into()))
+                .collect(),
+            working: self.working.encode().into(),
+            available: self.available,
+        }
+    }
+
+    /// Decrypts all items. Unreadable ones keep their entry, but are not
+    /// shown.
+    fn read_items(&mut self, store: &Store) {
+        let Ok((_, key)) = self.key() else { return };
+        let vault_id = *self.id();
+        self.items = self
+            .working
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| {
+                let item = open_item(store, key, vault_id, *id, entry).ok()?;
+                Some((*id, item))
+            })
+            .collect();
+    }
+
+    pub fn id(&self) -> &Hash {
+        &self.state.members().vault_id
+    }
+
+    pub fn owner(&self) -> &Hash {
+        &self.state.genesis().owner
+    }
+
+    fn head(&self) -> Result<&Manifest, Error> {
+        self.state.manifest().ok_or(Error::DamagedStorage)
+    }
+
+    /// The current `vault_key` with its epoch.
+    pub fn key(&self) -> Result<(u64, &VaultKey), Error> {
+        let epoch = self.head()?.key_epoch;
+        let key = self.keys.get(&epoch).ok_or(Error::DamagedStorage)?;
+        Ok((epoch, key))
+    }
+
+    pub fn role(&self, fingerprint: &Hash) -> Option<Role> {
+        self.state.members().role_of(fingerprint)
+    }
+
+    pub fn item(&self, id: &Id) -> Option<&Item> {
+        self.items.get(id)
+    }
+
+    /// Items with the time of their deletion.
+    pub fn items(&self) -> impl Iterator<Item = (&Id, &Item, Option<u64>)> {
+        self.items.iter().filter_map(|(id, item)| {
+            let entry = self.working.entries.get(id)?;
+            Some((id, item, entry.deleted_at))
+        })
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.working != self.published
+    }
+
+    /// Hashes of all blobs that are needed locally.
+    pub fn blobs(&self) -> impl Iterator<Item = Hash> {
+        let lists = self.published.entries.values();
+        lists.chain(self.working.entries.values()).map(|e| e.blob)
+    }
+
+    /// Stores an item. Changes stay local until the next sync.
+    pub fn put(
+        &mut self,
+        store: &Store,
+        id: Id,
+        item: Item,
+        deleted_at: Option<u64>,
+    ) -> Result<(), Error> {
+        let revision = self.working.entries.get(&id).map_or(0, |e| e.revision) + 1;
+        let (_, key) = self.key()?;
+        let entry = seal_item(store, key, *self.id(), id, &item, revision, deleted_at)?;
+        self.working.entries.insert(id, entry);
+        self.items.insert(id, item);
+        Ok(())
+    }
+
+    /// Takes over a newer state from the server. Local changes are kept.
+    pub fn receive(
+        &mut self,
+        store: &Store,
+        keys: &Keys,
+        remote: &api::VaultState,
+        fetch: impl FnOnce(&[Hash]) -> Result<(), Error>,
+    ) -> Result<Received, Error> {
+        let signed = Signed::decode(&remote.manifest.0)?;
+        let headers = payloads(&remote.headers);
+        let lists = decode_all(&remote.lists)?;
+        let mut state = self.state.clone();
+        let outcome = state.accept(&signed, &headers, &lists)?;
+        let signer_may_write = match outcome {
+            Outcome::Unchanged => return Ok(Received::Unchanged),
+            Outcome::ServerBehind => return Ok(Received::ServerBehind),
+            Outcome::Advanced => true,
+            Outcome::Fork { signer_may_write } => signer_may_write,
+        };
+
+        let (payload, _) = signed.verify(Kind::Manifest)?;
+        let theirs = Manifest::decode(payload)?;
+        let newest = match lists.last().map(decode_list).transpose()? {
+            Some(list) if list.number > self.state.members().number => list,
+            _ => self.state.members().clone(),
+        };
+        let forked = matches!(outcome, Outcome::Fork { .. });
+        let may_write = newest.role_of(&keys.identity.fingerprint()) >= Some(Role::Write);
+        if forked && !(signer_may_write && may_write) {
+            return Err(Error::VaultFork(*self.id()));
+        }
+
+        let their_key = match self.keys.get(&theirs.key_epoch) {
+            Some(key) => key.clone(),
+            None => key_from_grants(
+                &remote.grants,
+                theirs.key_epoch,
+                keys.account_key,
+                keys.identity,
+                keys.user_id,
+                &newest,
+            )?,
+        };
+        let their_list = ItemList::open(
+            &remote.item_list.0,
+            &theirs.items_root,
+            &their_key,
+            self.id(),
+            theirs.seq,
+        )?;
+        fetch(&missing_blobs(store, &their_list))?;
+
+        // The published list is only a common state if nothing has diverged.
+        let base = (!forked).then_some(&self.published);
+        let (our_epoch, our_key) = self.key()?;
+        let merged = Merge {
+            store,
+            vault_id: *self.id(),
+            ours: (our_epoch, our_key),
+            theirs: (theirs.key_epoch, &their_key),
+        }
+        .run(base, &self.working, &their_list)?;
+
+        if !forked {
+            self.state = state;
+            self.add_lists(&lists)?;
+            self.manifest = remote.manifest.clone();
+            self.item_list = remote.item_list.clone();
+            self.keys.insert(theirs.key_epoch, their_key);
+            self.published = their_list;
+            self.working = merged;
+            self.available = true;
+            self.read_items(store);
+            return Ok(Received::Updated);
+        }
+
+        let other = Other {
+            head: hash(Kind::Manifest, payload),
+            seq: theirs.seq,
+            headers: [headers, vec![payload.to_vec()]].concat(),
+            lists,
+        };
+        let key = if theirs.key_epoch > our_epoch {
+            (theirs.key_epoch, their_key)
+        } else {
+            (our_epoch, our_key.clone())
+        };
+        let merge = self.seal(keys.identity, merged, key, newest, Vec::new(), Some(other))?;
+        Ok(Received::Merged(Box::new(merge)))
+    }
+
+    /// Signs the local state, optionally with other members or a new key.
+    pub fn prepare(
+        &self,
+        store: &Store,
+        identity: &Identity,
+        change: Change,
+        now: u64,
+    ) -> Result<Prepared, Error> {
+        let (epoch, key) = self.key()?;
+        let mut key = (epoch, key.clone());
+        let mut list = self.working.clone();
+        list.entries.retain(|_, e| {
+            e.deleted_at
+                .is_none_or(|t| t.saturating_add(RETENTION) > now)
+        });
+
+        if change.new_key {
+            key = (epoch + 1, VaultKey::generate()?);
+            for (id, entry) in &mut list.entries {
+                // Unreadable items stay as they are.
+                if let Some(item) = self.items.get(id) {
+                    let revision = entry.revision + 1;
+                    let vault_id = *self.id();
+                    *entry = seal_item(
+                        store,
+                        &key.1,
+                        vault_id,
+                        *id,
+                        item,
+                        revision,
+                        entry.deleted_at,
+                    )?;
+                }
+            }
+        }
+
+        let mut members = self.state.members().clone();
+        let mut lists = Vec::new();
+        if let Some(new) = change.members {
+            members = MemberList {
+                vault_id: *self.id(),
+                number: members.number + 1,
+                previous: Some(members.hash()),
+                members: new,
+            };
+            members.members.sort_by_key(|m| m.user_id);
+            lists.push(identity.sign(Kind::MemberList, members.encode()));
+        }
+        self.seal(identity, list, key, members, lists, None)
+    }
+
+    fn seal(
+        &self,
+        identity: &Identity,
+        list: ItemList,
+        key: (u64, VaultKey),
+        members: MemberList,
+        mut lists: Vec<Signed>,
+        other: Option<Other>,
+    ) -> Result<Prepared, Error> {
+        let mut parents = vec![*self.state.head()];
+        let mut seq = self.head()?.seq;
+        let mut headers = Vec::new();
+        if let Some(other) = other {
+            parents.push(other.head);
+            parents.sort_unstable();
+            seq = seq.max(other.seq);
+            headers = other.headers;
+            lists = other.lists;
+        }
+        let seq = seq + 1;
+        let (sealed_list, items_root) = list.seal(&key.1, self.id(), seq)?;
+        let manifest = Manifest {
+            vault_id: *self.id(),
+            seq,
+            key_epoch: key.0,
+            parents,
+            items_root,
+            list_number: members.number,
+            list_hash: members.hash(),
+        };
+        let old: BTreeSet<Hash> = self.published.entries.values().map(|e| e.blob).collect();
+        let new: BTreeSet<Hash> = list.entries.values().map(|e| e.blob).collect();
+        Ok(Prepared {
+            signed: identity.sign(Kind::Manifest, manifest.encode()),
+            lists,
+            sealed_list,
+            key,
+            headers,
+            released: old.difference(&new).map(|h| (*h).into()).collect(),
+            blobs: new.difference(&old).copied().collect(),
+            list,
+        })
+    }
+
+    /// The request for a prepared change on top of the last known state.
+    pub fn push(&self, prepared: &Prepared, grants: Vec<api::Grant>) -> api::Push {
+        api::Push {
+            manifest: prepared.signed.encode().into(),
+            headers: Vec::new(),
+            lists: prepared.lists.iter().map(|l| l.encode().into()).collect(),
+            item_list: prepared.sealed_list.clone().into(),
+            blobs: prepared.blobs.iter().map(|h| (*h).into()).collect(),
+            released: prepared.released.clone(),
+            grants,
+        }
+    }
+
+    /// Like [`Self::push`], for a server that does not know our last state.
+    pub fn merge_push(
+        &self,
+        prepared: &Prepared,
+        grants: Vec<api::Grant>,
+    ) -> Result<api::Push, Error> {
+        let mut push = self.push(prepared, grants);
+        push.headers = self.header_payloads();
+        push.lists = self.lists.clone();
+        for list in &prepared.lists {
+            if decode_list(list)?.number > self.state.members().number {
+                push.lists.push(list.encode().into());
+            }
+        }
+        // Blobs of our own history may be missing there.
+        push.blobs = prepared
+            .list
+            .entries
+            .values()
+            .map(|e| e.blob.into())
+            .collect();
+        Ok(push)
+    }
+
+    /// Everything a server needs to catch up with our last published state.
+    pub fn full_push(&self, grants: Vec<api::Grant>) -> Result<api::Push, Error> {
+        Ok(api::Push {
+            manifest: self.manifest.clone(),
+            headers: self.header_payloads(),
+            lists: self.lists.clone(),
+            item_list: self.item_list.clone(),
+            blobs: self
+                .published
+                .entries
+                .values()
+                .map(|e| e.blob.into())
+                .collect(),
+            released: Vec::new(),
+            grants,
+        })
+    }
+
+    fn header_payloads(&self) -> Vec<api::Bytes> {
+        self.state
+            .headers()
+            .map(|(_, h)| h.encode().into())
+            .collect()
+    }
+
+    /// Makes a change permanent after the server has accepted it.
+    pub fn adopt(&mut self, store: &Store, prepared: Prepared) -> Result<(), Error> {
+        let outcome = self
+            .state
+            .accept(&prepared.signed, &prepared.headers, &prepared.lists)?;
+        if outcome != Outcome::Advanced {
+            return Err(Error::DamagedStorage);
+        }
+        self.add_lists(&prepared.lists)?;
+        self.manifest = prepared.signed.encode().into();
+        self.item_list = prepared.sealed_list.into();
+        self.keys.insert(prepared.key.0, prepared.key.1);
+        self.published = prepared.list.clone();
+        self.working = prepared.list;
+        self.available = true;
+        self.read_items(store);
+        Ok(())
+    }
+
+    fn add_lists(&mut self, lists: &[Signed]) -> Result<(), Error> {
+        let last = self.lists.last().ok_or(Error::DamagedStorage)?;
+        let mut newest = decode_list(&Signed::decode(&last.0)?)?.number;
+        for signed in lists {
+            let number = decode_list(signed)?.number;
+            if number > newest {
+                self.lists.push(signed.encode().into());
+                newest = number;
+            }
+        }
+        Ok(())
+    }
+
+    /// Wraps the key of a prepared change for all other members.
+    pub fn shares(
+        &self,
+        identity: &Identity,
+        prepared: &Prepared,
+        bundles: &BTreeMap<Id, KeyBundle>,
+    ) -> Result<Vec<api::Grant>, Error> {
+        let members = match prepared.lists.last() {
+            Some(list) => decode_list(list)?,
+            None => self.state.members().clone(),
+        };
+        let own = identity.fingerprint();
+        let others = members.members.iter().filter(|m| m.fingerprint != own);
+        others
+            .filter_map(|member| Some((member, bundles.get(&member.user_id)?)))
+            .map(|(member, bundle)| {
+                let share = Share::create(
+                    identity,
+                    bundle,
+                    self.id(),
+                    prepared.key.0,
+                    member.role,
+                    &prepared.key.1,
+                )?;
+                Ok(api::Grant {
+                    user_id: member.user_id.into(),
+                    key_epoch: prepared.key.0,
+                    kind: api::GrantKind::Share,
+                    data: share.encode().into(),
+                })
+            })
+            .collect()
+    }
+
+    /// The key of a prepared change, wrapped for the user's own devices.
+    pub fn own_grant(&self, prepared: &Prepared, keys: &Keys) -> Result<api::Grant, Error> {
+        let (epoch, key) = &prepared.key;
+        own_grant(keys.account_key, keys.user_id, self.id(), *epoch, key)
+    }
+}
+
+/// Checks a vault without deciding whether its owner is trusted.
+pub(crate) fn verify_new(vault_id: &Hash, remote: &api::VaultState) -> Result<Vault, Error> {
+    Ok(Vault::open(
+        vault_id,
+        &Signed::decode(&remote.genesis.0)?,
+        &decode_all(&remote.lists)?,
+        &Signed::decode(&remote.manifest.0)?,
+        &payloads(&remote.headers),
+    )?)
+}
+
+fn missing_blobs(store: &Store, list: &ItemList) -> Vec<Hash> {
+    let hashes: HashSet<Hash> = list.entries.values().map(|e| e.blob).collect();
+    hashes.into_iter().filter(|h| !store.has_blob(h)).collect()
+}
+
+pub(crate) enum Received {
+    Unchanged,
+    /// The server has to be brought up to date.
+    ServerBehind,
+    Updated,
+    /// The histories had diverged. The merge has to be published.
+    Merged(Box<Prepared>),
+}
+
+struct Merge<'a> {
+    store: &'a Store,
+    vault_id: Hash,
+    /// Epoch and key of each side. The result uses the newer one.
+    ours: (u64, &'a VaultKey),
+    theirs: (u64, &'a VaultKey),
+}
+
+impl Merge<'_> {
+    fn run(
+        &self,
+        base: Option<&ItemList>,
+        ours: &ItemList,
+        theirs: &ItemList,
+    ) -> Result<ItemList, Error> {
+        let mut result = ItemList::default();
+        for (id, resolution) in resolve(base, ours, theirs) {
+            let entry = match resolution {
+                Resolution::Remove => continue,
+                Resolution::Keep(entry) if theirs.entries.get(&id) == Some(&entry) => {
+                    self.keep(id, entry, self.theirs)?
+                }
+                Resolution::Keep(entry) => self.keep(id, entry, self.ours)?,
+                Resolution::Merge { ours, theirs } => self.merge(id, ours, theirs)?,
+            };
+            result.entries.insert(id, entry);
+        }
+        Ok(result)
+    }
+
+    fn target(&self) -> (u64, &VaultKey) {
+        if self.ours.0 > self.theirs.0 {
+            self.ours
+        } else {
+            self.theirs
+        }
+    }
+
+    fn open(&self, id: Id, entry: &Entry, key: &VaultKey) -> Result<Item, Error> {
+        open_item(self.store, key, self.vault_id, id, entry)
+    }
+
+    fn seal(
+        &self,
+        id: Id,
+        item: &Item,
+        revision: u64,
+        deleted_at: Option<u64>,
+    ) -> Result<Entry, Error> {
+        let (_, key) = self.target();
+        seal_item(
+            self.store,
+            key,
+            self.vault_id,
+            id,
+            item,
+            revision,
+            deleted_at,
+        )
+    }
+
+    /// Encrypts an entry again if its key is outdated.
+    fn keep(&self, id: Id, entry: Entry, (epoch, key): (u64, &VaultKey)) -> Result<Entry, Error> {
+        if epoch == self.target().0 {
+            return Ok(entry);
+        }
+        match self.open(id, &entry, key) {
+            Ok(item) => self.seal(id, &item, entry.revision + 1, entry.deleted_at),
+            Err(_) => Ok(entry),
+        }
+    }
+
+    fn merge(&self, id: Id, ours: Entry, theirs: Entry) -> Result<Entry, Error> {
+        // If one side cannot be read, only the other one is worth keeping.
+        let Ok(our_item) = self.open(id, &ours, self.ours.1) else {
+            return self.keep(id, theirs, self.theirs);
+        };
+        let Ok(their_item) = self.open(id, &theirs, self.theirs.1) else {
+            return self.keep(id, ours, self.ours);
+        };
+        let mut merged = our_item.clone();
+        merged.merge(&their_item);
+        let target = self.target().0;
+        if merged == their_item && self.theirs.0 == target {
+            return Ok(theirs);
+        }
+        if merged == our_item && self.ours.0 == target && ours.revision > theirs.revision {
+            return Ok(ours);
+        }
+        self.seal(id, &merged, ours.revision.max(theirs.revision) + 1, None)
+    }
+}
+
+/// Reads a field with a fixed number of bytes.
+pub(crate) fn bytes<const N: usize>(item: &Item, name: &str) -> Option<[u8; N]> {
+    match item.get(name)? {
+        Value::Bytes(bytes) => bytes.as_slice().try_into().ok(),
+        _ => None,
+    }
+}

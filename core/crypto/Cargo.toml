@@ -14,7 +14,7 @@ ed25519-dalek = { version = "3.0", features = ["zeroize"] }
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "nistp", "x25519"] }
 opaque-ke = { version = "4.0.1", features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.11"
@@ -22,6 +22,7 @@ sha2 = "0.11"
 sha2-opaque = { package = "sha2", version = "0.10" }
 thiserror = "2.0"
 unicode-normalization = "0.1"
+bip39 = { version = "2", default-features = false, features = ["std"] }
 vault-state = { path = "../state" }
 zeroize = "1.9"
 

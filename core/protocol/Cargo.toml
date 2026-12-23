@@ -1,0 +1,15 @@
+[package]
+name = "vault-protocol"
+description = "Messages between clients and the server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1.0", features = ["derive"] }
+
+[lints]
+workspace = true

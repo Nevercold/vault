@@ -43,6 +43,8 @@ The hashes of records in the account state are SHA-256 over the serialized regis
 | `kek_recovery` | `HKDF(export_key, "vault/v1/kek/recovery")`, from the recovery registration |
 | `kek_local` | `HKDF(Argon2id(pw_input, local_salt), "vault/v1/kek/local")` with a random 16-byte salt and 32 bytes of Argon2id output |
 
+The bearer token of a session is `HKDF(session_key, "vault/v1/session")`, where `session_key` is the result of the OPAQUE login. The server stores only its SHA-256.
+
 ## 5. Symmetric encryption
 
 XChaCha20-Poly1305. A ciphertext is `nonce (24) || ciphertext || tag (16)` with a random nonce.
@@ -54,6 +56,8 @@ The associated data is a deterministic CBOR array. Its first element names the p
 | Item | `item_key` | `["vault/v1/item", vault_id, item_id, revision]` |
 | `item_key` | `vault_key` | `["vault/v1/item-key", vault_id, item_id, revision]` |
 | Item list | `vault_key` | `["vault/v1/item-list", vault_id, seq]` |
+| Own `vault_key` | `account_key` | `["vault/v1/vault-key", vault_id, key_epoch]` |
+| Local state of a device | `account_key` | `["vault/v1/local-state", user_id]` |
 | `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local"]` |
 | Identity | `account_key` | `["vault/v1/identity", user_id, number]` |
 
@@ -118,9 +122,13 @@ The recipient verifies the vault's member list first and then requires:
 
 The `account_key` is wrapped for a device with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. If the wrap goes through the server, it is part of a signed object. Its format is not specified yet.
 
-## 9. Open questions
+## 9. Text forms
+
+- Secret Key: the 16 bytes followed by the first 4 bytes of `SHA-256("vault/v1/secret-key" || 0x00 || secret_key)`, in Crockford's base32 as eight groups of four characters. Clients accept lower case, any grouping, `O` for `0`, and `I` and `L` for `1`.
+- Recovery key: 24 words from the English BIP-39 list. Only the encoding is used, not the seed derivation.
+
+## 10. Open questions
 
 - K1: Format of the device package for approval and rotation.
 - K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.
-- K3: Text encoding of the Secret Key and the recovery key, including a checksum.
 - K4: How identity changes are announced to contacts.

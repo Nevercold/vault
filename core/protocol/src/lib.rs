@@ -1,0 +1,381 @@
+//! Messages between clients and the server.
+
+mod bytes;
+
+pub use bytes::{Bytes, Fixed, Hash, Id};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_BODY: usize = 32 << 20;
+pub const MAX_BLOB: usize = 2 << 20;
+/// Most blobs that can be requested at once.
+pub const MAX_FETCH: usize = 16;
+
+/// One API call: its path and its messages.
+pub trait Call: Serialize + for<'de> Deserialize<'de> {
+    const PATH: &'static str;
+    type Response: Serialize + for<'de> Deserialize<'de>;
+}
+
+macro_rules! calls {
+    ($($request:ident => $response:ty, $path:literal;)*) => {
+        $(impl Call for $request {
+            const PATH: &'static str = concat!("/api/v1/", $path);
+            type Response = $response;
+        })*
+    };
+}
+
+calls! {
+    RegisterStart => RegisterStarted, "register/start";
+    RegisterFinish => Empty, "register/finish";
+    LoginStart => LoginStarted, "login/start";
+    LoginFinish => Empty, "login/finish";
+    Logout => Empty, "logout";
+    GetAccount => Account, "account/get";
+    AppendStates => Empty, "account/states";
+    CredentialsStart => RegisterStarted, "account/credentials/start";
+    ReplaceCredentials => Empty, "account/credentials/finish";
+    ReconcileStart => ReconcileStarted, "reconcile/start";
+    ReconcileFinish => Reconciled, "reconcile/finish";
+    FindUser => User, "user/find";
+    ListVaults => Vaults, "vault/list";
+    CreateVault => Empty, "vault/create";
+    Pull => VaultState, "vault/pull";
+    PushVault => Empty, "vault/push";
+    DeleteVault => Empty, "vault/delete";
+    ListMembers => Members, "vault/members";
+    FetchBlobs => Blobs, "vault/blobs/get";
+    FindMissingBlobs => MissingBlobs, "vault/blobs/missing";
+    UploadBlobs => Empty, "vault/blobs/put";
+    WaitForChanges => Changed, "changes";
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Info {
+    pub version: String,
+    pub api: Vec<u32>,
+    pub capabilities: Vec<String>,
+    pub registration: RegistrationMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistrationMode {
+    Open,
+    Invite,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Malformed,
+    Invalid,
+    Unauthorized,
+    FreshLoginRequired,
+    ReconcileRequired,
+    AccountBlocked,
+    Forbidden,
+    NotFound,
+    /// The email address or an id is already in use.
+    Taken,
+    /// The server has a state that the request does not descend from.
+    Conflict,
+    RegistrationClosed,
+    TooManyRequests,
+    Internal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Failure {
+    pub error: ErrorCode,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Empty {}
+
+// Registration and login
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterStart {
+    pub user_id: Id,
+    pub password_request: Bytes,
+    pub recovery_request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterStarted {
+    pub password_response: Bytes,
+    pub recovery_response: Bytes,
+}
+
+/// Everything that depends on the user's credentials.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Credentials {
+    pub level: u64,
+    pub password_record: Bytes,
+    pub password_wrap: Bytes,
+    pub recovery_record: Bytes,
+    pub recovery_wrap: Bytes,
+    /// Private keys, encrypted with the `account_key`.
+    pub identity: Bytes,
+    /// Signed public keys.
+    pub key_bundle: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterFinish {
+    pub user_id: Id,
+    pub email: String,
+    pub invite: Option<String>,
+    pub credentials: Credentials,
+    pub states: Vec<Bytes>,
+    pub vaults: Vec<CreateVault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slot {
+    Password,
+    Recovery,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginStart {
+    pub email: String,
+    pub slot: Slot,
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginStarted {
+    pub login_id: Id,
+    pub user_id: Id,
+    pub level: u64,
+    pub response: Bytes,
+}
+
+/// Both sides derive the session token from the login, so the response is
+/// empty.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginFinish {
+    pub login_id: Id,
+    pub finalization: Bytes,
+    pub device_id: Id,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Logout {}
+
+// Account
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetAccount {}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub user_id: Id,
+    pub email: String,
+    pub credentials: Credentials,
+    pub states: Vec<Bytes>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppendStates {
+    pub states: Vec<Bytes>,
+}
+
+/// Starts new OPAQUE registrations for an existing account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CredentialsStart {
+    pub password_request: Bytes,
+    pub recovery_request: Bytes,
+}
+
+/// Replaces credentials and rotates vault keys in one transaction. All other
+/// sessions end if the `account_key` has changed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaceCredentials {
+    pub credentials: Credentials,
+    pub states: Vec<Bytes>,
+    pub pushes: Vec<PushVault>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconcileStart {
+    pub user_id: Id,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconcileStarted {
+    pub server_id: Id,
+    pub nonce: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconcileFinish {
+    pub user_id: Id,
+    pub challenge: Bytes,
+    /// The complete chain of account states.
+    pub states: Vec<Bytes>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reconciled {
+    pub token: Hash,
+    /// The server's records are outdated and have to be registered again.
+    pub credentials_outdated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindUser {
+    pub email: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct User {
+    pub user_id: Id,
+    pub email: String,
+    pub key_bundle: Bytes,
+}
+
+// Vaults
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantKind {
+    /// Wrapped with the `account_key` of the user.
+    Own,
+    /// A signed share.
+    Share,
+}
+
+/// A `vault_key` for one user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Grant {
+    pub user_id: Id,
+    pub key_epoch: u64,
+    pub kind: GrantKind,
+    pub data: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Push {
+    pub manifest: Bytes,
+    /// Payloads of manifests between the server's state and `manifest`.
+    pub headers: Vec<Bytes>,
+    /// New member lists in ascending order.
+    pub lists: Vec<Bytes>,
+    pub item_list: Bytes,
+    /// Uploaded blobs that the new item list refers to. Blobs from earlier
+    /// lists do not have to be repeated.
+    pub blobs: Vec<Hash>,
+    /// Blobs that the new item list no longer refers to.
+    pub released: Vec<Hash>,
+    pub grants: Vec<Grant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateVault {
+    pub vault_id: Hash,
+    pub genesis: Bytes,
+    pub push: Push,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushVault {
+    pub vault_id: Hash,
+    pub push: Push,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteVault {
+    pub vault_id: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListVaults {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    pub vault_id: Hash,
+    pub manifest: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vaults {
+    pub vaults: Vec<Head>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pull {
+    pub vault_id: Hash,
+    /// Hash of the last manifest the client verified.
+    pub known: Option<Hash>,
+    /// Number of the newest member list the client verified, or 0.
+    pub list_number: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultState {
+    pub genesis: Bytes,
+    pub lists: Vec<Bytes>,
+    pub manifest: Bytes,
+    pub headers: Vec<Bytes>,
+    pub item_list: Bytes,
+    pub grants: Vec<Grant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FetchBlobs {
+    pub vault_id: Hash,
+    pub hashes: Vec<Hash>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Blobs {
+    /// In the order of the request.
+    pub blobs: Vec<Bytes>,
+}
+
+/// Blobs are deleted after 30 days unless a push refers to them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadBlobs {
+    pub vault_id: Hash,
+    pub blobs: Vec<Bytes>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindMissingBlobs {
+    pub vault_id: Hash,
+    pub hashes: Vec<Hash>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingBlobs {
+    pub hashes: Vec<Hash>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListMembers {
+    pub vault_id: Hash,
+}
+
+/// Clients check the key bundles against the signed member list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Members {
+    pub users: Vec<User>,
+}
+
+/// Returns as soon as the server's state differs from the given one, or after
+/// a timeout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaitForChanges {
+    pub vaults: Vec<Head>,
+    pub state_number: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Changed {
+    pub changed: bool,
+}

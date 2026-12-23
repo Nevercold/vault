@@ -52,6 +52,15 @@ Names with `<id>` can occur several times. The id is 32 hex digits and random un
 
 A `passkey` field is written once and can then only be removed.
 
+### Items used by clients
+
+Every vault has an item with the id zero and the type `vault`. Its `title` is the name of the vault.
+
+The first vault of an account is its home vault. In the item with the id zero it has the field `home` with an empty text. A client only treats a vault as home if the user is its only member, and never shares it. It contains two more kinds of data:
+
+- Pinned contacts, as items of the type `contact` with the fields `email` (text), `user_id` and `fingerprint` (bytes). All devices of a user therefore trust the same contacts, and the server cannot change them.
+- `deleted.<vault_id in hex>` with an empty text, in the item with the id zero, for each vault the user has deleted. If a vault is missing on the server without this field, clients keep their copy.
+
 ## 3. Padding
 
 ```
