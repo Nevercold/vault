@@ -190,7 +190,11 @@ struct AccountForm: View {
         isWorking = true
         Task {
             do {
-                let session = try await inBackground(work)
+                let session = try await inBackground {
+                    let session = try work()
+                    QuickUnlock.passwordWasUsed(in: session)
+                    return session
+                }
                 model.open(session)
                 model.sync()
             } catch {
@@ -198,19 +202,5 @@ struct AccountForm: View {
             }
             isWorking = false
         }
-    }
-}
-
-struct ErrorLabel: View {
-    let message: String
-
-    init(_ message: String) {
-        self.message = message
-    }
-
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.triangle")
-            .foregroundStyle(.red)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -293,7 +293,10 @@ struct ReconnectView: View {
     var body: some View {
         ActionForm(title: "Sign In Again", action: "Sign In", isValid: !password.isEmpty) {
             let (password, key) = (password, secretKey.isEmpty ? nil : secretKey)
-            try await model.perform { try $0.reconnect(password: password, secretKey: key) }
+            try await model.perform { session in
+                try session.reconnect(password: password, secretKey: key)
+                QuickUnlock.passwordWasUsed(in: session)
+            }
             model.sync()
         } content: {
             Section {

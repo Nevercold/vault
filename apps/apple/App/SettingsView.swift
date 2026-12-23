@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 struct SettingsView: View {
@@ -10,15 +11,54 @@ struct SettingsView: View {
             Tab("Devices", systemImage: "laptopcomputer", value: "devices") { DeviceSettings() }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 380)
+        .frame(width: 520, height: 460)
     }
 }
 
 private struct SecuritySettings: View {
+    @Environment(AppModel.self) private var model
     @AppStorage(AutoLock.minutesKey) private var minutes = AutoLock.defaultMinutes
+    @State private var usesTouchID = QuickUnlock.isEnabled
+    @State private var days = QuickUnlock.days
+    @State private var message: String?
 
     var body: some View {
         Form {
+            if QuickUnlock.isSupported {
+                Section {
+                    Toggle("Unlock with Touch ID", isOn: $usesTouchID)
+                        .disabled(!model.isUnlocked)
+                    if usesTouchID {
+                        Picker("Ask for Master Password After", selection: $days) {
+                            Text("1 Day").tag(1)
+                            Text("7 Days").tag(7)
+                            Text("14 Days").tag(14)
+                            Text("30 Days").tag(30)
+                        }
+                    }
+                    if let message { ErrorLabel(message) }
+                } footer: {
+                    Text("Your master password is also needed after a restart and when fingerprints are added.")
+                        .foregroundStyle(.secondary)
+                }
+                .onChange(of: usesTouchID, changeTouchID)
+                .onChange(of: days) { QuickUnlock.days = days }
+            }
+            if Storage.group != nil {
+                Section {
+                    LabeledContent("AutoFill") {
+                        Button("Open System Settings…") {
+                            ASSettingsHelper.openCredentialProviderAppSettings { _ in }
+                        }
+                    }
+                } footer: {
+                    Text("Allow Vault there to fill in passwords and codes. macOS then stores the websites and user names of your logins to suggest them, even while Vault is locked.")
+                        .foregroundStyle(.secondary)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    if model.isUnlocked { model.updateSuggestions() }
+                }
+            }
             Section {
                 Picker("Lock When Unused For", selection: $minutes) {
                     Text("1 Minute").tag(1)
@@ -29,6 +69,27 @@ private struct SecuritySettings: View {
             } footer: {
                 Text("Vault also locks when the Mac is locked or goes to sleep. Copied passwords are cleared after 90 seconds.")
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func changeTouchID() {
+        guard usesTouchID != QuickUnlock.isEnabled else { return }
+        message = nil
+        let enable = usesTouchID
+        Task {
+            do {
+                try await model.perform { session in
+                    if enable {
+                        try QuickUnlock.enable(in: session)
+                    } else {
+                        QuickUnlock.disable()
+                        try session.deleteQuickKey()
+                    }
+                }
+            } catch {
+                message = error.userMessage
+                usesTouchID = QuickUnlock.isEnabled
             }
         }
     }
@@ -207,6 +268,7 @@ private struct NewKeysForm: View {
                     } else {
                         try session.changePassword(old: old, new: new, kit: kit)
                     }
+                    QuickUnlock.passwordWasUsed(in: session)
                 }
                 model.sync()
                 dismiss()

@@ -1,9 +1,12 @@
-// Without a developer account the app is signed to run on this Mac only.
+// Without a developer account the app is signed to run on this Mac only. Touch ID
+// and AutoFill need entitlements that Apple only grants to developer accounts.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
+ENTITLEMENTS_SUFFIX =
 
 // To sign with your own account, create Local.xcconfig with these lines:
 //   CODE_SIGN_STYLE = Automatic
 //   CODE_SIGN_IDENTITY = Apple Development
 //   DEVELOPMENT_TEAM = <your team ID>
+//   ENTITLEMENTS_SUFFIX = -Team
 #include? "Local.xcconfig"

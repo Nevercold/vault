@@ -142,17 +142,6 @@ extension VaultItem {
         return candidates.compactMap(\.self).first { !$0.isEmpty } ?? String(localized: itemKind.title)
     }
 
-    func isIn(_ place: Place) -> Bool {
-        guard deletedAt == nil else { return place == .deleted }
-        return switch place {
-        case .all: true
-        case .kind(let kind): itemKind == kind
-        case .vault(let id): vaultId == id
-        case .tag(let tag): tags.contains(tag)
-        case .deleted: false
-        }
-    }
-
     func matches(_ search: String) -> Bool {
         let words = search.split(separator: " ")
         let texts = [title, text("username") ?? "", text("email") ?? ""] + urls + tags

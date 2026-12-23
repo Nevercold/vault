@@ -5,6 +5,7 @@ struct UnlockView: View {
     @State private var password = ""
     @State private var message: String?
     @State private var isWorking = false
+    @State private var usesTouchID = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -27,6 +28,11 @@ struct UnlockView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(password.isEmpty || isWorking)
+            if usesTouchID {
+                Button("Use Touch ID", systemImage: "touchid", action: unlockWithTouchID)
+                    .controlSize(.large)
+                    .disabled(isWorking)
+            }
             // Reserves the space, so that nothing moves.
             ZStack {
                 ProgressView()
@@ -39,19 +45,33 @@ struct UnlockView: View {
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Locked")
-        .onAppear { isFocused = true }
+        .onAppear {
+            isFocused = true
+            usesTouchID = QuickUnlock.isAvailable()
+            if usesTouchID, !model.wasLocked { unlockWithTouchID() }
+        }
     }
 
     private func unlock() {
-        guard !password.isEmpty, !isWorking else { return }
+        guard !password.isEmpty else { return }
+        run { try await model.unlock(password: password) }
+    }
+
+    private func unlockWithTouchID() {
+        run { try await model.unlockWithTouchID() }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        guard !isWorking else { return }
         isWorking = true
         message = nil
         Task {
             do {
-                try await model.unlock(password: password)
+                try await work()
             } catch {
-                message = error.userMessage
+                if !(error is CancellationError) { message = error.userMessage }
                 password = ""
+                usesTouchID = QuickUnlock.isAvailable()
                 isFocused = true
             }
             isWorking = false

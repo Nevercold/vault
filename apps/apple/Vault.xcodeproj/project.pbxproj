@@ -6,19 +6,62 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A80000000000000000000001 /* AutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* AutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A90000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000002;
+			remoteInfo = AutoFill;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A30000000000000000000004 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A80000000000000000000001 /* AutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		A10000000000000000000001 /* Vault.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vault.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000002 /* Vault.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vault.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000003 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		A10000000000000000000004 /* AutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000005 /* Vault-Team.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Vault-Team.entitlements"; sourceTree = "<group>"; };
+		A10000000000000000000006 /* AutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoFill.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000007 /* AutoFill-Team.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AutoFill-Team.entitlements"; sourceTree = "<group>"; };
+		A10000000000000000000008 /* Vault-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Vault-Info.plist"; sourceTree = "<group>"; };
+		A10000000000000000000009 /* AutoFill-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AutoFill-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A20000000000000000000001 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
 		A20000000000000000000002 /* Core/Sources */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Core; path = Core/Sources; sourceTree = "<group>"; };
+		A20000000000000000000003 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		A20000000000000000000004 /* AutoFill */ = {isa = PBXFileSystemSynchronizedRootGroup; path = AutoFill; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A30000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000006 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -32,8 +75,15 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000001 /* App */,
+				A20000000000000000000004 /* AutoFill */,
+				A20000000000000000000003 /* Shared */,
 				A20000000000000000000002 /* Core/Sources */,
+				A10000000000000000000008 /* Vault-Info.plist */,
 				A10000000000000000000002 /* Vault.entitlements */,
+				A10000000000000000000005 /* Vault-Team.entitlements */,
+				A10000000000000000000009 /* AutoFill-Info.plist */,
+				A10000000000000000000006 /* AutoFill.entitlements */,
+				A10000000000000000000007 /* AutoFill-Team.entitlements */,
 				A10000000000000000000003 /* Signing.xcconfig */,
 				A40000000000000000000002 /* Products */,
 			);
@@ -43,6 +93,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000001 /* Vault.app */,
+				A10000000000000000000004 /* AutoFill.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -57,19 +108,44 @@
 				A30000000000000000000001 /* Sources */,
 				A30000000000000000000002 /* Frameworks */,
 				A30000000000000000000003 /* Resources */,
+				A30000000000000000000004 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A90000000000000000000002 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A20000000000000000000001 /* App */,
+				A20000000000000000000002 /* Core/Sources */,
+				A20000000000000000000003 /* Shared */,
+			);
+			name = Vault;
+			productName = Vault;
+			productReference = A10000000000000000000001 /* Vault.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000002 /* AutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000000000000000000003 /* Build configuration list for PBXNativeTarget "AutoFill" */;
+			buildPhases = (
+				A30000000000000000000005 /* Sources */,
+				A30000000000000000000006 /* Frameworks */,
+				A30000000000000000000007 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A20000000000000000000001 /* App */,
 				A20000000000000000000002 /* Core/Sources */,
+				A20000000000000000000003 /* Shared */,
+				A20000000000000000000004 /* AutoFill */,
 			);
-			name = Vault;
-			productName = Vault;
-			productReference = A10000000000000000000001 /* Vault.app */;
-			productType = "com.apple.product-type.application";
+			name = AutoFill;
+			productName = AutoFill;
+			productReference = A10000000000000000000004 /* AutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -94,12 +170,20 @@
 			projectRoot = "";
 			targets = (
 				A50000000000000000000001 /* Vault */,
+				A50000000000000000000002 /* AutoFill */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A30000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000007 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -116,24 +200,48 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A30000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A90000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A50000000000000000000002 /* AutoFill */;
+			targetProxy = A90000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A60000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000003 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = YES;
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.0.0;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = "-lvault_ffi";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 			};
@@ -141,57 +249,76 @@
 		};
 		A60000000000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000003 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.0.0;
+				OTHER_LDFLAGS = "-lvault_ffi";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
 		};
 		A60000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = A10000000000000000000003 /* Signing.xcconfig */;
 			buildSettings = {
-				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = Vault.entitlements;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = "Vault$(ENTITLEMENTS_SUFFIX).entitlements";
+				INFOPLIST_FILE = "Vault-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
-				MARKETING_VERSION = 0.0.0;
-				OTHER_LDFLAGS = "-lvault_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault;
 				PRODUCT_MODULE_NAME = VaultApp;
 				PRODUCT_NAME = Vault;
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 			};
 			name = Debug;
 		};
 		A60000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = A10000000000000000000003 /* Signing.xcconfig */;
 			buildSettings = {
-				ARCHS = arm64;
-				CODE_SIGN_ENTITLEMENTS = Vault.entitlements;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
+				CODE_SIGN_ENTITLEMENTS = "Vault$(ENTITLEMENTS_SUFFIX).entitlements";
+				INFOPLIST_FILE = "Vault-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
-				MARKETING_VERSION = 0.0.0;
-				OTHER_LDFLAGS = "-lvault_ffi";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault;
 				PRODUCT_MODULE_NAME = VaultApp;
 				PRODUCT_NAME = Vault;
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
+			};
+			name = Release;
+		};
+		A60000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "AutoFill$(ENTITLEMENTS_SUFFIX).entitlements";
+				INFOPLIST_FILE = "AutoFill-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Vault;
+				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.autofill;
+				PRODUCT_MODULE_NAME = VaultAutoFill;
+				PRODUCT_NAME = AutoFill;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		A60000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "AutoFill$(ENTITLEMENTS_SUFFIX).entitlements";
+				INFOPLIST_FILE = "AutoFill-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Vault;
+				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.autofill;
+				PRODUCT_MODULE_NAME = VaultAutoFill;
+				PRODUCT_NAME = AutoFill;
+				SKIP_INSTALL = YES;
 			};
 			name = Release;
 		};
@@ -212,6 +339,15 @@
 			buildConfigurations = (
 				A60000000000000000000003 /* Debug */,
 				A60000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000000000000000000003 /* Build configuration list for PBXNativeTarget "AutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60000000000000000000005 /* Debug */,
+				A60000000000000000000006 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

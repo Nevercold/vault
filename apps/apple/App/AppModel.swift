@@ -1,21 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// Runs a blocking call of the core library outside the main thread.
-func inBackground<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async {
-            continuation.resume(with: Result { try work() })
-        }
-    }
-}
-
 enum Place: Hashable {
     case all
     case kind(ItemKind)
     case vault(String)
     case tag(String)
     case deleted
+}
+
+extension VaultItem {
+    func isIn(_ place: Place) -> Bool {
+        guard deletedAt == nil else { return place == .deleted }
+        return switch place {
+        case .all: true
+        case .kind(let kind): itemKind == kind
+        case .vault(let id): vaultId == id
+        case .tag(let tag): tags.contains(tag)
+        case .deleted: false
+        }
+    }
 }
 
 enum Sheet: Identifiable {
@@ -75,10 +79,13 @@ final class AppModel {
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var autoLock: AutoLock?
 
-    let directory: String
+    /// Touch ID is only asked for without a click when the app starts, and not
+    /// right after the user has locked it.
+    @ObservationIgnored private(set) var wasLocked = false
+
+    let directory = Storage.directory
 
     init() {
-        directory = URL.applicationSupportDirectory.appending(path: "Vault").path(percentEncoded: false)
         let exists = (try? accountExists(directory: directory)) ?? false
         phase = exists ? .locked : .welcome
         autoLock = AutoLock { [weak self] in self?.lock() }
@@ -97,19 +104,40 @@ final class AppModel {
         phase = .unlocked(session)
         place = .all
         syncState = .idle
+        updateSuggestions()
     }
 
     func unlock(password: String) async throws {
         // A sync that was running when the account was locked still uses the files.
         await syncTask?.value
         let directory = directory
-        let session = try await inBackground { try Session.unlock(directory: directory, password: password) }
+        let session = try await inBackground {
+            let session = try Session.unlock(directory: directory, password: password)
+            QuickUnlock.passwordWasUsed(in: session)
+            return session
+        }
         open(session)
         sync(password: password)
     }
 
+    func unlockWithTouchID() async throws {
+        await syncTask?.value
+        let directory = directory
+        let session = try await inBackground {
+            try QuickUnlock.withKey { try Session.unlockQuick(directory: directory, key: $0) }
+        }
+        open(session)
+        sync()
+    }
+
+    func updateSuggestions() {
+        let items = snapshot.items
+        Task { await AutoFillIdentity.update(with: items) }
+    }
+
     func lock() {
         guard isUnlocked else { return }
+        wasLocked = true
         watchTask?.cancel()
         phase = .locked
         snapshot = Snapshot(vaults: [], items: [], contacts: [], devices: [])
@@ -127,6 +155,8 @@ final class AppModel {
         watchTask?.cancel()
         await syncTask?.value
         try await inBackground { try session.removeFromDevice() }
+        QuickUnlock.disable()
+        await AutoFillIdentity.removeAll()
         lock()
         phase = .welcome
     }
@@ -141,6 +171,7 @@ final class AppModel {
     private func refresh(_ session: Session) {
         if self.session === session {
             snapshot = session.snapshot()
+            updateSuggestions()
         }
     }
 
@@ -173,6 +204,7 @@ final class AppModel {
                         return try session.sync()
                     } catch VaultError.SignedOut where password != nil {
                         try session.reconnect(password: password ?? "", secretKey: nil)
+                        QuickUnlock.passwordWasUsed(in: session)
                         return try session.sync()
                     }
                 }
