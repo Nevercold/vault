@@ -10,6 +10,7 @@ struct MacApp: App {
             RootView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 440)
+                .onOpenURL { model.open($0) }
         }
         .defaultSize(width: 1040, height: 660)
         .commands { AppCommands(model: model) }

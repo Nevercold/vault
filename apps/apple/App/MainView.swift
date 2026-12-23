@@ -34,8 +34,10 @@ struct MainView: View {
             case .addContact: AddContactView()
             case .export: ExportView()
             case .reconnect: ReconnectView()
+            case .codeSetup(let setup): CodeSetupView(setup: setup)
             }
         }
+        .onChange(of: model.sheet?.id) { model.showCodeSetup() }
         .fileImporter(isPresented: $model.isImporting, allowedContentTypes: [.json, .commaSeparatedText, .data]) {
             read($0)
         }

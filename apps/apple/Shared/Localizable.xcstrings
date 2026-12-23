@@ -241,6 +241,16 @@
         }
       }
     },
+    "Add One-Time Code" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einmalcode hinzufügen"
+          }
+        }
+      }
+    },
     "Add Website" : {
       "localizations" : {
         "de" : {
@@ -2241,6 +2251,16 @@
         }
       }
     },
+    "Suggestions" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschläge"
+          }
+        }
+      }
+    },
     "Symbols" : {
       "localizations" : {
         "de" : {
@@ -2447,6 +2467,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dieser Schlüssel enthält einen Tippfehler. Vergleiche ihn mit deinem Notfallblatt."
+          }
+        }
+      }
+    },
+    "This link can’t be used for one-time codes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Link lässt sich nicht für Einmalcodes verwenden."
           }
         }
       }
