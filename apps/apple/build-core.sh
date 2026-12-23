@@ -19,4 +19,5 @@ bindgen() {
 }
 bindgen --swift-sources "$library" "$out/Sources"
 bindgen --headers "$library" "$out/include"
-bindgen --modulemap --modulemap-filename module.modulemap "$library" "$out/include"
+bindgen --modulemap --module-name vault_ffiFFI --modulemap-filename module.modulemap \
+    "$library" "$out/include"

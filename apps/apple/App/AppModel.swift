@@ -1,0 +1,320 @@
+import AppKit
+import SwiftUI
+
+/// Runs a blocking call of the core library outside the main thread.
+func inBackground<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            continuation.resume(with: Result { try work() })
+        }
+    }
+}
+
+enum Place: Hashable {
+    case all
+    case kind(ItemKind)
+    case vault(String)
+    case tag(String)
+    case deleted
+}
+
+enum Sheet: Identifiable {
+    case editor(ItemDraft)
+    case newVault
+    case renameVault(Vault)
+    case members(Vault)
+    case addContact
+    case export
+    case reconnect
+
+    var id: String {
+        switch self {
+        case .editor: "editor"
+        case .newVault: "newVault"
+        case .renameVault: "renameVault"
+        case .members: "members"
+        case .addContact: "addContact"
+        case .export: "export"
+        case .reconnect: "reconnect"
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    enum Phase {
+        case welcome
+        case locked
+        case unlocked(Session)
+    }
+
+    enum SyncState: Equatable {
+        case idle
+        case syncing
+        case offline
+        case signedOut
+        case failed(String)
+    }
+
+    private(set) var phase: Phase
+    private(set) var snapshot = Snapshot(vaults: [], items: [], contacts: [], devices: [])
+    private(set) var syncState = SyncState.idle
+    private(set) var report = SyncReport(invitations: [], problems: [])
+
+    var place: Place? = .all
+    var selection: String?
+    var search = ""
+    var sheet: Sheet?
+    var isImporting = false
+    var errorMessage: String?
+
+    @ObservationIgnored var undoManager: UndoManager?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var autoLock: AutoLock?
+
+    let directory: String
+
+    init() {
+        directory = URL.applicationSupportDirectory.appending(path: "Vault").path(percentEncoded: false)
+        let exists = (try? accountExists(directory: directory)) ?? false
+        phase = exists ? .locked : .welcome
+        autoLock = AutoLock { [weak self] in self?.lock() }
+    }
+
+    var session: Session? {
+        if case .unlocked(let session) = phase { session } else { nil }
+    }
+
+    var isUnlocked: Bool { session != nil }
+
+    // MARK: Session
+
+    func open(_ session: Session) {
+        snapshot = session.snapshot()
+        phase = .unlocked(session)
+        place = .all
+        syncState = .idle
+    }
+
+    func unlock(password: String) async throws {
+        // A sync that was running when the account was locked still uses the files.
+        await syncTask?.value
+        let directory = directory
+        let session = try await inBackground { try Session.unlock(directory: directory, password: password) }
+        open(session)
+        sync(password: password)
+    }
+
+    func lock() {
+        guard isUnlocked else { return }
+        watchTask?.cancel()
+        phase = .locked
+        snapshot = Snapshot(vaults: [], items: [], contacts: [], devices: [])
+        report = SyncReport(invitations: [], problems: [])
+        selection = nil
+        search = ""
+        sheet = nil
+        errorMessage = nil
+        undoManager?.removeAllActions()
+    }
+
+    func removeFromDevice() async throws {
+        guard let session else { return }
+        watchTask?.cancel()
+        await syncTask?.value
+        try await inBackground { try session.removeFromDevice() }
+        lock()
+        phase = .welcome
+    }
+
+    /// Changes something and shows the result.
+    func perform<T: Sendable>(_ work: @escaping @Sendable (Session) throws -> T) async throws -> T {
+        guard let session else { throw CancellationError() }
+        defer { refresh(session) }
+        return try await inBackground { try work(session) }
+    }
+
+    private func refresh(_ session: Session) {
+        if self.session === session {
+            snapshot = session.snapshot()
+        }
+    }
+
+    /// Like `perform`, for actions without a form that could show the error.
+    private func performAndSync(_ work: @escaping @Sendable (Session) throws -> Void) {
+        Task {
+            do {
+                try await perform(work)
+                sync()
+            } catch {
+                errorMessage = error.userMessage
+            }
+        }
+    }
+
+    // MARK: Sync
+
+    /// With a password, an expired session is renewed.
+    func sync(password: String? = nil) {
+        guard let session else { return }
+        let running = syncTask
+        syncTask = Task {
+            await running?.value
+            guard self.session === session else { return }
+            syncState = .syncing
+            let state: SyncState
+            do {
+                report = try await inBackground {
+                    do {
+                        return try session.sync()
+                    } catch VaultError.SignedOut where password != nil {
+                        try session.reconnect(password: password ?? "", secretKey: nil)
+                        return try session.sync()
+                    }
+                }
+                state = .idle
+            } catch VaultError.Offline {
+                state = .offline
+            } catch VaultError.SignedOut, VaultError.WrongPassword {
+                state = .signedOut
+            } catch {
+                state = .failed(error.userMessage)
+            }
+            guard self.session === session else {
+                report = SyncReport(invitations: [], problems: [])
+                return
+            }
+            syncState = state
+            refresh(session)
+            watch(session)
+        }
+    }
+
+    private func watch(_ session: Session) {
+        watchTask?.cancel()
+        let state = syncState
+        guard state != .signedOut else { return }
+        let watcher = state == .idle ? session.watcher() : nil
+        watchTask = Task { [weak self] in
+            if let watcher {
+                while !Task.isCancelled {
+                    guard let changed = try? await inBackground({ try watcher.wait() }) else {
+                        try? await Task.sleep(for: .seconds(30))
+                        break
+                    }
+                    if changed { break }
+                }
+            } else {
+                try? await Task.sleep(for: .seconds(30))
+            }
+            if !Task.isCancelled { self?.sync() }
+        }
+    }
+
+    // MARK: Items
+
+    var selectedItem: VaultItem? {
+        snapshot.items.first { $0.id == selection }
+    }
+
+    var visibleItems: [VaultItem] {
+        let place = place ?? .all
+        return snapshot.items
+            .filter { $0.isIn(place) && $0.matches(search) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    var tags: [String] {
+        let tags = snapshot.items.filter { $0.deletedAt == nil }.flatMap(\.tags)
+        return Set(tags).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func vault(_ id: String) -> Vault? {
+        snapshot.vaults.first { $0.id == id }
+    }
+
+    var writableVaults: [Vault] {
+        snapshot.vaults.filter { $0.role != .read }
+    }
+
+    var canCreate: Bool { !writableVaults.isEmpty }
+
+    func canEdit(_ item: VaultItem) -> Bool {
+        item.deletedAt == nil && vault(item.vaultId).map { $0.role != .read } == true
+    }
+
+    var canEditSelection: Bool { selectedItem.map(canEdit) ?? false }
+
+    /// New items go into the vault that is open, otherwise into the private one.
+    var vaultForNewItems: String {
+        if case .vault(let id) = place, writableVaults.contains(where: { $0.id == id }) {
+            return id
+        }
+        return (writableVaults.first(where: \.isHome) ?? writableVaults.first)?.id ?? ""
+    }
+
+    func newItem(_ kind: ItemKind) {
+        sheet = .editor(ItemDraft(kind: kind, vaultId: vaultForNewItems))
+    }
+
+    func editSelectedItem() {
+        if let item = selectedItem, canEdit(item) {
+            sheet = .editor(ItemDraft(item))
+        }
+    }
+
+    func save(_ draft: ItemDraft) async throws {
+        let (fields, removed) = draft.changes
+        let id = try await perform {
+            try $0.saveItem(vaultId: draft.vaultId, id: draft.id, fields: fields, removed: removed)
+        }
+        if !visibleItems.contains(where: { $0.id == id }) {
+            place = .all
+            search = ""
+        }
+        selection = id
+        sync()
+    }
+
+    /// Deleting is not confirmed, because it can be undone.
+    func delete(_ item: VaultItem) {
+        performAndSync { try $0.deleteItem(vaultId: item.vaultId, id: item.id) }
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.restore(item) }
+        }
+        undoManager?.setActionName(String(localized: "Delete Item"))
+    }
+
+    func restore(_ item: VaultItem) {
+        performAndSync { try $0.restoreItem(vaultId: item.vaultId, id: item.id) }
+    }
+
+    func deleteSelectedItem() {
+        if let item = selectedItem, canEdit(item) { delete(item) }
+    }
+
+    func restoreSelectedItem() {
+        if let item = selectedItem, item.deletedAt != nil { restore(item) }
+    }
+
+    func copy(_ field: String) {
+        if let text = selectedItem?.text(field) { Clipboard.copy(text) }
+    }
+
+    func copyCode() {
+        guard let settings = selectedItem?.text("totp") else { return }
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        if let code = try? oneTimeCode(settings: settings, unixSeconds: now) {
+            Clipboard.copy(code.code)
+        }
+    }
+
+    // MARK: Vaults
+
+    func delete(_ vault: Vault) {
+        if place == .vault(vault.id) { place = .all }
+        performAndSync { try $0.deleteVault(id: vault.id) }
+    }
+}

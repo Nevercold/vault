@@ -235,6 +235,18 @@ pub fn account_exists(directory: &str) -> Result<bool> {
     Ok(Client::exists(Path::new(directory))?)
 }
 
+#[derive(uniffi::Object)]
+pub struct Watcher(vault_client::Watcher);
+
+#[uniffi::export]
+impl Watcher {
+    /// Blocks until the server has something new, or for about 25 seconds.
+    /// Returns whether a sync is needed.
+    pub fn wait(&self) -> Result<bool> {
+        Ok(self.0.wait()?)
+    }
+}
+
 /// An unlocked account. Dropping the last reference locks it.
 #[derive(uniffi::Object)]
 pub struct Session {
@@ -443,11 +455,10 @@ impl Session {
         })
     }
 
-    /// Blocks until the server has something new, or for about 25 seconds.
-    /// Returns whether a sync is needed.
-    pub fn wait_for_changes(&self) -> Result<bool> {
-        let watcher = self.client().watcher();
-        Ok(watcher.wait()?)
+    /// Waits for changes after the current state. It has no access to keys or
+    /// items, so it does not keep a locked account in memory.
+    pub fn watcher(&self) -> Arc<Watcher> {
+        Arc::new(Watcher(self.client().watcher()))
     }
 
     /// Starts a new session with the server. `secret_key` is only needed if it

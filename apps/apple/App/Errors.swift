@@ -1,0 +1,45 @@
+import Foundation
+
+extension Error {
+    var userMessage: String {
+        guard let error = self as? VaultError else { return localizedDescription }
+        return switch error {
+        case .Offline:
+            String(localized: "The server can’t be reached. Check the address and your connection.")
+        case .InsecureServer:
+            String(localized: "Enter an address that starts with https://.")
+        case .WrongPassword:
+            String(localized: "The password or key is incorrect.")
+        case .WeakPassword:
+            String(localized: "This password is easy to guess. Use at least 12 characters, or several random words.")
+        case .InvalidKey:
+            String(localized: "This key contains a typo. Compare it with your emergency kit.")
+        case .SignedOut:
+            String(localized: "Your session has ended. Sign in again to sync.")
+        case .DeviceRemoved:
+            String(localized: "This Mac was removed from the account.")
+        case .EmailTaken:
+            String(localized: "There is already an account with this email address.")
+        case .RegistrationClosed:
+            String(localized: "This server needs a valid invitation code for new accounts.")
+        case .TooManyRequests:
+            String(localized: "There were too many attempts. Wait a few minutes and try again.")
+        case .NotFound:
+            String(localized: "Nothing was found.")
+        case .NotPermitted:
+            String(localized: "Your role doesn’t allow this change.")
+        case .UnverifiedContact:
+            String(localized: "Add this person as a contact first.")
+        case .ChangedIdentity:
+            String(localized: "The identity of this person has changed. Compare fingerprints with them again.")
+        case .Tampered:
+            String(localized: "The server shows a different history than this Mac knows. Contact the person who runs the server.")
+        case .UnreadableFile:
+            String(localized: "This file can’t be read. Use a Bitwarden export without encryption or a CSV file.")
+        case .EncryptedFile:
+            String(localized: "This file is encrypted. Export it without encryption.")
+        case .Other(let message):
+            message
+        }
+    }
+}

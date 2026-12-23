@@ -1,0 +1,380 @@
+import SwiftUI
+
+/// A small form with one action that can fail.
+struct ActionForm<Content: View>: View {
+    let title: LocalizedStringKey
+    let action: LocalizedStringKey
+    var isValid = true
+    let perform: () async throws -> Void
+    @ViewBuilder let content: Content
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var message: String?
+    @State private var isWorking = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                content
+                if let message { ErrorLabel(message) }
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+            .disabled(isWorking)
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(action, action: submit)
+                        .disabled(!isValid || isWorking)
+                }
+            }
+        }
+        .frame(width: 440)
+    }
+
+    private func submit() {
+        isWorking = true
+        message = nil
+        Task {
+            do {
+                try await perform()
+                dismiss()
+            } catch {
+                message = error.userMessage
+            }
+            isWorking = false
+        }
+    }
+}
+
+struct VaultNameView: View {
+    let vault: Vault?
+    @Environment(AppModel.self) private var model
+    @State private var name = ""
+
+    var body: some View {
+        ActionForm(
+            title: vault == nil ? "New Vault" : "Rename Vault",
+            action: vault == nil ? "Create" : "Rename",
+            isValid: !name.trimmingCharacters(in: .whitespaces).isEmpty
+        ) {
+            let (name, id) = (name.trimmingCharacters(in: .whitespaces), vault?.id)
+            let new = try await model.perform { session in
+                if let id {
+                    try session.renameVault(id: id, name: name)
+                    return id
+                }
+                return try session.createVault(name: name)
+            }
+            model.place = .vault(new)
+            model.sync()
+        } content: {
+            TextField("Name", text: $name, prompt: Text("Family"))
+        }
+        .onAppear { name = vault?.name ?? "" }
+    }
+}
+
+extension Role {
+    var title: LocalizedStringKey {
+        switch self {
+        case .read: "Can View"
+        case .write: "Can Edit"
+        case .manage: "Can Manage"
+        case .owner: "Owner"
+        }
+    }
+}
+
+struct MembersView: View {
+    let vaultId: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var message: String?
+    @State private var isWorking = false
+    @State private var memberToRemove: VaultMember?
+
+    private var vault: Vault? { model.vault(vaultId) }
+
+    private var canManage: Bool { vault?.role == .manage || vault?.role == .owner }
+
+    private var otherContacts: [Contact] {
+        let members = Set(vault?.members.map(\.userId) ?? [])
+        return model.snapshot.contacts.filter { !members.contains($0.userId) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Members") {
+                    ForEach(vault?.members ?? [], id: \.userId) { row(for: $0) }
+                }
+                if canManage {
+                    Section {
+                        ForEach(otherContacts, id: \.userId) { contact in
+                            LabeledContent(contact.email) {
+                                Button("Add") { share(contact.email, .read) }
+                                    .accessibilityLabel("Add \(contact.email)")
+                            }
+                        }
+                        Button("New Contact…", systemImage: "person.badge.plus") { model.sheet = .addContact }
+                            .buttonStyle(.borderless)
+                    } header: {
+                        Text("Contacts")
+                    } footer: {
+                        Text("You can share vaults with people whose fingerprint you have compared.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let message { ErrorLabel(message) }
+            }
+            .formStyle(.grouped)
+            .disabled(isWorking)
+            .navigationTitle(vault?.name ?? "")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .frame(width: 480, height: 420)
+        .alert(
+            "Remove \(memberToRemove?.email ?? "") from this vault?",
+            isPresented: Binding { memberToRemove != nil } set: { if !$0 { memberToRemove = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove") {
+                if let id = memberToRemove?.userId {
+                    run { [vaultId] in try $0.removeMember(vaultId: vaultId, userId: id) }
+                }
+            }
+        } message: {
+            Text("They may have kept a copy. Change the passwords in this vault afterwards.")
+        }
+    }
+
+    @ViewBuilder
+    private func row(for member: VaultMember) -> some View {
+        let name = member.email.isEmpty ? String(localized: "Unknown Person") : member.email
+        LabeledContent(member.isSelf ? String(localized: "\(name) (You)") : name) {
+            if canManage, !member.isSelf, member.role != .owner, !member.email.isEmpty {
+                Picker(
+                    "Role",
+                    selection: Binding { member.role } set: { share(member.email, $0) }
+                ) {
+                    ForEach([Role.read, .write, .manage], id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button("Remove \(name)", systemImage: "minus.circle") { memberToRemove = member }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Remove from this vault")
+            } else {
+                Text(member.role.title)
+            }
+        }
+    }
+
+    private func share(_ email: String, _ role: Role) {
+        run { [vaultId] in try $0.shareVault(id: vaultId, email: email, role: role) }
+    }
+
+    private func run(_ work: @escaping @Sendable (Session) throws -> Void) {
+        isWorking = true
+        message = nil
+        Task {
+            do {
+                try await model.perform(work)
+            } catch {
+                message = error.userMessage
+            }
+            isWorking = false
+        }
+    }
+}
+
+/// Looks a person up and lets the user compare fingerprints before trusting them.
+struct AddContactView: View {
+    @Environment(AppModel.self) private var model
+    @State private var email = ""
+    @State private var contact: Contact?
+    @State private var isCompared = false
+
+    var body: some View {
+        if let contact {
+            ActionForm(title: "Compare Fingerprints", action: "Add Contact", isValid: isCompared) {
+                try await model.perform { try $0.addContact(contact: contact) }
+                model.sync()
+            } content: {
+                Section {
+                    fingerprint(contact.email, contact.fingerprint)
+                    fingerprint(String(localized: "You"), model.session?.fingerprint() ?? "")
+                } footer: {
+                    Text(
+                        "Call each other or meet, and compare both fingerprints. This makes sure that the server didn’t swap the keys."
+                    )
+                    .foregroundStyle(.secondary)
+                }
+                Toggle("Both fingerprints match", isOn: $isCompared)
+            }
+        } else {
+            FindPersonForm(email: $email, contact: $contact)
+        }
+    }
+
+    private func fingerprint(_ name: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).foregroundStyle(.secondary)
+            Text(text)
+                .font(.body.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct FindPersonForm: View {
+    @Binding var email: String
+    @Binding var contact: Contact?
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var message: String?
+    @State private var isWorking = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Email", text: $email, prompt: Text("name@example.org"))
+                if let message { ErrorLabel(message) }
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+            .navigationTitle("New Contact")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Continue", action: find)
+                        .disabled(!email.contains("@") || isWorking)
+                }
+            }
+        }
+        .frame(width: 440)
+    }
+
+    private func find() {
+        isWorking = true
+        message = nil
+        let email = email
+        Task {
+            do {
+                contact = try await model.perform { try $0.findPerson(email: email) }
+            } catch VaultError.NotFound {
+                message = String(localized: "There is no account with this email address on your server.")
+            } catch {
+                message = error.userMessage
+            }
+            isWorking = false
+        }
+    }
+}
+
+struct ReconnectView: View {
+    @Environment(AppModel.self) private var model
+    @State private var password = ""
+    @State private var secretKey = ""
+
+    var body: some View {
+        ActionForm(title: "Sign In Again", action: "Sign In", isValid: !password.isEmpty) {
+            let (password, key) = (password, secretKey.isEmpty ? nil : secretKey)
+            try await model.perform { try $0.reconnect(password: password, secretKey: key) }
+            model.sync()
+        } content: {
+            Section {
+                SecureField("Master Password", text: $password)
+                TextField("New Secret Key", text: $secretKey, prompt: Text("Only if it was replaced"))
+            } footer: {
+                Text("If you changed the password on another device, enter the new one.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ExportView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var isEncrypted = true
+    @State private var password = ""
+    @State private var repeated = ""
+    @State private var file: DataFile?
+    @State private var message: String?
+    @State private var isWorking = false
+
+    private var isValid: Bool { !isEncrypted || (password.count >= 12 && password == repeated) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Encrypt File", isOn: $isEncrypted)
+                    if isEncrypted {
+                        SecureField("Password", text: $password)
+                        SecureField("Repeat Password", text: $repeated)
+                    }
+                } footer: {
+                    Text(
+                        isEncrypted
+                            ? "Use at least 12 characters. The file can be opened with any app that supports age."
+                            : "Anyone who gets this file can read all your passwords."
+                    )
+                    .foregroundStyle(.secondary)
+                }
+                if let message { ErrorLabel(message) }
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+            .navigationTitle("Export Items")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Export…", action: export)
+                        .disabled(!isValid || isWorking)
+                }
+            }
+        }
+        .frame(width: 440)
+        .fileExporter(
+            isPresented: Binding { file != nil } set: { if !$0 { file = nil } },
+            document: file,
+            contentType: isEncrypted ? .data : .json,
+            defaultFilename: isEncrypted ? "Passwords.age" : "Passwords.json"
+        ) { result in
+            switch result {
+            case .success: dismiss()
+            case .failure(let error): message = error.userMessage
+            }
+        }
+    }
+
+    private func export() {
+        isWorking = true
+        message = nil
+        let password = isEncrypted ? password : nil
+        Task {
+            do {
+                file = DataFile(try await model.perform { try $0.exportItems(password: password) })
+            } catch {
+                message = error.userMessage
+            }
+            isWorking = false
+        }
+    }
+}

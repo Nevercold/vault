@@ -1,0 +1,213 @@
+import SwiftUI
+
+struct WelcomeView: View {
+    enum Step: Hashable {
+        case create
+        case signIn
+        case recover
+    }
+
+    @State private var path: [Step] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VStack(spacing: 24) {
+                Image(systemName: "lock.square.stack")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                VStack(spacing: 8) {
+                    Text("Your Passwords, on Your Server")
+                        .font(.largeTitle.bold())
+                    Text("Everything is encrypted on this Mac before it leaves it.")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(spacing: 12) {
+                    Button { path.append(.create) } label: {
+                        Text("Create Account").frame(width: 220)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    Button { path.append(.signIn) } label: {
+                        Text("Sign In").frame(width: 220)
+                    }
+                }
+                .controlSize(.extraLarge)
+            }
+            .multilineTextAlignment(.center)
+            .padding(40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Welcome")
+            .navigationDestination(for: Step.self) { step in
+                AccountForm(step: step) { path.append(.recover) }
+            }
+        }
+    }
+}
+
+/// Creates an account, signs in, or resets a forgotten password.
+struct AccountForm: View {
+    let step: WelcomeView.Step
+    let recover: () -> Void
+
+    @Environment(AppModel.self) private var model
+    @State private var server = "https://"
+    @State private var email = ""
+    @State private var password = ""
+    @State private var repeated = ""
+    @State private var key = ""
+    @State private var invite = ""
+    @State private var kit: EmergencyKit?
+    @State private var isWorking = false
+    @State private var message: String?
+
+    private var needsNewPassword: Bool { step != .signIn }
+
+    private var title: LocalizedStringKey {
+        switch step {
+        case .create: "Create Account"
+        case .signIn: "Sign In"
+        case .recover: "Reset Password"
+        }
+    }
+
+    private var isComplete: Bool {
+        guard URL(string: server)?.host() != nil, email.contains("@"), !password.isEmpty else { return false }
+        return switch step {
+        case .create: passwordProblem == nil
+        case .signIn: isValidSecretKey(text: key)
+        case .recover: passwordProblem == nil && key.split(separator: " ").count == 24
+        }
+    }
+
+    private var passwordProblem: LocalizedStringKey? {
+        if !isStrongPassword(password: password, email: email) {
+            "Use at least 12 characters that are hard to guess, for example several random words."
+        } else if password != repeated {
+            "Repeat the same password."
+        } else {
+            nil
+        }
+    }
+
+    private var account: Account {
+        Account(server: server.trimmingCharacters(in: .whitespaces), email: email, password: password)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Server", text: $server, prompt: Text("https://vault.example.org"))
+                TextField("Email", text: $email, prompt: Text("name@example.org"))
+                    .textContentType(.username)
+            }
+            if step != .create {
+                Section {
+                    if step == .signIn {
+                        TextField("Secret Key", text: $key, prompt: Text("From your emergency kit"))
+                            .fontDesign(.monospaced)
+                    } else {
+                        TextField(
+                            "Recovery Key", text: $key, prompt: Text("24 words from your emergency kit"), axis: .vertical
+                        )
+                        .lineLimit(3...5)
+                    }
+                } footer: {
+                    if step == .signIn {
+                        Button("Forgot Password?", action: recover)
+                            .buttonStyle(.link)
+                    }
+                }
+            }
+            Section {
+                SecureField(needsNewPassword ? "New Master Password" : "Master Password", text: $password)
+                if needsNewPassword {
+                    SecureField("Repeat Password", text: $repeated)
+                }
+            } footer: {
+                if needsNewPassword, !password.isEmpty, let passwordProblem {
+                    Text(passwordProblem).foregroundStyle(.secondary)
+                } else if needsNewPassword {
+                    Text("Nobody can reset this password for you, not even the server.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if step == .create {
+                Section {
+                    TextField("Invitation Code", text: $invite, prompt: Text("If the server requires one"))
+                }
+            }
+            if let message { ErrorLabel(message) }
+        }
+        .formStyle(.grouped)
+        .disabled(isWorking)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .navigationTitle(title)
+        .toolbar {
+            if isWorking {
+                ToolbarItem { ProgressView().controlSize(.small) }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(step == .signIn ? "Sign In" : "Continue", action: submit)
+                    .disabled(!isComplete || isWorking)
+            }
+        }
+        .sheet(item: $kit) { kit in
+            KitView(kit: kit, account: account) { finish(kit) }
+        }
+    }
+
+    private func submit() {
+        message = nil
+        if needsNewPassword {
+            do {
+                kit = try newEmergencyKit()
+            } catch {
+                message = error.userMessage
+            }
+        } else {
+            let (directory, account, key) = (model.directory, account, key)
+            run { try Session.signIn(directory: directory, account: account, secretKey: key) }
+        }
+    }
+
+    private func finish(_ kit: EmergencyKit) {
+        let (directory, account, key) = (model.directory, account, key)
+        if step == .recover {
+            run { try Session.recover(directory: directory, account: account, recoveryKey: key, kit: kit) }
+        } else {
+            let invite = invite.isEmpty ? nil : invite.trimmingCharacters(in: .whitespaces)
+            run { try Session.register(directory: directory, account: account, kit: kit, invite: invite) }
+        }
+    }
+
+    private func run(_ work: @escaping @Sendable () throws -> Session) {
+        isWorking = true
+        Task {
+            do {
+                let session = try await inBackground(work)
+                model.open(session)
+                model.sync()
+            } catch {
+                message = error.userMessage
+            }
+            isWorking = false
+        }
+    }
+}
+
+struct ErrorLabel: View {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
