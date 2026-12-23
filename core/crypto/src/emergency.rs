@@ -1,14 +1,8 @@
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
-use hpke::{
-    Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
-};
 use vault_state::cbor::{Value, record};
 use vault_state::{Hash, Id, Kind, Signed};
 use zeroize::Zeroizing;
 
-use crate::identity::SUITE_X25519;
+use crate::kem::{self, SUITE, Sealed};
 use crate::{Error, Identity, KeyBundle, VaultKey};
 
 const INFO: &[u8] = b"vault/v1/emergency-access";
@@ -26,11 +20,6 @@ pub struct EmergencyAccess {
     pub vaults: Vec<(Hash, u64)>,
 }
 
-struct Sealed {
-    encapsulated: Vec<u8>,
-    ciphertext: Vec<u8>,
-}
-
 impl EmergencyAccess {
     fn context(&self) -> [Value; 6] {
         let vaults = self
@@ -43,7 +32,7 @@ impl EmergencyAccess {
             Value::Bytes(self.fingerprint.to_vec()),
             Value::Uint(self.days),
             Value::Array(vaults.collect()),
-            Value::Uint(SUITE_X25519),
+            Value::Uint(SUITE),
         ]
     }
 
@@ -63,17 +52,12 @@ impl EmergencyAccess {
         let context = self.context();
         let keys = keys.iter().map(|k| Value::Bytes(k.expose().to_vec()));
         let keys = Zeroizing::new(Value::Array(keys.collect()).encode());
-        let public_key = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&recipient.x25519)
-            .map_err(|_| Error::Encrypt)?;
-        let (encapsulated, ciphertext) =
-            single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-                &OpModeS::Base,
-                &public_key,
-                INFO,
-                &keys,
-                &Value::Array(context.to_vec()).encode(),
-            )
-            .map_err(|_| Error::Encrypt)?;
+        let sealed = kem::seal(
+            &recipient.public_key,
+            INFO,
+            &keys,
+            &Value::Array(context.to_vec()).encode(),
+        )?;
         let [owner, contact, fingerprint, days, vaults, suite] = context;
         let payload = record([
             Value::Uint(1),
@@ -83,8 +67,8 @@ impl EmergencyAccess {
             days,
             vaults,
             suite,
-            Value::Bytes(encapsulated.to_bytes().to_vec()),
-            Value::Bytes(ciphertext),
+            Value::Bytes(sealed.encapsulated),
+            Value::Bytes(sealed.ciphertext),
         ]);
         Ok(sender.sign(Kind::EmergencyAccess, payload.encode()))
     }
@@ -105,7 +89,7 @@ impl EmergencyAccess {
         if version.uint()? != 1 {
             return Err(vault_state::Error::Version.into());
         }
-        if suite.uint()? != SUITE_X25519 {
+        if suite.uint()? != SUITE {
             return Err(Error::UnsupportedSuite);
         }
         let vaults = vaults.array()?.into_iter().map(|vault| {
@@ -147,18 +131,8 @@ impl EmergencyAccess {
         if access.fingerprint != recipient.fingerprint() {
             return Err(vault_state::Error::WrongSubject.into());
         }
-        let encapsulated = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&sealed.encapsulated)
-            .map_err(|_| Error::Decrypt)?;
-        let keys = single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-            &OpModeR::Base,
-            &recipient.decryption_key()?,
-            &encapsulated,
-            INFO,
-            &sealed.ciphertext,
-            &Value::Array(access.context().to_vec()).encode(),
-        )
-        .map(Zeroizing::new)
-        .map_err(|_| Error::Decrypt)?;
+        let associated_data = Value::Array(access.context().to_vec()).encode();
+        let keys = recipient.decryption.open(&sealed, INFO, &associated_data)?;
         let keys = Value::decode(&keys)?
             .array()?
             .into_iter()

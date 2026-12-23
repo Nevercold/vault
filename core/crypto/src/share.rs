@@ -1,15 +1,8 @@
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::X25519HkdfSha256;
-use hpke::{
-    Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
-};
 use vault_state::cbor::{Value, record};
 use vault_state::{Hash, Id, Kind, MemberList, Role, Signed};
-use zeroize::Zeroizing;
 
 use crate::aead::to_key;
-use crate::identity::SUITE_X25519;
+use crate::kem::{self, SUITE, Sealed};
 use crate::{Error, Identity, KeyBundle, VaultKey};
 
 const INFO: &[u8] = b"vault/v1/share";
@@ -35,7 +28,7 @@ fn context(
         Value::Bytes(user_id.to_vec()),
         Value::Bytes(fingerprint.to_vec()),
         Value::Uint(role as u64),
-        Value::Uint(SUITE_X25519),
+        Value::Uint(SUITE),
     ]
 }
 
@@ -56,17 +49,12 @@ impl Share {
             &recipient.fingerprint,
             role,
         );
-        let public_key = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&recipient.x25519)
-            .map_err(|_| Error::Encrypt)?;
-        let (encapsulated, ciphertext) =
-            single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-                &OpModeS::Base,
-                &public_key,
-                INFO,
-                vault_key.expose(),
-                &Value::Array(context.to_vec()).encode(),
-            )
-            .map_err(|_| Error::Encrypt)?;
+        let sealed = kem::seal(
+            &recipient.public_key,
+            INFO,
+            vault_key.expose(),
+            &Value::Array(context.to_vec()).encode(),
+        )?;
 
         let [vault_id, key_epoch, user_id, fingerprint, role, suite] = context;
         let payload = record([
@@ -77,8 +65,8 @@ impl Share {
             fingerprint,
             role,
             suite,
-            Value::Bytes(encapsulated.to_bytes().to_vec()),
-            Value::Bytes(ciphertext),
+            Value::Bytes(sealed.encapsulated),
+            Value::Bytes(sealed.ciphertext),
         ]);
         Ok(sender.sign(Kind::Share, payload.encode()))
     }
@@ -126,24 +114,17 @@ impl Share {
         if members.role_of(&signer) < Some(Role::Manage) || !own_entry {
             return Err(Invalid::NotPermitted.into());
         }
-        if suite.uint()? != SUITE_X25519 {
+        if suite.uint()? != SUITE {
             return Err(Error::UnsupportedSuite);
         }
 
-        let encapsulated =
-            <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&encapsulated.bytes()?)
-                .map_err(|_| Error::Decrypt)?;
+        let sealed = Sealed {
+            encapsulated: encapsulated.bytes()?,
+            ciphertext: ciphertext.bytes()?,
+        };
         let context = context(&vault_id, key_epoch, user_id, &own, role);
-        let vault_key = single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-            &OpModeR::Base,
-            &recipient.decryption_key()?,
-            &encapsulated,
-            INFO,
-            &ciphertext.bytes()?,
-            &Value::Array(context.to_vec()).encode(),
-        )
-        .map(Zeroizing::new)
-        .map_err(|_| Error::Decrypt)?;
+        let associated_data = Value::Array(context.to_vec()).encode();
+        let vault_key = recipient.decryption.open(&sealed, INFO, &associated_data)?;
         Ok(Share {
             key_epoch,
             role,

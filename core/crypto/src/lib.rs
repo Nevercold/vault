@@ -6,6 +6,7 @@ mod device;
 mod emergency;
 mod error;
 mod identity;
+mod kem;
 mod keys;
 pub mod opaque;
 mod pairing;

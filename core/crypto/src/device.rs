@@ -29,10 +29,6 @@ impl DeviceKey {
             .map_err(|_| Error::Decrypt)
     }
 
-    pub(crate) fn private_key(&self) -> &<P256 as Kem>::PrivateKey {
-        &self.0
-    }
-
     /// Uncompressed point, as it appears in the account state.
     pub fn public_key(&self) -> Vec<u8> {
         P256::sk_to_pk(&self.0).to_bytes().to_vec()

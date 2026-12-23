@@ -52,7 +52,7 @@ A push relay operated by the project forwards a single "sync needed" signal to A
 | Password hardening | Argon2id, both as the OPAQUE key stretching function and for the local unlock key |
 | Key derivation | HKDF-SHA-256 with a separate context per purpose |
 | Encryption | XChaCha20-Poly1305 with random nonces and associated data everywhere |
-| Wrapping for users | HPKE base mode (RFC 9180), DHKEM(X25519, HKDF-SHA256) |
+| Wrapping for users | HPKE base mode (RFC 9180) with X-Wing, which combines X25519 and ML-KEM-768 |
 | Wrapping for devices | HPKE base mode, DHKEM(P-256, HKDF-SHA256), because the Secure Enclave only supports P-256 |
 | Signatures | Ed25519 with domain separation and strict verification |
 | Passkeys | ECDSA P-256 |
@@ -66,7 +66,7 @@ We use established libraries and do not implement primitives ourselves. The publ
 - `account_key`: random, 256 bits, never derived from the password. It wraps the user's private keys and the keys of their own vaults.
 - `vault_key`: random, one per vault and key epoch. Sharing a vault means sharing this key.
 - `item_key`: random, new for every item revision, wrapped with the `vault_key`.
-- Identity key: Ed25519 for signatures plus X25519 for receiving shares.
+- Identity key: Ed25519 for signatures plus X-Wing for receiving shares.
 - Secret Key: 128 bits, generated on the device. The server never sees it.
 - Recovery key: 256 bits, shown as 24 words and a QR code.
 
@@ -95,7 +95,9 @@ An item is one ciphertext. Fields are not encrypted separately, so they cannot b
 
 ### Post-quantum
 
-Each share carries a suite identifier, and users can publish several KEM keys. Clients pick the strongest suite both sides support. Hybrid suites will be added once the HPKE drafts are stable.
+Someone could copy the server today and decrypt the data once there are quantum computers. Vaults are encrypted with 256-bit symmetric keys, which such a computer cannot break. The keys that are encrypted for other people and for new devices use X-Wing, so breaking elliptic curves is not enough to read them. Backups are encrypted with a hybrid key as well.
+
+Signatures (Ed25519), the login (OPAQUE) and passkeys (ECDSA, required by WebAuthn) still use elliptic curves only. A quantum computer could forge them from the day it exists, but it gains nothing from recordings: signatures protect against changes, and the wrap that OPAQUE releases also depends on the Secret Key. They have to be replaced before that day. All signed objects name their type and version, and each share its suite, so that this is possible.
 
 ## Account flows
 

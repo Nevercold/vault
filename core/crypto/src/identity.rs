@@ -1,22 +1,19 @@
 use std::fmt;
 
 use ed25519_dalek::SigningKey;
-use hpke::kem::X25519HkdfSha256;
-use hpke::{Deserializable, Kem, Serializable};
 use vault_state::cbor::{Value, record};
 use vault_state::{Hash, Id, Kind, Signed, fingerprint};
 use zeroize::Zeroizing;
 
 use crate::aead::{open, seal};
+use crate::kem::{DecryptionKey, SUITE, is_public_key};
 use crate::keys::random;
 use crate::{AccountKey, Error};
-
-pub(crate) const SUITE_X25519: u64 = 1;
 
 /// A user's private keys.
 pub struct Identity {
     signing: SigningKey,
-    decryption: Zeroizing<[u8; 32]>,
+    pub(crate) decryption: DecryptionKey,
 }
 
 fn context(user_id: &Id, number: u64) -> Value {
@@ -32,7 +29,7 @@ impl Identity {
         let seed = Zeroizing::new(random()?);
         Ok(Identity {
             signing: SigningKey::from_bytes(&seed),
-            decryption: Zeroizing::new(random()?),
+            decryption: DecryptionKey::generate()?,
         })
     }
 
@@ -44,17 +41,13 @@ impl Identity {
         Signed::sign(kind, payload, &self.signing)
     }
 
-    pub(crate) fn decryption_key(&self) -> Result<<X25519HkdfSha256 as Kem>::PrivateKey, Error> {
-        Deserializable::from_bytes(self.decryption.as_slice()).map_err(|_| Error::Decrypt)
-    }
-
     /// Encrypts the private keys. `number` is the number of the key bundle.
     pub fn seal(&self, key: &AccountKey, user_id: &Id, number: u64) -> Result<Vec<u8>, Error> {
         let plaintext = Zeroizing::new(
             record([
                 Value::Uint(1),
                 Value::Bytes(self.signing.to_bytes().to_vec()),
-                Value::Bytes(self.decryption.to_vec()),
+                Value::Bytes(self.decryption.expose().to_vec()),
             ])
             .encode(),
         );
@@ -75,15 +68,14 @@ impl Identity {
         let seed = Zeroizing::new(signing.fixed()?);
         Ok(Identity {
             signing: SigningKey::from_bytes(&seed),
-            decryption: Zeroizing::new(decryption.fixed()?),
+            decryption: DecryptionKey::from_bytes(decryption.fixed()?),
         })
     }
 
     pub fn key_bundle(&self, user_id: &Id, number: u64) -> Result<Signed, Error> {
-        let public_key = X25519HkdfSha256::sk_to_pk(&self.decryption_key()?);
         let suite = record([
-            Value::Uint(SUITE_X25519),
-            Value::Bytes(public_key.to_bytes().to_vec()),
+            Value::Uint(SUITE),
+            Value::Bytes(self.decryption.public_key()?),
         ]);
         let payload = record([
             Value::Uint(1),
@@ -107,7 +99,7 @@ pub struct KeyBundle {
     pub(crate) user_id: Id,
     pub(crate) fingerprint: Hash,
     number: u64,
-    pub(crate) x25519: [u8; 32],
+    pub(crate) public_key: Vec<u8>,
 }
 
 impl KeyBundle {
@@ -136,7 +128,7 @@ impl KeyBundle {
         }
 
         let mut previous = None;
-        let mut x25519 = None;
+        let mut known = None;
         for entry in suites.array()? {
             let [suite, public_key] = entry.fields()?;
             let suite = suite.uint()?;
@@ -144,15 +136,15 @@ impl KeyBundle {
                 return Err(vault_state::Error::Encoding.into());
             }
             previous = Some(suite);
-            if suite == SUITE_X25519 {
-                x25519 = Some(public_key.fixed()?);
+            if suite == SUITE {
+                known = Some(public_key.bytes()?).filter(|key| is_public_key(key));
             }
         }
         Ok(KeyBundle {
             user_id: *user_id,
             fingerprint: signer,
             number,
-            x25519: x25519.ok_or(Error::UnsupportedSuite)?,
+            public_key: known.ok_or(Error::UnsupportedSuite)?,
         })
     }
 

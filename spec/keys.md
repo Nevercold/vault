@@ -73,7 +73,7 @@ XChaCha20-Poly1305 does not commit to its key. A ciphertext could therefore be b
 identity = {                          ; plaintext, encrypted with account_key
   1: 1,
   2: bytes .size 32,                  ; Ed25519 seed
-  3: bytes .size 32,                  ; X25519 private key
+  3: bytes .size 32,                  ; X-Wing private key
 }
 
 key_bundle = {                        ; signed, type "key-bundle"
@@ -94,7 +94,9 @@ The fingerprint users compare covers only the Ed25519 key. The key bundle ties t
 
 | Suite | HPKE base mode |
 | --- | --- |
-| 1 | DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 |
+| 2 | X-Wing (0x647a), HKDF-SHA256, ChaCha20-Poly1305 |
+
+X-Wing combines X25519 with ML-KEM-768 and is secure as long as one of them is. Its private key is a seed of 32 bytes, its public key has 1216 bytes. Suite 1, X25519 alone, was only used before the first release and MUST NOT be accepted.
 
 ## 7. Share
 
@@ -135,7 +137,7 @@ commitment = SHA-256("vault/v1/pairing/commitment" || 0x00 || nonce)
 | Step | From | Payload |
 | --- | --- | --- |
 | 0 | first device | `commitment` for a nonce of 32 random bytes |
-| 1 | new device | An ephemeral P-256 public key, as an uncompressed point |
+| 1 | new device | An ephemeral X-Wing public key |
 | 2 | first device | `nonce` |
 | 3 | first device | `sealed` |
 
@@ -159,7 +161,7 @@ device-package = {
 }
 ```
 
-The package is encrypted with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2.
+The package is encrypted with HPKE base mode and suite 2 from section 6. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2.
 
 The package does not contain the `account_key`. The new device signs in with the Secret Key from the package and the master password, which the user enters there. It MUST then check that
 

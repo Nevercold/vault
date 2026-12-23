@@ -14,7 +14,7 @@ ed25519-dalek = { version = "3.0", features = ["zeroize"] }
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "nistp", "x25519"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "chacha", "getrandom", "mlkem", "nistp", "x25519"] }
 opaque-ke = { version = "4.0.1", features = ["std"] }
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 rand_core ={ version = "0.6", features = ["getrandom"] }

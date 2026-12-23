@@ -4,20 +4,15 @@
 use std::fmt;
 
 use hmac::{Hmac, KeyInit, Mac};
-use hpke::aead::ChaCha20Poly1305;
-use hpke::kdf::HkdfSha256;
-use hpke::kem::DhP256HkdfSha256;
-use hpke::{
-    Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
-};
 use sha2::{Digest, Sha256};
 use vault_state::Id;
 use vault_state::cbor::{Value, record};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::kem::{self, DecryptionKey, Sealed};
 use crate::keys::random;
 use crate::text::{decode, encode};
-use crate::{DeviceKey, Error, Level};
+use crate::{Error, Level};
 
 const INFO: &[u8] = b"vault/v1/pairing";
 const TAG: usize = 32;
@@ -153,20 +148,10 @@ impl PairingSender {
     /// check number.
     pub fn seal(&mut self, package: &[u8]) -> Result<Vec<u8>, Error> {
         let recipient = self.recipient.as_ref().ok_or(Error::Encrypt)?;
-        let recipient = <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(recipient)
-            .map_err(|_| Error::Encrypt)?;
-        let (encapsulated, ciphertext) =
-            single_shot_seal::<ChaCha20Poly1305, HkdfSha256, DhP256HkdfSha256>(
-                &OpModeS::Base,
-                &recipient,
-                INFO,
-                package,
-                &self.channel.context(),
-            )
-            .map_err(|_| Error::Encrypt)?;
+        let sealed = kem::seal(recipient, INFO, package, &self.channel.context())?;
         let sealed = record([
-            Value::Bytes(encapsulated.to_bytes().to_vec()),
-            Value::Bytes(ciphertext),
+            Value::Bytes(sealed.encapsulated),
+            Value::Bytes(sealed.ciphertext),
         ]);
         self.channel.send(sealed.encode())
     }
@@ -176,7 +161,7 @@ impl PairingSender {
 pub struct PairingReceiver {
     channel: Channel,
     commitment: Vec<u8>,
-    key: DeviceKey,
+    key: DecryptionKey,
 }
 
 impl PairingReceiver {
@@ -184,7 +169,7 @@ impl PairingReceiver {
         Ok(PairingReceiver {
             channel: Channel::new(code)?,
             commitment: Vec::new(),
-            key: DeviceKey::generate()?,
+            key: DecryptionKey::generate()?,
         })
     }
 
@@ -195,7 +180,7 @@ impl PairingReceiver {
     /// Takes the first message and answers with a new public key.
     pub fn start(&mut self, message: &[u8]) -> Result<Vec<u8>, Error> {
         self.commitment = self.channel.receive(message)?;
-        self.channel.send(self.key.public_key())
+        self.channel.send(self.key.public_key()?)
     }
 
     /// Returns the check number.
@@ -211,19 +196,11 @@ impl PairingReceiver {
         let context = self.channel.context();
         let [encapsulated, ciphertext] =
             Value::decode(&self.channel.receive(message)?)?.fields()?;
-        let encapsulated =
-            <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(&encapsulated.bytes()?)
-                .map_err(|_| Error::Decrypt)?;
-        single_shot_open::<ChaCha20Poly1305, HkdfSha256, DhP256HkdfSha256>(
-            &OpModeR::Base,
-            self.key.private_key(),
-            &encapsulated,
-            INFO,
-            &ciphertext.bytes()?,
-            &context,
-        )
-        .map(Zeroizing::new)
-        .map_err(|_| Error::Decrypt)
+        let sealed = Sealed {
+            encapsulated: encapsulated.bytes()?,
+            ciphertext: ciphertext.bytes()?,
+        };
+        self.key.open(&sealed, INFO, &context)
     }
 }
 
