@@ -65,6 +65,9 @@ impl Client {
         self.take_pending()?;
         self.sync_account()?;
         let report = self.sync_vaults()?;
+        if self.state.offer_files {
+            self.offer_files()?;
+        }
         // The contacts may be outdated if their vault has a problem.
         let home = self.home();
         if home.is_some() && report.problems.iter().all(|(id, _)| Some(*id) != home) {
@@ -216,8 +219,8 @@ impl Client {
                 Received::ServerBehind => self.catch_up(id),
                 Received::Merged(prepared) => {
                     let grants = vec![vault.own_grant(&prepared, &self.keys())?];
-                    let push = vault.merge_push(&prepared, grants)?;
-                    self.upload_missing(id, &push.blobs)?;
+                    let mut push = vault.merge_push(&prepared, grants)?;
+                    self.upload_missing(id, &mut push)?;
                     self.send(id, push).and_then(|()| {
                         vault.adopt(&self.store, *prepared)?;
                         self.vaults.insert(*id, vault);
@@ -246,9 +249,25 @@ impl Client {
         let vault = self.vault(id)?;
         let (epoch, key) = vault.key()?;
         let grant = own_grant(&self.account_key, &self.user_id(), id, epoch, key)?;
-        let push = vault.full_push(vec![grant])?;
-        self.upload_missing(id, &push.blobs)?;
+        let mut push = vault.full_push(vec![grant])?;
+        self.upload_missing(id, &mut push)?;
         self.send(id, push)
+    }
+
+    /// Uploads attachments that the server has lost.
+    fn offer_files(&mut self) -> Result<(), Error> {
+        for (id, vault) in &self.vaults {
+            if !vault.available || !vault.has_attachments() {
+                continue;
+            }
+            // Other errors mean that the vault has a problem that the report
+            // mentions, or that it has just changed.
+            if let Err(Error::Network(e)) = self.catch_up(id) {
+                return Err(Error::Network(e));
+            }
+        }
+        self.state.offer_files = false;
+        self.save()
     }
 
     /// Publishes local changes. Fails with `Conflict` if the server has newer
@@ -286,15 +305,16 @@ impl Client {
         prepared: Prepared,
         grants: Vec<api::Grant>,
     ) -> Result<(), Error> {
-        self.upload(id, &prepared.blobs)?;
-        self.send(id, self.vault(id)?.push(&prepared, grants))?;
+        let mut push = self.vault(id)?.push(&prepared, grants);
+        self.upload_missing(id, &mut push)?;
+        self.send(id, push)?;
         if let Some(vault) = self.vaults.get_mut(id) {
             vault.adopt(&self.store, prepared)?;
         }
         self.save()
     }
 
-    pub(crate) fn upload(&self, vault_id: &Hash, hashes: &[Hash]) -> Result<(), Error> {
+    fn upload(&self, vault_id: &Hash, hashes: &[Hash]) -> Result<(), Error> {
         let send = |blobs: Vec<api::Bytes>| {
             self.call(&api::UploadBlobs {
                 vault_id: (*vault_id).into(),
@@ -317,13 +337,28 @@ impl Client {
         Ok(())
     }
 
-    fn upload_missing(&self, vault_id: &Hash, hashes: &[api::Hash]) -> Result<(), Error> {
+    /// Uploads the blobs of a push that the server does not have. Blocks of
+    /// attachments that are not on this device either are left out, because
+    /// the server would refuse the push. Another device may still have them.
+    pub(crate) fn upload_missing(
+        &self,
+        vault_id: &Hash,
+        push: &mut api::Push,
+    ) -> Result<(), Error> {
+        if push.blobs.is_empty() {
+            return Ok(());
+        }
         let missing = self.call(&api::FindMissingBlobs {
             vault_id: (*vault_id).into(),
-            hashes: hashes.to_vec(),
+            hashes: push.blobs.clone(),
         })?;
-        let missing: Vec<Hash> = missing.hashes.iter().map(|h| h.0).collect();
-        self.upload(vault_id, &missing)
+        let (ours, lost): (Vec<Hash>, Vec<Hash>) = missing
+            .hashes
+            .iter()
+            .map(|h| h.0)
+            .partition(|h| self.store.has_blob(h));
+        push.blobs.retain(|h| !lost.contains(&h.0));
+        self.upload(vault_id, &ours)
     }
 
     // Vaults that are missing on the server

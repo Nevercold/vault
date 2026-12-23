@@ -289,6 +289,7 @@ impl Client {
                 },
                 vaults: BTreeMap::new(),
                 emergency: api::Emergency::default(),
+                offer_files: false,
             },
             vaults: BTreeMap::from([(home_id, home)]),
             clock: ClockSource::new(device_id),
@@ -386,6 +387,7 @@ impl Client {
                 account,
                 vaults: BTreeMap::new(),
                 emergency: api::Emergency::default(),
+                offer_files: false,
             },
             vaults: BTreeMap::new(),
             clock: ClockSource::new(device_id),
@@ -479,6 +481,8 @@ impl Client {
             self.profile.secret_key = old_secret_key;
             return Err(error);
         }
+        // A restored server may have lost files that only this device has.
+        self.state.offer_files = true;
         self.save()
     }
 
@@ -701,12 +705,13 @@ impl Client {
                 new_key: true,
             };
             let prepared = vault.prepare(&self.store, &self.identity, change, now())?;
-            self.upload(id, &prepared.blobs)?;
             let mut grants = vault.shares(&self.identity, &prepared, &self.member_keys(id)?)?;
             grants.push(vault.own_grant(&prepared, &keys)?);
+            let mut push = vault.push(&prepared, grants);
+            self.upload_missing(id, &mut push)?;
             pushes.push(api::PushVault {
                 vault_id: (*id).into(),
-                push: vault.push(&prepared, grants),
+                push,
             });
             rotated.push((*id, prepared));
         }

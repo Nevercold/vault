@@ -3,9 +3,10 @@ use zeroize::Zeroizing;
 use crate::Error;
 
 const MIN: usize = 512;
-const PREFIX: usize = 4;
+pub(crate) const PREFIX: usize = 4;
 
 pub(crate) const MAX_ITEM: usize = 1 << 20;
+pub(crate) const MAX_BLOCK: usize = 1 << 20;
 pub(crate) const MAX_LIST: usize = 1 << 26;
 
 pub(crate) fn pad(content: &[u8], max: usize) -> Result<Zeroizing<Vec<u8>>, Error> {

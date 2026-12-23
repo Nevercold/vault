@@ -5,7 +5,7 @@
 //! after a rotation, and so that the server cannot add anyone.
 
 use vault_crypto::EmergencyAccess;
-use vault_model::Item;
+use vault_model::{Attachment, Item};
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::Value;
@@ -326,18 +326,21 @@ impl Client {
 
         let mut created = Vec::new();
         for vault in vaults {
+            let id = *vault.id();
             let title = vault.item(&ABOUT).and_then(|item| item.text("title"));
             let name = format!("{} – {}", person.email, title.unwrap_or_default());
             let new = self.create_vault(&name)?;
-            for (_, item, deleted_at) in vault.items() {
+            for (item_id, item, deleted_at) in vault.items() {
                 let is_own_record = matches!(item.text("type"), Some("vault" | "contact"));
                 if deleted_at.is_some() || is_own_record {
                     continue;
                 }
-                self.create_item(&new, |copy| {
+                let copy_id = self.create_item(&new, |copy| {
                     item.fields()
+                        .filter(|(name, _)| !Attachment::is_field(name))
                         .try_for_each(|(name, value)| copy.set(name, value.clone()))
                 })?;
+                self.copy_attachments((&id, item_id, item), (&new, &copy_id))?;
             }
             created.push(new);
         }

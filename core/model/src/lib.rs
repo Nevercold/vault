@@ -1,5 +1,6 @@
 //! Items, item lists and merging. Implements `spec/items.md`.
 
+mod attachment;
 mod clock;
 mod error;
 mod item;
@@ -8,6 +9,7 @@ mod padding;
 mod passkey;
 mod totp;
 
+pub use attachment::Attachment;
 pub use clock::{Clock, ClockSource};
 pub use error::Error;
 pub use item::{HISTORY, Item};

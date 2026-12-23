@@ -1,4 +1,4 @@
-use vault_client::{Item, Passkey, Value};
+use vault_client::{Attachment, Item, Passkey, Value};
 use vault_state::cbor::record;
 
 /// How a URL is matched.
@@ -35,6 +35,12 @@ pub enum FieldValue {
         user_handle: Vec<u8>,
         /// Milliseconds since 1970, or 0 if unknown.
         created_at: u64,
+    },
+    /// Can be removed, but not written. See [`crate::Session::add_attachment`].
+    Attachment {
+        file_name: String,
+        /// Bytes.
+        size: u64,
     },
 }
 
@@ -120,6 +126,13 @@ impl FieldValue {
                 created_at: passkey.created_at,
             });
         }
+        if Attachment::is_field(name) {
+            let attachment = Attachment::from_field(name, value)?;
+            return Some(FieldValue::Attachment {
+                file_name: attachment.name,
+                size: attachment.size,
+            });
+        }
         match value {
             Value::Text(text) => Some(FieldValue::Text { text: text.clone() }),
             _ => None,
@@ -148,7 +161,7 @@ impl FieldValue {
                 Value::Uint((*hidden).into()),
             ]),
             FieldValue::Tag { .. } => Value::Text(String::new()),
-            FieldValue::Passkey { .. } => return None,
+            FieldValue::Passkey { .. } | FieldValue::Attachment { .. } => return None,
         })
     }
 }

@@ -3310,6 +3310,126 @@
           }
         }
       }
+    },
+    "Add File…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datei hinzufügen …"
+          }
+        }
+      }
+    },
+    "Attachment" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anhang"
+          }
+        }
+      }
+    },
+    "Attachments" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anhänge"
+          }
+        }
+      }
+    },
+    "Attachments are not included. Save them separately." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anhänge sind nicht enthalten. Sichere sie einzeln."
+          }
+        }
+      }
+    },
+    "Remove “%@”?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ entfernen?"
+          }
+        }
+      }
+    },
+    "Save As…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sichern unter …"
+          }
+        }
+      }
+    },
+    "Save this file on your Mac" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Datei auf deinem Mac sichern"
+          }
+        }
+      }
+    },
+    "Save “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ sichern"
+          }
+        }
+      }
+    },
+    "The file is removed for everyone who can see this item. This can’t be undone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Datei wird für alle entfernt, die diesen Eintrag sehen können. Das kann nicht rückgängig gemacht werden."
+          }
+        }
+      }
+    },
+    "The server doesn’t have this file. It comes back when a device that has it syncs." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server hat diese Datei nicht. Sie kommt zurück, sobald ein Gerät synchronisiert, das sie noch hat."
+          }
+        }
+      }
+    },
+    "This file can’t be read." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Datei kann nicht gelesen werden."
+          }
+        }
+      }
+    },
+    "This is too large. Files can have up to 100 MB." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das ist zu groß. Dateien dürfen bis zu 100 MB haben."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

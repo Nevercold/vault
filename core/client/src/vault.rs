@@ -9,6 +9,7 @@ use vault_state::{
 };
 
 use crate::Error;
+use crate::attachments::attachments;
 use crate::store::{Store, VaultData};
 
 /// The item that describes the vault itself.
@@ -30,6 +31,9 @@ pub(crate) struct LocalVault {
     /// `published` with local changes.
     working: ItemList,
     items: BTreeMap<Id, Item>,
+    /// Blocks of the attachments by the blob of their item, for all readable
+    /// items of both lists.
+    files: BTreeMap<Hash, Vec<Hash>>,
     pub available: bool,
 }
 
@@ -42,9 +46,11 @@ pub(crate) struct Prepared {
     key: (u64, VaultKey),
     /// Payloads of headers that are new to this device.
     headers: Vec<Vec<u8>>,
+    /// All blobs that the new list needs.
+    needed: BTreeSet<Hash>,
     released: Vec<api::Hash>,
     /// Blobs that the server may not have yet.
-    pub blobs: Vec<Hash>,
+    blobs: Vec<Hash>,
 }
 
 /// Another history of the vault that is merged into ours.
@@ -91,6 +97,11 @@ fn open_item(
 ) -> Result<Item, Error> {
     let blob = SealedItem::decode(&store.blob(&entry.blob)?)?;
     Ok(Item::open(&blob, key, &position(vault_id, item_id, entry))?)
+}
+
+/// Hashes of all blocks of an item's attachments.
+fn blocks(item: &Item) -> Vec<Hash> {
+    attachments(item).flat_map(|file| file.blocks).collect()
 }
 
 /// Stores a new revision of an item.
@@ -217,6 +228,7 @@ impl LocalVault {
             published: ItemList::default(),
             working: ItemList::default(),
             items: BTreeMap::new(),
+            files: BTreeMap::new(),
             available: true,
         };
         let request = vault.create_request(vec![grant])?;
@@ -278,6 +290,7 @@ impl LocalVault {
             working: list.clone(),
             published: list,
             items: BTreeMap::new(),
+            files: BTreeMap::new(),
             available: true,
         };
         vault.read_items(store);
@@ -313,6 +326,7 @@ impl LocalVault {
             published,
             working: ItemList::decode(&data.working.0)?,
             items: BTreeMap::new(),
+            files: BTreeMap::new(),
             available: data.available,
             state,
             keys,
@@ -347,15 +361,34 @@ impl LocalVault {
     fn read_items(&mut self, store: &Store) {
         let Ok((_, key)) = self.key() else { return };
         let vault_id = *self.id();
-        self.items = self
-            .working
-            .entries
-            .iter()
-            .filter_map(|(id, entry)| {
-                let item = open_item(store, key, vault_id, *id, entry).ok()?;
-                Some((*id, item))
+        let read = |id: &Id, entry: &Entry| open_item(store, key, vault_id, *id, entry).ok();
+        let (mut items, mut files) = (BTreeMap::new(), BTreeMap::new());
+        for (id, entry) in &self.working.entries {
+            if let Some(item) = read(id, entry) {
+                files.insert(entry.blob, blocks(&item));
+                items.insert(*id, item);
+            }
+        }
+        for (id, entry) in &self.published.entries {
+            if !files.contains_key(&entry.blob)
+                && let Some(item) = read(id, entry)
+            {
+                files.insert(entry.blob, blocks(&item));
+            }
+        }
+        self.items = items;
+        self.files = files;
+    }
+
+    /// Hashes of all blobs that a list needs, including attachments.
+    fn needed(&self, list: &ItemList) -> BTreeSet<Hash> {
+        let blobs = list.entries.values().map(|e| e.blob);
+        blobs
+            .flat_map(|blob| {
+                let files = self.files.get(&blob).into_iter().flatten().copied();
+                std::iter::once(blob).chain(files)
             })
-            .collect();
+            .collect()
     }
 
     pub fn id(&self) -> &Hash {
@@ -397,10 +430,15 @@ impl LocalVault {
         self.working != self.published
     }
 
+    pub fn has_attachments(&self) -> bool {
+        self.files.values().any(|blocks| !blocks.is_empty())
+    }
+
     /// Hashes of all blobs that are needed locally.
-    pub fn blobs(&self) -> impl Iterator<Item = Hash> {
-        let lists = self.published.entries.values();
-        lists.chain(self.working.entries.values()).map(|e| e.blob)
+    pub fn blobs(&self) -> BTreeSet<Hash> {
+        let mut blobs = self.needed(&self.published);
+        blobs.extend(self.needed(&self.working));
+        blobs
     }
 
     /// Stores an item. Changes stay local until the next sync.
@@ -415,6 +453,7 @@ impl LocalVault {
         let (_, key) = self.key()?;
         let entry = seal_item(store, key, *self.id(), id, &item, revision, deleted_at)?;
         self.working.entries.insert(id, entry);
+        self.files.insert(entry.blob, blocks(&item));
         self.items.insert(id, item);
         Ok(())
     }
@@ -517,7 +556,15 @@ impl LocalVault {
         } else {
             (our_epoch, our_key.clone())
         };
-        let merge = self.seal(keys.identity, merged, key, newest, Vec::new(), Some(other))?;
+        let merge = self.seal(
+            store,
+            keys.identity,
+            merged,
+            key,
+            newest,
+            Vec::new(),
+            Some(other),
+        )?;
         Ok(Received::Merged(Box::new(merge)))
     }
 
@@ -569,11 +616,13 @@ impl LocalVault {
             members.members.sort_by_key(|m| m.user_id);
             lists.push(identity.sign(Kind::MemberList, members.encode()));
         }
-        self.seal(identity, list, key, members, lists, None)
+        self.seal(store, identity, list, key, members, lists, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn seal(
         &self,
+        store: &Store,
         identity: &Identity,
         list: ItemList,
         key: (u64, VaultKey),
@@ -602,8 +651,15 @@ impl LocalVault {
             list_number: members.number,
             list_hash: members.hash(),
         };
-        let old: BTreeSet<Hash> = self.published.entries.values().map(|e| e.blob).collect();
-        let new: BTreeSet<Hash> = list.entries.values().map(|e| e.blob).collect();
+        let old = self.needed(&self.published);
+        let mut new = self.needed(&list);
+        for (id, entry) in &list.entries {
+            if !self.files.contains_key(&entry.blob)
+                && let Ok(item) = open_item(store, &key.1, *self.id(), *id, entry)
+            {
+                new.extend(blocks(&item));
+            }
+        }
         Ok(Prepared {
             signed: identity.sign(Kind::Manifest, manifest.encode()),
             lists,
@@ -612,6 +668,7 @@ impl LocalVault {
             headers,
             released: old.difference(&new).map(|h| (*h).into()).collect(),
             blobs: new.difference(&old).copied().collect(),
+            needed: new,
             list,
         })
     }
@@ -644,12 +701,7 @@ impl LocalVault {
             }
         }
         // Blobs of our own history may be missing there.
-        push.blobs = prepared
-            .list
-            .entries
-            .values()
-            .map(|e| e.blob.into())
-            .collect();
+        push.blobs = prepared.needed.iter().map(|h| (*h).into()).collect();
         Ok(push)
     }
 
@@ -661,10 +713,9 @@ impl LocalVault {
             lists: self.lists.clone(),
             item_list: self.item_list.clone(),
             blobs: self
-                .published
-                .entries
-                .values()
-                .map(|e| e.blob.into())
+                .needed(&self.published)
+                .into_iter()
+                .map(Into::into)
                 .collect(),
             released: Vec::new(),
             grants,

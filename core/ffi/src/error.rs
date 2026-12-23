@@ -41,6 +41,8 @@ pub enum VaultError {
     UnreadableFile(String),
     #[error("the file is encrypted")]
     EncryptedFile,
+    #[error("the file or item is too large")]
+    TooLarge,
     #[error("{0}")]
     Other(String),
 }
@@ -57,6 +59,7 @@ impl From<Error> for VaultError {
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,
             Error::DeviceRemoved => VaultError::DeviceRemoved,
+            Error::Model(vault_model::Error::TooLarge) => VaultError::TooLarge,
             Error::AccountFork
             | Error::VaultFork(_)
             | Error::State(_)

@@ -61,6 +61,9 @@ pub(crate) struct State {
     /// From the last sync.
     #[serde(default)]
     pub emergency: Emergency,
+    /// Whether the server should be asked for missing attachments.
+    #[serde(default)]
+    pub offer_files: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

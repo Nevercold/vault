@@ -7,6 +7,7 @@
 mod error;
 mod item;
 
+use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -194,6 +195,10 @@ impl EmergencyKit {
             recovery_key: parse_recovery_key(&self.recovery_key)?,
         })
     }
+}
+
+fn unreadable(error: std::io::Error) -> VaultError {
+    VaultError::UnreadableFile(error.to_string())
 }
 
 fn parse_secret_key(text: &str) -> Result<SecretKey> {
@@ -781,6 +786,46 @@ impl Session {
     pub fn restore_item(&self, vault_id: &str, id: &str) -> Result<()> {
         let (vault, id) = (from_hex(vault_id)?, from_hex(id)?);
         self.update(|client| client.restore_item(&vault, &id))
+    }
+
+    /// Encrypts a file and adds it to an item. It is uploaded with the next
+    /// sync.
+    pub fn add_attachment(
+        &self,
+        vault_id: &str,
+        item_id: &str,
+        path: &str,
+        file_name: &str,
+    ) -> Result<()> {
+        let (vault, item) = (from_hex(vault_id)?, from_hex(item_id)?);
+        let mut file = File::open(path).map_err(unreadable)?;
+        self.update(|client| client.add_attachment(&vault, &item, file_name, &mut file))?;
+        Ok(())
+    }
+
+    /// Downloads an attachment if necessary and writes it to a file.
+    /// `field` is the name of its field.
+    pub fn save_attachment(
+        &self,
+        vault_id: &str,
+        item_id: &str,
+        field: &str,
+        path: &str,
+    ) -> Result<()> {
+        let (vault, item) = (from_hex(vault_id)?, from_hex(item_id)?);
+        let id = field.strip_prefix("attachment.").unwrap_or_default();
+        let id: Id = from_hex(id)?;
+        self.update(|client| {
+            let attachment = client.attachment(&vault, &item, &id)?;
+            client.fetch_attachment(&vault, &attachment)?;
+            let mut file = File::create(path)?;
+            let result = client.read_attachment(&vault, &item, &attachment, &mut file);
+            if result.is_err() {
+                // Nobody should mistake a part for the whole file.
+                let _ = std::fs::remove_file(path);
+            }
+            result
+        })
     }
 
     /// Returns how many items were imported. `password` is needed for files

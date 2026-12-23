@@ -38,6 +38,8 @@ extension Error {
             String(localized: "This file can’t be read. Use a Bitwarden export without encryption or a CSV file.")
         case .EncryptedFile:
             String(localized: "This file is encrypted. Export it without encryption.")
+        case .TooLarge:
+            String(localized: "This is too large. Files can have up to 100 MB.")
         case .Other(let message):
             message
         }

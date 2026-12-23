@@ -338,6 +338,10 @@ struct ExportView: View {
                             : "Anyone who gets this file can read all your passwords."
                     )
                     .foregroundStyle(.secondary)
+                    if model.snapshot.items.contains(where: { !$0.attachments.isEmpty }) {
+                        Text("Attachments are not included. Save them separately.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 if let message { ErrorLabel(message) }
             }

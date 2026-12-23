@@ -54,6 +54,8 @@ struct ItemDetail: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            AttachmentSection(item: item)
+                .id(item.id)
         }
         .formStyle(.grouped)
         .toolbar {

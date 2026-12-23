@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use proptest::prelude::*;
-use vault_crypto::{ItemRef, SealedItem, VaultKey, blob_hash};
+use vault_crypto::{AttachmentKey, BlockRef, ItemRef, SealedItem, VaultKey, blob_hash};
 use vault_model::*;
 use vault_state::cbor::Value;
 
@@ -170,6 +170,54 @@ fn resolution_table() {
         let result = resolve(base.as_ref(), &list(ours), &list(theirs));
         assert_eq!(result[&[1; 16]], expected, "{base:?} {ours:?} {theirs:?}");
     }
+}
+
+#[test]
+fn attachment_blocks_are_bound_to_their_position() {
+    let key = AttachmentKey::generate().unwrap();
+    let position = |number, last| BlockRef {
+        vault_id: [1; 32],
+        item_id: [2; 16],
+        attachment_id: [3; 16],
+        number,
+        last,
+    };
+    let seal = |number, last, content: &[u8]| {
+        Attachment::seal_block(&key, &position(number, last), content).unwrap()
+    };
+    let first = seal(0, false, &vec![7; Attachment::BLOCK]);
+    let last = seal(1, true, b"end");
+    let attachment = Attachment {
+        id: [3; 16],
+        name: "scan.pdf".into(),
+        size: Attachment::BLOCK as u64 + 3,
+        key: key.clone(),
+        blocks: vec![blob_hash(&first), blob_hash(&last)],
+    };
+    let name = Attachment::field_name(&attachment.id);
+    let read = Attachment::from_field(&name, &attachment.to_value()).unwrap();
+    let open = |vault, item, number, block: &[u8]| read.open_block(vault, item, number, block);
+    assert_eq!(*open([1; 32], [2; 16], 1, &last).unwrap(), b"end");
+    assert!(open([1; 32], [2; 16], 0, &first).is_ok());
+    assert!(open([1; 32], [2; 16], 0, &last).is_err());
+    assert!(open([1; 32], [2; 16], 1, &first).is_err());
+    assert!(open([9; 32], [2; 16], 1, &last).is_err());
+    assert!(open([1; 32], [9; 16], 1, &last).is_err());
+    assert!(open([1; 32], [2; 16], 1, &seal(1, true, b"longer")).is_err());
+
+    // The number of blocks has to match the size.
+    for size in [
+        0,
+        Attachment::BLOCK as u64,
+        2 * Attachment::BLOCK as u64 + 1,
+    ] {
+        let changed = Attachment {
+            size,
+            ..attachment.clone()
+        };
+        assert!(Attachment::from_field(&name, &changed.to_value()).is_none());
+    }
+    assert!(Attachment::from_field("attachment.+3", &attachment.to_value()).is_none());
 }
 
 fn items() -> impl Strategy<Value = Item> {

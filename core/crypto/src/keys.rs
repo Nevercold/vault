@@ -51,6 +51,7 @@ secret!(RecoveryKey, 32);
 secret!(AccountKey, 32);
 secret!(VaultKey, 32);
 secret!(ItemKey, 32);
+secret!(AttachmentKey, 32);
 secret!(
     /// Unlocks the account on one device. Apps keep it in the system's key
     /// store, behind biometrics.

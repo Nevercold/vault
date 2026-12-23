@@ -187,6 +187,8 @@ struct ItemDraft {
     var customs: [Custom] = []
     /// They can only be removed.
     var passkeys: [Field] = []
+    /// Not edited here, but they have to stay.
+    private var attachments: [Field] = []
     var tags = ""
 
     var id: String? { original?.id }
@@ -216,6 +218,8 @@ struct ItemDraft {
                 customs.append(Custom(id: field.name, label: label, text: text, hidden: hidden))
             case .passkey:
                 passkeys.append(field)
+            case .attachment:
+                attachments.append(field)
             case .tag:
                 break
             }
@@ -247,7 +251,7 @@ struct ItemDraft {
         for name in names where !name.isEmpty {
             fields.append(Field(name: "tag.\(name)", value: .tag(name: name)))
         }
-        return fields + passkeys
+        return fields + passkeys + attachments
     }
 
     /// Only what has changed, so that edits on other devices are kept.

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
-    Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation, Kit,
-    RegistrationMode, Role, SecretKey,
+    Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
+    Kit, RegistrationMode, Role, SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -611,7 +611,9 @@ fn contacts_get_access_in_an_emergency() {
     let family = a.create_vault("Family").unwrap();
     let work = a.create_vault("Work").unwrap();
     add_login(&mut a, &home, "Mail", "x");
-    add_login(&mut a, &family, "Router", "x");
+    let router = add_login(&mut a, &family, "Router", "x");
+    let contents = pattern(Attachment::BLOCK + 1);
+    attach(&mut a, &family, &router, "manual.pdf", &contents);
     let settings = |days, vaults: &[Hash]| {
         Some(EmergencySettings {
             days,
@@ -657,6 +659,13 @@ fn contacts_get_access_in_an_emergency() {
     let vaults = b.use_emergency_access(&ada.user_id).unwrap();
     assert_eq!(titles(&b, &vaults[0]), ["Mail"]);
     assert_eq!(titles(&b, &vaults[1]), ["Router"]);
+    let copy = *b.items(&vaults[1]).unwrap().next().unwrap().0;
+    let field = b.item(&vaults[1], &copy).unwrap().fields();
+    let file = field
+        .filter_map(|(name, value)| Attachment::from_field(name, value))
+        .next()
+        .unwrap();
+    assert!(attached(&b, &vaults[1], &copy, &file.id).unwrap() == contents);
     let names: Vec<String> = b.vaults().into_iter().map(|v| v.name).collect();
     assert!(names.contains(&"ada@example.org – Family".to_owned()));
     sync(&mut b);
@@ -673,6 +682,118 @@ fn contacts_get_access_in_an_emergency() {
     ));
     sync(&mut a);
     assert_eq!(titles(&a, &home), ["Mail"]);
+}
+
+fn attach(client: &mut Client, vault: &Hash, item: &Id, name: &str, contents: &[u8]) -> Id {
+    client
+        .add_attachment(vault, item, name, &mut &*contents)
+        .unwrap()
+}
+
+fn attached(client: &Client, vault: &Hash, item: &Id, id: &Id) -> Result<Vec<u8>, Error> {
+    let attachment = client.attachment(vault, item, id)?;
+    client.fetch_attachment(vault, &attachment)?;
+    let mut contents = Vec::new();
+    client.read_attachment(vault, item, &attachment, &mut contents)?;
+    Ok(contents)
+}
+
+fn pattern(length: usize) -> Vec<u8> {
+    (0..length).map(|i| (i % 251) as u8).collect()
+}
+
+#[test]
+fn attachments_reach_other_devices() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "x");
+    let files: Vec<(Id, Vec<u8>)> = [
+        0,
+        1,
+        Attachment::BLOCK,
+        Attachment::BLOCK + 1,
+        5 * Attachment::BLOCK,
+    ]
+    .into_iter()
+    .map(|length| {
+        let contents = pattern(length);
+        (attach(&mut a, &home, &id, "scan.pdf", &contents), contents)
+    })
+    .collect();
+    sync(&mut a);
+
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    for (file, contents) in &files {
+        assert_eq!(b.attachment(&home, &id, file).unwrap().name, "scan.pdf");
+        assert!(attached(&b, &home, &id, file).unwrap() == *contents);
+    }
+
+    // They survive edits and a rotation by a device that never opened them.
+    let mut c = sign_in(&server, "ada@example.org", &kit.secret_key);
+    set(&mut c, &home, &id, "username", "ada");
+    let kit = Kit {
+        recovery_key: Kit::generate().unwrap().recovery_key,
+        ..kit
+    };
+    c.change_password(PASSWORD, NEW_PASSWORD, &kit).unwrap();
+    let (file, contents) = &files[3];
+    assert!(attached(&c, &home, &id, file).unwrap() == *contents);
+
+    // Removing it on one device removes it for everyone.
+    let field = Attachment::field_name(file);
+    c.edit_item(&home, &id, |item| item.remove(&field)).unwrap();
+    sync(&mut c);
+    b.reconnect(NEW_PASSWORD, None).unwrap();
+    sync(&mut b);
+    assert!(matches!(
+        attached(&b, &home, &id, file),
+        Err(Error::NotFound)
+    ));
+    assert!(attached(&b, &home, &id, &files[4].0).unwrap() == files[4].1);
+}
+
+#[test]
+fn large_attachments_are_refused() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "x");
+    let mut endless = std::io::repeat(7);
+    assert!(matches!(
+        a.add_attachment(&home, &id, "big", &mut endless),
+        Err(Error::Model(_))
+    ));
+    sync(&mut a);
+}
+
+#[test]
+fn restored_servers_get_attachments_back() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "x");
+    sync(&mut a);
+    let backup = server.back_up();
+    let contents = pattern(3 * Attachment::BLOCK);
+    let file = attach(&mut a, &home, &id, "scan.pdf", &contents);
+    sync(&mut a);
+    let mut b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    set(&mut b, &home, &id, "username", "ada");
+    sync(&mut b);
+
+    // B knows about the file, but does not have it.
+    server.restore(&backup);
+    b.reconnect(PASSWORD, None).unwrap();
+    sync(&mut b);
+    assert!(matches!(
+        attached(&b, &home, &id, &file),
+        Err(Error::Refused(ErrorCode::NotFound))
+    ));
+    a.reconnect(PASSWORD, None).unwrap();
+    sync(&mut a);
+    assert_eq!(text(&a, &home, &id, "username"), "ada");
+    assert!(attached(&b, &home, &id, &file).unwrap() == contents);
 }
 
 #[test]

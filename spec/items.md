@@ -46,7 +46,7 @@ Names with `<id>` can occur several times. The id is 32 hex digits and random un
 | `url.<id>` | map with 1: URL or pattern, 2: rule (0 exact host, 1 whole domain, 2 regular expression) |
 | `tag.<name>` | empty text |
 | `passkey.<credential id in hex>` | map, see below |
-| `attachment.<id>` | map with 1: name, 2: size, 3: key, 4: ciphertext hash |
+| `attachment.<id>` | map, see below |
 | `custom.<id>` | map with 1: label, 2: value, 3: hidden (0 or 1) |
 | `cc-name`, `cc-number`, `given-name`, ... | text, named after the HTML `autocomplete` token |
 
@@ -72,6 +72,26 @@ A `passkey` field is written once and can then only be removed. New credential i
 
 The entries correspond to `passkey` credentials in the Credential Exchange Format (CXF), which also contain a PKCS #8 key.
 
+### Attachments
+
+```cddl
+attachment = {
+  1: tstr,                            ; file name
+  2: u,                               ; size in bytes
+  3: bytes .size 32,                  ; key
+  4: [+ hash],                        ; encrypted blocks in order
+}
+```
+
+The file is cut into blocks of 2^20 - 4 bytes. The last one may be shorter, and an empty file has one empty block. Each block is padded like an item and encrypted with XChaCha20-Poly1305 and a random nonce. The associated data is `["vault/v1/attachment", vault_id, item_id, attachment_id, number, last]`, where `number` starts at 0 and `last` is 1 for the last block and otherwise 0. The result is stored as a [blob](#4-blobs).
+
+- Clients reject a field whose number of blocks does not match the size, and a block of another length than expected.
+- A new `vault_key` protects the field with the attachment key, but the blocks stay as they are. Someone who has lost access may know the attachment key, as they may have kept the file. They can no longer download the blocks.
+- Blocks are downloaded when the file is opened. After a new login, a client offers the blocks it has to the server again, in case a restored server has lost them.
+- File names may come from other people. Clients remove any path from them before saving.
+- Clients limit files to 100 MiB.
+- To copy an item, the files are encrypted again with new keys.
+
 ### Items used by clients
 
 Every vault has an item with the id zero and the type `vault`. Its `title` is the name of the vault.
@@ -96,6 +116,8 @@ An encrypted item revision is stored as one blob:
 ```cddl
 blob = { 1: bytes, 2: bytes }         ; wrapped item_key, item ciphertext
 ```
+
+The blocks of attachments are stored as blobs too, without this structure. A push refers to the blobs of all items and to the blocks in the current values of their `attachment` fields.
 
 A blob is identified by its SHA-256. The server does not learn which item a blob belongs to.
 
@@ -133,5 +155,4 @@ Without `base`, everything counts as changed. The result may then bring back a d
 
 ## 6. Open questions
 
-- I2: Block format for attachments.
 - I3: Vaults with many thousand items transfer the whole list on every change. Measure before changing this.
