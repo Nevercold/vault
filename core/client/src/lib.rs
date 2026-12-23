@@ -28,6 +28,7 @@ pub use generate::{Characters, generate_passphrase, generate_password};
 pub use kit::{Kit, check_password};
 pub use matching::{UrlRule, url_matches};
 pub use pairing::{DeviceOffer, DeviceRequest};
+pub use passkey::{NewLogin, Target};
 pub use sharing::{Contact, Person};
 pub use sync::{Invitation, Report, Watcher};
 pub use transport::{Http, Transport, server_info};

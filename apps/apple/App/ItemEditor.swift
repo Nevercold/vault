@@ -127,6 +127,7 @@ struct ItemEditor: View {
                         .containerRelativeFrame(.horizontal) { width, _ in min(120, width / 4) }
                     if custom.hidden {
                         SecureField("Value", text: $custom.text, prompt: Text("Value")).labelsHidden()
+                            .withoutAutoFill()
                     } else {
                         TextField("Value", text: $custom.text, prompt: Text("Value")).labelsHidden()
                     }
@@ -189,6 +190,7 @@ private struct FieldEditor: View {
         if name == "password" {
             HStack {
                 SecureField(label, text: $text, prompt: Text(verbatim: ""))
+                    .withoutAutoFill()
                     .fieldLabel(verbatim: label)
                 Button("Generate Password", systemImage: "dice") { isGenerating = true }
                     .labelStyle(.iconOnly)
@@ -207,6 +209,7 @@ private struct FieldEditor: View {
             CodeSettingsEditor(label: label, settings: $text)
         } else if FieldName.secret.contains(name) {
             SecureField(label, text: $text, prompt: Text(verbatim: ""))
+                .withoutAutoFill()
                 .fieldLabel(verbatim: label)
         } else {
             TextField(label, text: $text, prompt: Text(verbatim: ""))
@@ -231,6 +234,7 @@ private struct CodeSettingsEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 SecureField(label, text: $settings, prompt: Text("Setup key"))
+                    .withoutAutoFill()
                     .fieldLabel(verbatim: label)
                 Menu("Scan QR Code", systemImage: "qrcode.viewfinder") {
                     #if os(macOS)

@@ -67,6 +67,17 @@ extension View {
         #endif
     }
 
+    /// Other password managers would offer their own passwords for these fields
+    /// and to save what is entered. iOS has no way to turn that off, but it does
+    /// not do it for fields with this content type.
+    func withoutAutoFill() -> some View {
+        #if os(macOS)
+            self
+        #else
+            textContentType(.oneTimeCode)
+        #endif
+    }
+
     /// For keys and passwords. In a language with hyphenation, a line break
     /// would add a hyphen that does not belong to the text.
     func withoutHyphens() -> some View {

@@ -1,7 +1,8 @@
-//! Passkeys, and the way they get from an AutoFill extension into the account.
+//! Passkeys, and the way they and new passwords get from an AutoFill extension
+//! into the account.
 //!
-//! An extension runs next to the app and only reads the account. It leaves a
-//! new passkey in an encrypted file, which the app takes over when it is
+//! An extension runs next to the app and only reads the account. It leaves
+//! what is new in an encrypted file, which the app takes over when it is
 //! unlocked and with each sync.
 
 use std::collections::BTreeMap;
@@ -16,26 +17,64 @@ use crate::Error;
 use crate::client::{Client, ItemWriter, now};
 use crate::vault::ABOUT;
 
-/// A passkey with the item it belongs to.
+/// The vault for something new, and the item if it belongs to an existing one.
+/// Without a target it is a new item in the home vault.
+pub type Target = Option<(Hash, Option<Id>)>;
+
+/// A login that was entered on a website or in an app.
+#[derive(Clone)]
+pub struct NewLogin {
+    /// Only used for a new item, like `url`.
+    pub title: String,
+    /// Empty if there is none.
+    pub url: String,
+    pub user_name: String,
+    pub password: Zeroizing<String>,
+}
+
+enum Content {
+    Passkey(Passkey),
+    Login { created_at: u64, login: NewLogin },
+}
+
+/// A passkey or login with the item it belongs to.
 pub(crate) struct Pending {
     vault: Hash,
     item: Id,
-    passkey: Passkey,
+    content: Content,
 }
 
 impl Pending {
     fn encode(&self) -> Zeroizing<Vec<u8>> {
-        let value = record([
-            Value::Uint(1),
-            Value::Bytes(self.vault.to_vec()),
-            Value::Bytes(self.item.to_vec()),
-            Value::Text(self.passkey.field_name()),
-            self.passkey.to_value(),
-        ]);
+        let vault = Value::Bytes(self.vault.to_vec());
+        let item = Value::Bytes(self.item.to_vec());
+        let value = match &self.content {
+            Content::Passkey(passkey) => record([
+                Value::Uint(1),
+                vault,
+                item,
+                Value::Text(passkey.field_name()),
+                passkey.to_value(),
+            ]),
+            Content::Login { created_at, login } => record([
+                Value::Uint(2),
+                vault,
+                item,
+                Value::Uint(*created_at),
+                Value::Text(login.title.clone()),
+                Value::Text(login.url.clone()),
+                Value::Text(login.user_name.clone()),
+                Value::Text(login.password.to_string()),
+            ]),
+        };
         Zeroizing::new(value.encode())
     }
 
     fn decode(input: &[u8]) -> Option<Pending> {
+        Self::decode_passkey(input).or_else(|| Self::decode_login(input))
+    }
+
+    fn decode_passkey(input: &[u8]) -> Option<Pending> {
         let [version, vault, item, name, value] = Value::decode(input).ok()?.fields().ok()?;
         let (Value::Uint(1), Value::Text(name)) = (version, name) else {
             return None;
@@ -43,8 +82,54 @@ impl Pending {
         Some(Pending {
             vault: vault.fixed().ok()?,
             item: item.fixed().ok()?,
-            passkey: Passkey::from_field(&name, &value)?,
+            content: Content::Passkey(Passkey::from_field(&name, &value)?),
         })
+    }
+
+    fn decode_login(input: &[u8]) -> Option<Pending> {
+        let [
+            version,
+            vault,
+            item,
+            created_at,
+            title,
+            url,
+            user_name,
+            password,
+        ] = Value::decode(input).ok()?.fields().ok()?;
+        let (
+            Value::Uint(2),
+            Value::Uint(created_at),
+            Value::Text(title),
+            Value::Text(url),
+            Value::Text(user_name),
+            Value::Text(password),
+        ) = (version, created_at, title, url, user_name, password)
+        else {
+            return None;
+        };
+        Some(Pending {
+            vault: vault.fixed().ok()?,
+            item: item.fixed().ok()?,
+            content: Content::Login {
+                created_at,
+                login: NewLogin {
+                    title,
+                    url,
+                    user_name,
+                    password: Zeroizing::new(password),
+                },
+            },
+        })
+    }
+
+    /// The newest password for an item has to be written last. The order of
+    /// passkeys does not matter.
+    fn order(&self) -> u64 {
+        match &self.content {
+            Content::Passkey(_) => u64::MAX,
+            Content::Login { created_at, .. } => *created_at,
+        }
     }
 
     /// Follows a vault that was replaced.
@@ -55,18 +140,48 @@ impl Pending {
     }
 
     fn write(&self, item: &mut ItemWriter) -> Result<(), Error> {
-        let passkey = &self.passkey;
-        if item.item().get("type").is_none() {
+        let (title, url, user_name) = match &self.content {
+            Content::Passkey(passkey) => (&passkey.rp_id, &passkey.rp_id, &passkey.user_name),
+            Content::Login { login, .. } => (&login.title, &login.url, &login.user_name),
+        };
+        let is_new = item.item().get("type").is_none();
+        if is_new {
             item.set_text("type", "login")?;
-            item.set_text("title", &passkey.rp_id)?;
-            if !passkey.user_name.is_empty() {
-                item.set_text("username", &passkey.user_name)?;
+            item.set_text("title", title)?;
+            if !url.is_empty() {
+                let url = record([Value::Text(url.clone()), Value::Uint(0)]);
+                let id: String = self.item.iter().map(|b| format!("{b:02x}")).collect();
+                item.set(&format!("url.{id}"), url)?;
             }
-            let url = record([Value::Text(passkey.rp_id.clone()), Value::Uint(0)]);
-            let id: String = self.item.iter().map(|b| format!("{b:02x}")).collect();
-            item.set(&format!("url.{id}"), url)?;
         }
-        item.set(&passkey.field_name(), passkey.to_value())
+        match &self.content {
+            Content::Passkey(passkey) => {
+                if is_new && !user_name.is_empty() {
+                    item.set_text("username", user_name)?;
+                }
+                item.set(&passkey.field_name(), passkey.to_value())
+            }
+            Content::Login { login, .. } => {
+                let has_name = matches!(item.item().get("username"), Some(Value::Text(name)) if !name.is_empty());
+                if !has_name && !user_name.is_empty() {
+                    item.set_text("username", user_name)?;
+                }
+                item.set_text("password", &login.password)
+            }
+        }
+    }
+
+    fn is_in(&self, item: &Item) -> bool {
+        match &self.content {
+            // Also if it was removed since.
+            Content::Passkey(passkey) => {
+                let name = passkey.field_name();
+                item.get(&name).is_some() || item.history(&name).next().is_some()
+            }
+            Content::Login { login, .. } => {
+                matches!(item.get("password"), Some(Value::Text(p)) if *p == *login.password)
+            }
+        }
     }
 }
 
@@ -81,28 +196,36 @@ impl Client {
             .filter_map(|(name, value)| Passkey::from_field(name, value))
     }
 
-    /// Saves a new passkey in an existing item, or in a new one in the home
-    /// vault. Also works for a client that can only read.
-    pub fn add_passkey(
-        &mut self,
-        passkey: Passkey,
-        target: Option<(Hash, Id)>,
-    ) -> Result<(), Error> {
+    /// Saves a new passkey. Also works for a client that can only read.
+    pub fn add_passkey(&mut self, passkey: Passkey, target: Target) -> Result<(), Error> {
+        self.add_pending(Content::Passkey(passkey), target)
+    }
+
+    /// Saves a login from a website. In an existing item it replaces the
+    /// password. Also works for a client that can only read.
+    pub fn save_login(&mut self, login: NewLogin, target: Target) -> Result<(), Error> {
+        let created_at = now();
+        self.add_pending(Content::Login { created_at, login }, target)
+    }
+
+    fn add_pending(&mut self, content: Content, target: Target) -> Result<(), Error> {
         let (vault, item) = match target {
-            Some((vault, item)) => {
-                if item == ABOUT {
-                    return Err(Error::NotFound);
-                }
-                self.require_role(&vault, Role::Write)?;
+            Some(target) => target,
+            None => (self.home().ok_or(Error::NotFound)?, None),
+        };
+        self.require_role(&vault, Role::Write)?;
+        let item = match item {
+            Some(ABOUT) => return Err(Error::NotFound),
+            Some(item) => {
                 self.item(&vault, &item)?;
-                (vault, item)
+                item
             }
-            None => (self.home().ok_or(Error::NotFound)?, vault_crypto::random()?),
+            None => vault_crypto::random()?,
         };
         let pending = Pending {
             vault,
             item,
-            passkey,
+            content,
         };
         let sealed = self
             .account_key
@@ -110,16 +233,22 @@ impl Client {
         self.store.put_pending(&sealed)?;
         self.take_pending()?;
         // Otherwise the website would get a passkey that is not stored.
-        self.passkey(&pending.passkey.credential_id)
-            .map(|_| ())
-            .ok_or(Error::NotFound)
+        let is_stored = self.vaults.values().any(|vault| {
+            let item = vault.item(&pending.item);
+            item.is_some_and(|item| pending.is_in(item))
+        });
+        if is_stored {
+            Ok(())
+        } else {
+            Err(Error::NotFound)
+        }
     }
 
     pub fn passkey(&self, credential_id: &[u8]) -> Option<Passkey> {
         self.passkeys().find(|p| p.credential_id == credential_id)
     }
 
-    /// Takes over new passkeys from other processes.
+    /// Takes over new passkeys and logins from other processes.
     pub(crate) fn take_pending(&mut self) -> Result<(), Error> {
         let pending = self.read_pending()?;
         self.take(pending)
@@ -133,13 +262,15 @@ impl Client {
     /// an account that was here before.
     pub(crate) fn decrypt(&self, files: Vec<(PathBuf, Vec<u8>)>) -> Vec<(PathBuf, Pending)> {
         let user_id = self.user_id();
-        files
+        let mut pending: Vec<_> = files
             .into_iter()
             .filter_map(|(path, contents)| {
                 let contents = self.account_key.open_pending(&user_id, &contents).ok()?;
                 Some((path, Pending::decode(&contents)?))
             })
-            .collect()
+            .collect();
+        pending.sort_by_key(|(_, pending)| pending.order());
+        pending
     }
 
     pub(crate) fn take(&mut self, pending: Vec<(PathBuf, Pending)>) -> Result<(), Error> {
@@ -156,13 +287,14 @@ impl Client {
         Ok(())
     }
 
-    /// Has no effect if the passkey is already there or was removed since.
+    /// Has no effect if it is already there, or a passkey that was removed
+    /// since.
     fn accept(&mut self, pending: &Pending) -> Result<(), Error> {
-        let known = self.vaults.values().any(|vault| {
-            vault.items().any(|(_, item, _)| {
-                let name = pending.passkey.field_name();
-                item.get(&name).is_some() || item.history(&name).next().is_some()
-            })
+        let known = self.vaults.values().any(|vault| match &pending.content {
+            Content::Passkey(_) => vault.items().any(|(_, item, _)| pending.is_in(item)),
+            Content::Login { .. } => vault
+                .items()
+                .any(|(id, item, _)| *id == pending.item && pending.is_in(item)),
         });
         if known {
             return Ok(());

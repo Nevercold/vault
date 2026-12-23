@@ -123,7 +123,7 @@ struct AccountForm: View {
                     .literalInput(.address)
                     .fieldLabel("Server")
                 TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
-                    .textContentType(.username)
+                    .textContentType(.emailAddress)
                     .literalInput(.email)
                     .fieldLabel("Email")
             }
@@ -154,8 +154,10 @@ struct AccountForm: View {
             }
             Section {
                 SecureField(needsNewPassword ? "New Master Password" : "Master Password", text: $password)
+                    .withoutAutoFill()
                 if needsNewPassword {
                     SecureField("Repeat Password", text: $repeated)
+                        .withoutAutoFill()
                 }
             } footer: {
                 if needsNewPassword, !password.isEmpty, let passwordProblem {

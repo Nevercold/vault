@@ -1,5 +1,12 @@
 import SwiftUI
 
+extension Vault {
+    /// The first vault gets an English name from the core library.
+    var title: String {
+        isHome && name == "Personal" ? String(localized: "Personal") : name
+    }
+}
+
 enum ItemKind: String, CaseIterable, Identifiable {
     case login
     case card

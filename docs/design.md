@@ -217,7 +217,7 @@ A signed manifest per vault commits to the list of valid items with their revisi
 
 | Platform | Integration | Notes |
 | --- | --- | --- |
-| iOS, iPadOS | `ASCredentialProviderExtension` | Passwords, passkeys from iOS 17, codes from iOS 18. The extension has little memory, so it unlocks with the hardware key and never runs Argon2id. |
+| iOS, iPadOS | `ASCredentialProviderExtension` | Passwords, passkeys from iOS 17, codes from iOS 18. Saves new passwords from iOS 26.2. The extension has little memory, so it unlocks with the hardware key and never runs Argon2id. |
 | macOS | Same extension, plus a Safari web extension | |
 | Android | Credential Manager from Android 14, Autofill Framework | No accessibility service. |
 | Windows 11 | Passkey provider API | Passwords through the browser extension. |

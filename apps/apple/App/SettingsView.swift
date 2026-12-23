@@ -350,10 +350,13 @@ private struct NewKeysForm: View {
                     }
                 }
                 SecureField(needsNewPassword ? "Current Password" : "Master Password", text: $password)
+                    .withoutAutoFill()
                 if needsNewPassword {
                     Section {
                         SecureField("New Password", text: $newPassword)
+                            .withoutAutoFill()
                         SecureField("Repeat Password", text: $repeated)
+                            .withoutAutoFill()
                     } footer: {
                         Text("Use at least 12 characters that are hard to guess. Your other devices have to sign in again.")
                             .foregroundStyle(.secondary)

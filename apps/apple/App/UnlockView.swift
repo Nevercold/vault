@@ -22,6 +22,7 @@ struct UnlockView: View {
             Text("Vault Is Locked")
                 .font(.title.bold())
             SecureField("Master Password", text: $password)
+                .withoutAutoFill()
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .focused($isFocused)

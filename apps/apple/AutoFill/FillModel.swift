@@ -20,6 +20,35 @@ struct PasskeyRegistrationRequest {
     let excluded: [Data]
 }
 
+/// A login the user has entered on a website or in an app.
+struct EnteredLogin {
+    let title: String
+    /// Empty for apps without a website.
+    let url: String
+    let userName: String
+    let password: String
+}
+
+/// Where something new is saved.
+enum SaveTarget: Hashable {
+    case newItem(vault: String)
+    case item(vault: String, id: String)
+
+    init(_ item: VaultItem) {
+        self = .item(vault: item.vaultId, id: item.id)
+    }
+
+    var vaultId: String {
+        switch self {
+        case .newItem(let vault), .item(let vault, _): vault
+        }
+    }
+
+    var itemId: String? {
+        if case .item(_, let id) = self { id } else { nil }
+    }
+}
+
 @MainActor
 @Observable
 final class FillModel {
@@ -28,6 +57,7 @@ final class FillModel {
         case oneTimeCode
         case passkey(PasskeyRequest)
         case registration(PasskeyRegistrationRequest)
+        case saving(EnteredLogin)
     }
 
     enum Result {
@@ -35,6 +65,7 @@ final class FillModel {
         case oneTimeCode(String)
         case passkey(PasskeyRequest, id: Data, PasskeyAssertion)
         case registration(PasskeyRegistrationRequest, PasskeyRegistration)
+        case saved
         case alreadyRegistered
         case cancelled
     }
@@ -46,13 +77,16 @@ final class FillModel {
     private(set) var isWorking = false
     private(set) var message: String?
     var search = ""
+    /// iOS refuses to ask for Face ID before the view is on the screen.
+    var isVisible = false
 
     @ObservationIgnored var finish: (Result) -> Void = { _ in }
     /// The suggestion the user has picked outside of the extension.
     @ObservationIgnored private var record: String?
     @ObservationIgnored private var reader: Reader?
     private var items: [VaultItem] = []
-    private var writableVaults: Set<String> = []
+    /// The private vault comes first.
+    private(set) var writableVaults: [Vault] = []
 
     func start(_ kind: Kind, for services: [String], record: String? = nil) {
         self.kind = kind
@@ -121,7 +155,8 @@ final class FillModel {
     }
 
     private func show(_ snapshot: Snapshot) async throws {
-        writableVaults = Set(snapshot.vaults.filter { $0.role != .read }.map(\.id))
+        let writable = snapshot.vaults.filter { $0.role != .read && $0.isAvailable }
+        writableVaults = writable.filter(\.isHome) + writable.filter { !$0.isHome }
         items = snapshot.items
             .filter { $0.deletedAt == nil }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -141,6 +176,15 @@ final class FillModel {
             let known = items.flatMap(\.passkeys).filter { $0.relyingParty == request.relyingParty }
             if known.contains(where: { request.excluded.contains($0.id) }) {
                 end(.alreadyRegistered)
+                return
+            }
+        case .saving(let login):
+            let isKnown = logins.contains {
+                belongsHere($0) && $0.text("password") == login.password
+                    && (login.userName.isEmpty || $0.text("username") == login.userName)
+            }
+            if isKnown {
+                end(.saved)
                 return
             }
         }
@@ -213,12 +257,17 @@ final class FillModel {
         end(.passkey(request, id: id, assertion))
     }
 
+    var writableLogins: [VaultItem] {
+        items.filter { item in
+            item.itemKind == .login && writableVaults.contains { $0.id == item.vaultId }
+        }
+    }
+
     /// Logins of the website a new passkey can be added to.
     var loginsForNewPasskey: [VaultItem] {
         guard case .registration(let request) = kind else { return [] }
-        return items.filter { item in
-            item.itemKind == .login && writableVaults.contains(item.vaultId)
-                && item.urls.contains { Self.isPart($0, of: request.relyingParty) }
+        return writableLogins.filter { item in
+            item.urls.contains { Self.isPart($0, of: request.relyingParty) }
         }
     }
 
@@ -236,14 +285,13 @@ final class FillModel {
         return host == relyingParty || host?.hasSuffix(".\(relyingParty)") == true
     }
 
-    /// Creates a new item without `item`.
-    func createPasskey(in item: VaultItem?) {
+    func createPasskey(in target: SaveTarget) {
         guard case .registration(let request) = kind, let reader else { return }
         work {
             let passkey = try await inBackground {
                 try reader.createPasskey(
                     rpId: request.relyingParty, userName: request.userName, userHandle: request.userHandle,
-                    vaultId: item?.vaultId, itemId: item?.id
+                    vaultId: target.vaultId, itemId: target.itemId
                 )
             }
             await AutoFillIdentity.add(
@@ -254,6 +302,34 @@ final class FillModel {
             )
             PasskeyNotification.post()
             self.end(.registration(request, passkey))
+        }
+    }
+
+    // MARK: New passwords
+
+    /// Logins of the website the password may be a new one for.
+    var loginsForNewPassword: [VaultItem] {
+        guard case .saving(let login) = kind else { return [] }
+        return writableLogins.filter { item in
+            guard belongsHere(item) else { return false }
+            let user = item.text("username") ?? ""
+            return user.isEmpty || login.userName.isEmpty
+                || user.caseInsensitiveCompare(login.userName) == .orderedSame
+        }
+    }
+
+    func save(_ login: EnteredLogin, in target: SaveTarget) {
+        guard let reader else { return }
+        work {
+            let snapshot = try await inBackground {
+                try reader.saveLogin(
+                    title: login.title, url: login.url, userName: login.userName, password: login.password,
+                    vaultId: target.vaultId, itemId: target.itemId
+                )
+                return reader.snapshot()
+            }
+            await AutoFillIdentity.update(with: snapshot.items)
+            self.end(.saved)
         }
     }
 

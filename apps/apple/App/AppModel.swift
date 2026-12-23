@@ -17,13 +17,6 @@ extension SyncReport {
     static let empty = SyncReport(invitations: [], changedContacts: [], problems: [])
 }
 
-extension Vault {
-    /// The first vault gets an English name from the core library.
-    var title: String {
-        isHome && name == "Personal" ? String(localized: "Personal") : name
-    }
-}
-
 extension VaultItem {
     func isIn(_ place: Place) -> Bool {
         guard deletedAt == nil else { return place == .deleted }

@@ -192,6 +192,7 @@ struct DeviceSetupView: View {
                 Section {
                     LabeledContent("Email", value: email)
                     SecureField("Master Password", text: $password)
+                        .withoutAutoFill()
                 }
             }
             if let message { ErrorLabel(message) }

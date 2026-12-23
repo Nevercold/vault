@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
     Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
-    Kit, RegistrationMode, Role, SecretKey,
+    Kit, NewLogin, RegistrationMode, Role, SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -1102,7 +1102,7 @@ fn passkeys_get_from_the_extension_into_the_account() {
 
     // The app is open meanwhile and holds the lock.
     let first = create(None);
-    let second = create(Some((home, mail)));
+    let second = create(Some((home, Some(mail))));
     assert_eq!(pending(), 2);
     assert_eq!(a.passkeys().count(), 0);
     let reader = Client::read(&directory, PASSWORD).unwrap();
@@ -1143,6 +1143,53 @@ fn passkeys_get_from_the_extension_into_the_account() {
     assert_eq!(files.count(), 1);
     let client = Client::unlock(directory.path(), NEW_PASSWORD).unwrap();
     assert!(client.passkey(&passkey.credential_id).is_some());
+}
+
+#[test]
+fn logins_from_an_extension_are_taken_over() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let mail = add_login(&mut a, &home, "Mail", "old");
+    set(&mut a, &home, &mail, "username", "ada");
+    let work = a.create_vault("Work").unwrap();
+    sync(&mut a);
+    let directory = a.directory.path().to_owned();
+    let save = |password: &str, target| {
+        let login = NewLogin {
+            title: "Shop".into(),
+            url: "https://shop.example.org".into(),
+            user_name: "someone".into(),
+            password: password.to_owned().into(),
+        };
+        let mut reader = Client::read(&directory, PASSWORD).unwrap();
+        reader.save_login(login, target).unwrap();
+        reader
+    };
+
+    // The app is open meanwhile and holds the lock.
+    let reader = save("new", None);
+    assert_eq!(titles(&reader, &home), ["Mail", "Shop"]);
+    let reader = save("new", Some((work, None)));
+    assert_eq!(titles(&reader, &work), ["Shop"]);
+    for password in ["one", "two", "three", "old", "last"] {
+        let reader = save(password, Some((home, Some(mail))));
+        assert_eq!(text(&reader, &home, &mail, "password"), password);
+        // They are taken over in the order they were saved.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(text(&a, &home, &mail, "password"), "old");
+
+    sync(&mut a);
+    let files = std::fs::read_dir(directory.join("pending")).unwrap();
+    assert_eq!(files.count(), 0);
+    assert_eq!(titles(&a, &home), ["Mail", "Shop"]);
+    assert_eq!(titles(&a, &work), ["Shop"]);
+    assert_eq!(text(&a, &home, &mail, "password"), "last");
+    assert_eq!(text(&a, &home, &mail, "username"), "ada");
+    assert_eq!(text(&a, &home, &mail, "title"), "Mail");
+    let item = a.item(&home, &mail).unwrap();
+    assert!(item.history("password").next().is_some());
 }
 
 #[test]

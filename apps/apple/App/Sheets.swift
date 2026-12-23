@@ -319,6 +319,7 @@ struct ReconnectView: View {
         } content: {
             Section {
                 SecureField("Master Password", text: $password)
+                    .withoutAutoFill()
                 TextField("New Secret Key", text: $secretKey, prompt: Text("Only if it was replaced"))
                     .literalInput(.key)
                     .fieldLabel("New Secret Key")
@@ -349,7 +350,9 @@ struct ExportView: View {
                     Toggle("Encrypt File", isOn: $isEncrypted)
                     if isEncrypted {
                         SecureField("Password", text: $password)
+                            .withoutAutoFill()
                         SecureField("Repeat Password", text: $repeated)
+                            .withoutAutoFill()
                     }
                 } footer: {
                     Text(

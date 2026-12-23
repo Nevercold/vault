@@ -124,8 +124,8 @@ impl Client {
 
         // Passkeys that were added since the sync need the old key.
         let mut pending = self.read_pending()?;
-        for (_, passkey) in &mut pending {
-            passkey.follow(&replaced);
+        for (_, pending) in &mut pending {
+            pending.follow(&replaced);
         }
         self.profile = profile;
         self.account_key = account_key;

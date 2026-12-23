@@ -51,6 +51,7 @@ struct MainView: View {
         }
         .alert("Enter the password of this file.", isPresented: hasEncryptedFile) {
             SecureField("Password", text: $filePassword)
+                .withoutAutoFill()
             Button("Cancel", role: .cancel) { encryptedFile = nil }
             Button("Import") {
                 if let file = encryptedFile { importItems(file, password: filePassword) }

@@ -364,8 +364,8 @@ impl Reader {
         })
     }
 
-    /// Creates and saves a passkey, in a new item unless `vault_id` and
-    /// `item_id` name an existing one. The session in the app takes it over
+    /// Creates and saves a passkey, in a new item without `item_id`, and in
+    /// the home vault without `vault_id`. The session in the app takes it over
     /// with its next sync.
     pub fn create_passkey(
         &self,
@@ -375,10 +375,7 @@ impl Reader {
         vault_id: Option<String>,
         item_id: Option<String>,
     ) -> Result<PasskeyRegistration> {
-        let target = match (vault_id, item_id) {
-            (Some(vault), Some(item)) => Some((from_hex(&vault)?, from_hex(&item)?)),
-            _ => None,
-        };
+        let target = item_target(vault_id, item_id)?;
         let passkey = Client::new_passkey(rp_id, user_name, &user_handle)?;
         let registration = PasskeyRegistration {
             credential_id: passkey.credential_id.clone(),
@@ -389,6 +386,35 @@ impl Reader {
         self.client().add_passkey(passkey, target)?;
         Ok(registration)
     }
+
+    /// Saves a login in the same way. In an existing item it replaces the
+    /// password. `title` and `url` are for a new one.
+    pub fn save_login(
+        &self,
+        title: String,
+        url: String,
+        user_name: String,
+        password: String,
+        vault_id: Option<String>,
+        item_id: Option<String>,
+    ) -> Result<()> {
+        let login = vault_client::NewLogin {
+            title,
+            url,
+            user_name,
+            password: password.into(),
+        };
+        let target = item_target(vault_id, item_id)?;
+        Ok(self.client().save_login(login, target)?)
+    }
+}
+
+fn item_target(vault: Option<String>, item: Option<String>) -> Result<vault_client::Target> {
+    let Some(vault) = vault else {
+        return Ok(None);
+    };
+    let item = item.map(|item| from_hex(&item)).transpose()?;
+    Ok(Some((from_hex(&vault)?, item)))
 }
 
 /// Whether an item with this URL may be filled in at `target`, which is a URL

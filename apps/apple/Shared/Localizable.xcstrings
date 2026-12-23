@@ -4454,6 +4454,56 @@
           }
         }
       }
+    },
+    "Save Password" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwort sichern"
+          }
+        }
+      }
+    },
+    "Replace Password" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwort ersetzen"
+          }
+        }
+      }
+    },
+    "New Item in “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer Eintrag in „%@“"
+          }
+        }
+      }
+    },
+    "Choose Another Login…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anderen Login wählen …"
+          }
+        }
+      }
+    },
+    "Back" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
