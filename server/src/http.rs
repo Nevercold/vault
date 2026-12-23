@@ -17,13 +17,13 @@ use vault_protocol::{Call, ErrorCode};
 use crate::accounts::{self, Session};
 use crate::app::ensure;
 use crate::storage::Payer;
-use crate::{App, Error, emergency, organizations, storage, vaults};
+use crate::{App, Error, emergency, logins, organizations, provisioning, storage, vaults};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
 
-type Reply<T> = Result<Json<T>, Error>;
-type Routes = Router<Arc<App>>;
+pub(crate) type Reply<T> = Result<Json<T>, Error>;
+pub(crate) type Routes = Router<Arc<App>>;
 
 pub async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), Error> {
     let mut terminate = signal(SignalKind::terminate())?;
@@ -44,7 +44,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/info", get(info))
         .route("/healthz", get(health))
         .route(api::WaitForChanges::PATH, post(wait_for_changes))
-        .route(api::ReceivePairing::PATH, post(receive_pairing));
+        .route(api::ReceivePairing::PATH, post(receive_pairing))
+        .route(api::LogInToOrganization::PATH, post(log_in));
 
     r = public::<api::RegisterStart>(r, |app, _, c| app.register_start(c).map(Ok));
     r = public::<api::RegisterFinish>(r, |app, tx, c| app.register_finish(tx, c).map(Ok));
@@ -111,16 +112,16 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::CreateOrganization>(r, |app, tx, s, c| {
         let payer = Payer::Organization(c.org_id.0);
         storage::limited(tx, app.config.storage_limit, &payer, || {
-            organizations::create(tx, &s.user_id, c)
+            organizations::create(tx, &app.config.sso_issuers, &s.user_id, c)
         })
     });
     r = private::<api::UpdateOrganization>(r, |app, tx, s, c| {
         let payer = Payer::Organization(c.org_id.0);
         if c.pushes.is_empty() {
-            return organizations::update(tx, &s.user_id, c);
+            return organizations::update(tx, &app.config.sso_issuers, &s.user_id, c);
         }
         storage::limited(tx, app.config.storage_limit, &payer, || {
-            organizations::update(tx, &s.user_id, c)
+            organizations::update(tx, &app.config.sso_issuers, &s.user_id, c)
         })
     });
     r = private::<api::DeleteOrganization>(r, |_, tx, s, c| organizations::delete(tx, s, c));
@@ -132,7 +133,10 @@ pub fn router(app: Arc<App>) -> Router {
     });
     r = private::<api::JoinOrganization>(r, |_, tx, s, c| organizations::join(tx, &s.user_id, c));
 
-    r.layer(DefaultBodyLimit::max(api::MAX_BODY))
+    r = private::<api::SetProvisioning>(r, |_, tx, s, c| provisioning::set(tx, s, c));
+
+    r.merge(provisioning::routes())
+        .layer(DefaultBodyLimit::max(api::MAX_BODY))
         .with_state(app)
 }
 
@@ -184,7 +188,7 @@ where
     router.route(C::PATH, post(handler))
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     app: Arc<App>,
     f: impl FnOnce(&App) -> Result<T, Error> + Send + 'static,
 ) -> Reply<T> {
@@ -221,15 +225,14 @@ fn client_address(app: &App, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
 }
 
 async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
+    let mut capabilities = vec!["sharing", "pairing", "emergency", "organizations"];
+    if !app.config.sso_issuers.is_empty() {
+        capabilities.push("sso");
+    }
     Json(api::Info {
         version: env!("CARGO_PKG_VERSION").into(),
         api: vec![1],
-        capabilities: vec![
-            "sharing".into(),
-            "pairing".into(),
-            "emergency".into(),
-            "organizations".into(),
-        ],
+        capabilities: capabilities.into_iter().map(String::from).collect(),
         registration: app.config.registration,
     })
 }
@@ -238,6 +241,16 @@ async fn health(State(app): State<Arc<App>>) -> Reply<api::Empty> {
     blocking(app, |app| {
         app.transaction(|tx| crate::db::meta(tx, "server_id"))?;
         Ok(api::Empty {})
+    })
+    .await
+}
+
+/// Asks the identity provider, which must not happen during a transaction.
+async fn log_in(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Reply<api::Empty> {
+    let token = token(&headers)?;
+    blocking(app, move |app| {
+        let call = parse::<api::LogInToOrganization>(&body)?;
+        logins::log_in(app, |tx| Ok(Session::find(tx, &token)?.user_id), call)
     })
     .await
 }

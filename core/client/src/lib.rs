@@ -30,8 +30,8 @@ pub use generate::{Characters, generate_passphrase, generate_password};
 pub use kit::{Kit, check_password};
 pub use matching::{UrlRule, url_matches};
 pub use organizations::{
-    OpenInvitation, OrgPerson, OrgRequest, OrgVaultInfo, OrganizationInfo, OrganizationPreview,
-    PendingOrganization, is_record,
+    LOGIN_REDIRECT, OpenInvitation, OrgLogin, OrgPerson, OrgRequest, OrgVaultInfo,
+    OrganizationInfo, OrganizationPreview, PendingOrganization, is_record,
 };
 pub use pairing::{DeviceOffer, DeviceRequest};
 pub use passkey::{NewLogin, Target};
@@ -43,4 +43,4 @@ pub use vault_crypto::{QuickKey, RecoveryKey, SecretKey};
 pub use vault_model::{Assertion, Attachment, Item, Passkey};
 pub use vault_protocol::{ErrorCode, Info, RegistrationMode};
 pub use vault_state::cbor::Value;
-pub use vault_state::{Hash, Id, OrgRole, Role};
+pub use vault_state::{Hash, Id, OrgRole, OrgSso, Role};

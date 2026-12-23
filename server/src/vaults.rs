@@ -24,26 +24,29 @@ fn require_read(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<(), E
 /// Owners of an organization can take over its vaults, so they have access to all
 /// of them. People who left it have none, even if they are still in a list.
 pub(crate) fn role(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<Role, Error> {
-    let role: Option<i64> = tx
+    let found: Option<(Option<i64>, bool)> = tx
         .query_row(
-            "SELECT CASE WHEN org_members.role = ?3 THEN ?4 ELSE members.role END
+            "SELECT CASE WHEN org_access.role = ?3 THEN ?4 ELSE members.role END,
+                COALESCE(login_required, 0)
              FROM vaults
              LEFT JOIN members ON vault_id = vaults.id AND members.user_id = ?2
-             LEFT JOIN org_members
-                ON org_members.org_id = vaults.org_id AND org_members.user_id = ?2
-             WHERE vaults.id = ?1 AND (vaults.org_id IS NULL OR org_members.role IS NOT NULL)",
+             LEFT JOIN org_access
+                ON org_access.org_id = vaults.org_id AND org_access.user_id = ?2
+             WHERE vaults.id = ?1 AND (vaults.org_id IS NULL OR NOT deactivated)",
             params![
                 vault_id,
                 user_id,
                 OrgRole::Owner as i64,
                 Role::Manage as i64
             ],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?
-        .flatten();
+        .optional()?;
     // Do not reveal whether the vault exists.
-    let role = role.ok_or(ErrorCode::NotFound)?;
+    let (Some(role), login_required) = found.unwrap_or_default() else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    ensure(!login_required, ErrorCode::LoginRequired)?;
     Ok(Role::from_uint(role as u64)?)
 }
 
@@ -359,8 +362,9 @@ pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Vaults, Error>
     let mut query = tx.prepare(
         "SELECT id, head FROM vaults JOIN members ON vault_id = id
          WHERE user_id = ?1 AND (org_id IS NULL OR EXISTS (
-            SELECT 1 FROM org_members
-            WHERE org_members.org_id = vaults.org_id AND org_members.user_id = ?1
+            SELECT 1 FROM org_access
+            WHERE org_access.org_id = vaults.org_id AND org_access.user_id = ?1
+                AND NOT deactivated
          )) ORDER BY id",
     )?;
     let rows = query.query_map([user_id], |row| {

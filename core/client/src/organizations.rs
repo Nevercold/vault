@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use vault_crypto::{JoinRequest, KeyBundle, OrgKeys, OrgRecovery};
+use vault_crypto::{JoinRequest, KeyBundle, OrgKeys, OrgRecovery, login_nonce};
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
+use vault_sso::{Expected, Keys, Login, Provider};
 use vault_state::cbor::Value;
 use vault_state::{
-    Genesis, Hash, Id, Kind, Member, MemberList, OrgGenesis, OrgMember, OrgRole, OrgState,
+    Genesis, Hash, Id, Kind, Member, MemberList, OrgGenesis, OrgMember, OrgRole, OrgSso, OrgState,
     Organization, Role, Signed, root_approval,
 };
 use zeroize::Zeroizing;
@@ -33,6 +34,11 @@ const INVITATION_TYPE: &str = "organization-invitation";
 const LINK: &str = "vault-invite:";
 
 const ATTEMPTS: usize = 3;
+
+/// Where the browser returns to after a login. Only the app can open it.
+pub const LOGIN_REDIRECT: &str = "digital.wltr.vault:/login";
+/// Requests are checked while their invitation is valid.
+const MAX_LOGIN_AGE: u64 = 8 * 24 * 60 * 60;
 
 /// Whether an item is a record of the client that users don't see.
 pub fn is_record(item: &crate::Item) -> bool {
@@ -76,6 +82,28 @@ pub struct OrganizationInfo {
     /// People who have used an invitation of the user.
     pub requests: Vec<OrgRequest>,
     pub invitations: Vec<OpenInvitation>,
+    pub sso: Option<OrgSso>,
+    /// Whether the user has to log in before their vaults can be synced.
+    pub login_required: bool,
+    /// People the identity provider expects to join.
+    pub expected: Vec<String>,
+    pub provisioning: bool,
+}
+
+/// A login at the identity provider of an organization.
+pub struct OrgLogin(Login);
+
+impl OrgLogin {
+    /// To be opened in a browser that then opens [`LOGIN_REDIRECT`].
+    pub fn url(&self) -> &str {
+        self.0.url()
+    }
+
+    /// Returns the token for [`Client::log_in_to_organization`] or
+    /// [`Client::join_organization`].
+    pub fn finish(&self, callback: &str) -> Result<String, Error> {
+        Ok(self.0.finish(callback)?)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +113,8 @@ pub struct OrgPerson {
     pub email: Option<String>,
     pub fingerprint: Hash,
     pub role: OrgRole,
+    /// Whether the identity provider has ended the access of this person.
+    pub deactivated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +123,8 @@ pub struct OrgRequest {
     pub email: String,
     pub user_id: Id,
     pub fingerprint: Hash,
+    /// Verified name from the identity provider.
+    pub login: Option<String>,
 }
 
 /// An invitation that nobody has used yet.
@@ -117,6 +149,8 @@ pub struct OrganizationPreview {
     pub id: Hash,
     pub name: String,
     pub members: usize,
+    /// The identity provider where the user has to log in.
+    pub sso: Option<OrgSso>,
 }
 
 /// A vault of an organization, as its owners see it.
@@ -310,6 +344,7 @@ impl Client {
                     email: email(&m.user_id),
                     fingerprint: m.fingerprint,
                     role: m.role,
+                    deactivated: org.data.deactivated.contains(&m.user_id.into()),
                 });
                 let open = org.data.invitations.iter().filter(|i| i.request.is_none());
                 let invitations = open.filter_map(|invitation| {
@@ -329,6 +364,10 @@ impl Client {
                     members: members.collect(),
                     requests: self.requests(id, org),
                     invitations: invitations.collect(),
+                    sso: state.sso.clone(),
+                    login_required: org.data.login_required,
+                    expected: org.data.expected.clone(),
+                    provisioning: org.data.provisioning,
                 }
             })
             .collect()
@@ -441,6 +480,8 @@ impl Client {
             }
         };
         all.extend(remote.states);
+        let sso = organization.current().sso.as_ref();
+        let logins = self.verify_logins(id, sso, &remote.invitations);
         let org = Org {
             state: Arc::new(organization),
             data: OrgData {
@@ -450,8 +491,14 @@ impl Client {
                 users: remote.users,
                 invitations: remote.invitations,
                 proposal: remote.proposal,
-                version,
+                // Tried again with the next sync.
+                version: version.filter(|_| logins.is_some()),
                 available: true,
+                login_required: remote.login_required,
+                deactivated: remote.deactivated,
+                expected: remote.expected,
+                provisioning: remote.provisioning,
+                logins: logins.unwrap_or_default(),
             },
         };
         self.organizations.insert(*id, org);
@@ -622,6 +669,7 @@ impl Client {
                 fingerprint: self.fingerprint(),
                 role: OrgRole::Owner,
             }],
+            sso: None,
         };
         let genesis = keys.sign(Kind::OrgGenesis, genesis.encode());
         let signed = keys.sign(Kind::OrgState, state.encode());
@@ -640,6 +688,11 @@ impl Client {
             proposal: None,
             version: None,
             available: true,
+            login_required: false,
+            deactivated: Vec::new(),
+            expected: Vec::new(),
+            provisioning: false,
+            logins: BTreeMap::new(),
         };
         let request = api::CreateOrganization {
             org_id: org_id.into(),
@@ -1004,12 +1057,21 @@ impl Client {
             id: link.org_id,
             name: state.name.clone(),
             members: state.members.len(),
+            sso: state.sso.clone(),
         })
     }
 
-    /// Asks the admin who created the invitation to add the user.
-    pub fn join_organization(&mut self, link: &str) -> Result<Hash, Error> {
+    /// Asks the admin who created the invitation to add the user. `id_token` is
+    /// from [`Self::start_invitation_login`].
+    pub fn join_organization(
+        &mut self,
+        link: &str,
+        id_token: Option<String>,
+    ) -> Result<Hash, Error> {
         let (link, organization) = self.open_link(link)?;
+        if organization.current().sso.is_some() && id_token.is_none() {
+            return Err(Error::Refused(ErrorCode::LoginRequired));
+        }
         let request = JoinRequest {
             org_id: link.org_id,
             invitation_id: link.invitation_id,
@@ -1020,6 +1082,7 @@ impl Client {
             org_id: link.org_id.into(),
             invitation_id: link.invitation_id.into(),
             code: request.code(&link.secret)?.into(),
+            id_token,
         })?;
         self.remember(&link.org_id, &link.state, &organization.current().name)?;
         if let Some(home) = self.home() {
@@ -1052,6 +1115,7 @@ impl Client {
                     email: request.user.email.clone(),
                     user_id,
                     fingerprint,
+                    login: org.data.logins.get(&invitation.invitation_id).cloned(),
                 })
             })
             .collect()
@@ -1067,6 +1131,9 @@ impl Client {
             .find(|r| r.invitation_id == *invitation_id)
             .ok_or(Error::NotFound)?;
         let state = self.organization(id)?.state.current();
+        if state.sso.is_some() && request.login.is_none() {
+            return Err(Error::MissingLogin);
+        }
         // Only the root key may change the entries of admins.
         let with_root = state
             .member(&request.user_id)
@@ -1086,6 +1153,102 @@ impl Client {
         self.forget_invitation(invitation_id)?;
         self.refresh_organization(id)?;
         self.maintain_organizations()
+    }
+
+    // Logins
+
+    fn start_login(&self, org_id: &Hash, state: &OrgState) -> Result<OrgLogin, Error> {
+        let sso = state.sso.as_ref().ok_or(Error::NotFound)?;
+        let nonce = login_nonce(org_id, &self.user_id(), &self.fingerprint());
+        let provider = Provider::discover(&sso.issuer)?;
+        let login = provider.log_in(&sso.client_id, LOGIN_REDIRECT, &nonce)?;
+        Ok(OrgLogin(login))
+    }
+
+    pub fn start_organization_login(&self, id: &Hash) -> Result<OrgLogin, Error> {
+        self.start_login(id, self.organization(id)?.state.current())
+    }
+
+    pub fn start_invitation_login(&self, link: &str) -> Result<OrgLogin, Error> {
+        let (link, organization) = self.open_link(link)?;
+        self.start_login(&link.org_id, organization.current())
+    }
+
+    /// Gives access to the vaults of an organization for some time.
+    pub fn log_in_to_organization(&mut self, id: &Hash, id_token: String) -> Result<(), Error> {
+        self.call(&api::LogInToOrganization {
+            org_id: (*id).into(),
+            id_token,
+        })?;
+        self.refresh_organization(id)?;
+        self.save()
+    }
+
+    /// Checks who is behind requests. Returns `None` if the provider could not
+    /// be reached. The server is not trusted with this.
+    fn verify_logins(
+        &self,
+        org_id: &Hash,
+        sso: Option<&OrgSso>,
+        invitations: &[api::OrgInvitation],
+    ) -> Option<BTreeMap<api::Id, String>> {
+        let mut names = BTreeMap::new();
+        let Some(sso) = sso else {
+            return Some(names);
+        };
+        let mut keys: Option<Keys> = None;
+        for invitation in invitations {
+            let Some(request) = &invitation.request else {
+                continue;
+            };
+            let bundle = Signed::decode(&request.user.key_bundle.0);
+            let Ok(bundle) = bundle else { continue };
+            let signer = bundle.verify(Kind::KeyBundle).map(|(_, signer)| signer);
+            let (Ok(fingerprint), Some(token)) = (signer, &request.id_token) else {
+                continue;
+            };
+            if keys.is_none() {
+                let provider = Provider::discover(&sso.issuer).ok()?;
+                keys = Some(provider.keys().ok()?);
+            }
+            let expected = Expected {
+                issuer: &sso.issuer,
+                client_id: &sso.client_id,
+                nonce: &login_nonce(org_id, &request.user.user_id.0, &fingerprint),
+                now: now() / 1000,
+                max_age: MAX_LOGIN_AGE,
+            };
+            if let Ok(claims) = vault_sso::verify(token, keys.as_ref()?, &expected) {
+                names.insert(invitation.invitation_id, claims.name().to_owned());
+            }
+        }
+        Some(names)
+    }
+
+    /// Makes everyone except owners log in at an identity provider, or ends
+    /// that.
+    pub fn set_sso(&mut self, id: &Hash, sso: Option<OrgSso>) -> Result<(), Error> {
+        if let Some(sso) = &sso {
+            // A mistake in the address would lock everyone out.
+            Provider::discover(&sso.issuer)?.keys()?;
+        }
+        self.change_organization(id, true, None, |state| {
+            state.sso.clone_from(&sso);
+            Ok(())
+        })
+    }
+
+    /// Lets the identity provider send a list of people. Returns the token for
+    /// it. A new one replaces the previous one.
+    pub fn set_provisioning(&mut self, id: &Hash, enabled: bool) -> Result<Option<String>, Error> {
+        let request = api::SetProvisioning {
+            org_id: (*id).into(),
+            enabled,
+        };
+        let token = self.call(&request)?.token;
+        self.refresh_organization(id)?;
+        self.save()?;
+        Ok(token.map(|token| token.to_string()))
     }
 
     // Vaults

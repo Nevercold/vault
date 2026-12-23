@@ -27,6 +27,8 @@ The message types are defined in `core/protocol`, which client and server share.
 | `taken` | 409 | The email address or id is in use |
 | `conflict` | 409 | The server's state is not an ancestor of the new one |
 | `too_many_requests` | 429 | Rate limit |
+| `login_required` | 403 | The organization wants a login at its identity provider |
+| `unknown_provider` | 403 | The server does not allow this identity provider |
 | `storage_full` | 507 | The owner of the vault has reached the limit in section 6 |
 | `internal` | 500 | See the server's log |
 
@@ -138,7 +140,10 @@ The states, invitations and keys are described in [organizations](organizations.
 | `organization/vaults` | All vaults with their keys for the recovery key, for owners |
 | `organization/invitations/create`, `organization/invitations/delete` | By admins |
 | `organization/join` | Leaves `user_id` and code for the admin who created the invitation |
+| `organization/login` | Takes a token of the identity provider |
+| `organization/provisioning` | Creates or deletes the token for SCIM, for owners |
 
+- Without a recent login, calls for the vaults of an organization with an identity provider fail with `login_required`.
 - `organization/update` fails with `conflict` if the last state in the request is not the newest one afterwards.
 - People who are not in the newest state have no access to vaults of the organization, even if they are still in a member list.
 - Owners have access to the ciphertext of all vaults.

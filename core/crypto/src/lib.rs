@@ -25,7 +25,7 @@ pub use identity::{Identity, KeyBundle};
 pub use keys::{
     AccountKey, AttachmentKey, Kek, QuickKey, RecoveryKey, SecretKey, VaultKey, random,
 };
-pub use organization::{JoinRequest, OrgKeys, OrgRecovery};
+pub use organization::{JoinRequest, OrgKeys, OrgRecovery, login_nonce};
 pub use pairing::{PairingCode, PairingReceiver, PairingSender};
 pub use passkey::PasskeyKey;
 pub use password::{Level, PasswordInput};

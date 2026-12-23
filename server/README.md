@@ -28,6 +28,7 @@ Without Docker, run `cargo run --release --package vault-server -- serve`.
 | `VAULT_REGISTRATION` | `invite` | `open`, `invite` or `closed` |
 | `VAULT_BEHIND_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
 | `VAULT_STORAGE_LIMIT` | `2048` | MiB each account can store, `0` for no limit |
+| `VAULT_SSO_ISSUERS` | none | Addresses of identity providers that organizations may use, separated by commas |
 | `VAULT_BACKUP_RECIPIENT` | none | Public age key. There are no backups without it. |
 | `VAULT_BACKUP_DIR` | `backups` | Directory for backups |
 

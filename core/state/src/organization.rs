@@ -6,6 +6,9 @@ use crate::{Error, Hash, Id, Kind, Signed, hash};
 /// Length of a public X-Wing key.
 const RECOVERY_KEY: usize = 1216;
 const MAX_NAME: usize = 100;
+const MAX_TEXT: usize = 500;
+/// 30 days
+const MAX_HOURS: u64 = 720;
 
 /// First record of an organization. Its hash is the `org_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +77,45 @@ pub struct OrgMember {
     pub role: OrgRole,
 }
 
+/// Where members have to log in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrgSso {
+    /// Address of an OpenID provider.
+    pub issuer: String,
+    /// The app, as the provider knows it.
+    pub client_id: String,
+    /// How long a login lasts.
+    pub hours: u64,
+}
+
+impl OrgSso {
+    fn encode(&self) -> Value {
+        record([
+            Value::Text(self.issuer.clone()),
+            Value::Text(self.client_id.clone()),
+            Value::Uint(self.hours),
+        ])
+    }
+
+    fn decode(value: Value) -> Result<Self, Error> {
+        let [issuer, client_id, hours] = value.fields()?;
+        let (Value::Text(issuer), Value::Text(client_id)) = (issuer, client_id) else {
+            return Err(Error::Encoding);
+        };
+        Ok(OrgSso {
+            issuer,
+            client_id,
+            hours: hours.uint()?,
+        })
+    }
+
+    fn is_valid(&self) -> bool {
+        (1..=MAX_TEXT).contains(&self.issuer.len())
+            && (1..=MAX_TEXT).contains(&self.client_id.len())
+            && (1..=MAX_HOURS).contains(&self.hours)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgState {
     pub org_id: Hash,
@@ -88,6 +130,7 @@ pub struct OrgState {
     pub allow_export: bool,
     /// Sorted by user id.
     pub members: Vec<OrgMember>,
+    pub sso: Option<OrgSso>,
 }
 
 impl OrgState {
@@ -110,6 +153,7 @@ impl OrgState {
             Value::Bytes(self.owners_vault.to_vec()),
             Value::Uint(self.allow_export.into()),
             Value::Array(members.collect()),
+            self.sso.as_ref().map_or(Value::Null, OrgSso::encode),
         ])
         .encode()
     }
@@ -132,6 +176,7 @@ impl OrgState {
             owners_vault,
             allow_export,
             members,
+            sso,
         ] = Value::decode(payload)?.fields()?;
         if version.uint()? != 1 {
             return Err(Error::Version);
@@ -165,6 +210,10 @@ impl OrgState {
                 _ => return Err(Error::Encoding),
             },
             members,
+            sso: match sso {
+                Value::Null => None,
+                value => Some(OrgSso::decode(value)?),
+            },
         };
         if state.is_valid() {
             Ok(state)
@@ -186,6 +235,7 @@ impl OrgState {
             && self.members.is_sorted_by(|a, b| a.user_id < b.user_id)
             && fingerprints.len() == self.members.len() + 1
             && self.owners().next().is_some()
+            && self.sso.as_ref().is_none_or(OrgSso::is_valid)
     }
 
     pub fn role_of(&self, fingerprint: &Hash) -> Option<OrgRole> {

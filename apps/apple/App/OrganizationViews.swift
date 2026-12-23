@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 extension Organization: Identifiable {
@@ -29,6 +30,7 @@ struct OrganizationSettingsView: View {
     @State private var isJoining = false
     @State private var opened: Organization?
     @State private var message: String?
+    @Environment(\.webAuthenticationSession) private var browser
 
     var body: some View {
         Form {
@@ -51,8 +53,14 @@ struct OrganizationSettingsView: View {
     private func row(for organization: Organization) -> some View {
         LabeledContent {
             if organization.isAvailable, organization.role != nil {
+                if organization.loginRequired {
+                    Button("Log In…") { logIn(to: organization) }
+                        .accessibilityLabel("Log in to \(organization.name)")
+                        .buttonsInRow()
+                }
                 Button("Manage…") { opened = organization }
                     .accessibilityLabel("Manage \(organization.name)")
+                    .buttonsInRow()
             } else {
                 Button("Remove") { forget(organization.id) }
                     .accessibilityLabel("Remove \(organization.name)")
@@ -61,6 +69,8 @@ struct OrganizationSettingsView: View {
             Text(organization.name)
             if !organization.isAvailable {
                 Text("You are no longer a member")
+            } else if organization.loginRequired {
+                Text("Log in to sync its vaults")
             } else if let role = organization.role {
                 Text(role.title)
             } else {
@@ -76,6 +86,17 @@ struct OrganizationSettingsView: View {
         } label: {
             Text(organization.name)
             Text("An admin has to accept you")
+        }
+    }
+
+    private func logIn(to organization: Organization) {
+        message = nil
+        Task {
+            do {
+                try await model.logIn(to: organization, in: browser)
+            } catch {
+                message = error.userMessage
+            }
         }
     }
 
@@ -136,6 +157,8 @@ struct OrganizationView: View {
     @State private var isRenaming = false
     @State private var isDeleting = false
     @State private var isLeaving = false
+    @State private var isEditingProvider = false
+    @State private var isEditingPeople = false
     @State private var removed: OrganizationMember?
     @State private var newOwner: OrganizationMember?
     @State private var opened: OrganizationVault?
@@ -174,6 +197,12 @@ struct OrganizationView: View {
         .task { await loadVaults() }
         .sheet(isPresented: $isInviting) { InviteView(organizationId: id) }
         .sheet(isPresented: $isRenaming) { OrganizationNameView(organization: organization) }
+        .sheet(isPresented: $isEditingProvider) {
+            if let organization { IdentityProviderView(organization: organization) }
+        }
+        .sheet(isPresented: $isEditingPeople) {
+            if let organization { ProvisioningView(organization: organization) }
+        }
         .sheet(isPresented: $isDeleting, onDismiss: closeIfGone) {
             if let organization { DeleteOrganizationView(organization: organization) }
         }
@@ -227,7 +256,7 @@ struct OrganizationView: View {
     private func requests(_ organization: Organization) -> some View {
         Section {
             ForEach(organization.requests, id: \.invitationId) { request in
-                LabeledContent(request.email) {
+                LabeledContent {
                     Button("Decline") {
                         run { [id] in try $0.cancelInvitation(id: id, invitationId: request.invitationId) }
                     }
@@ -236,6 +265,14 @@ struct OrganizationView: View {
                         run { [id] in try $0.acceptRequest(id: id, invitationId: request.invitationId) }
                     }
                     .accessibilityLabel("Accept \(request.email)")
+                    .disabled(organization.identityProvider != nil && request.login == nil)
+                } label: {
+                    Text(request.email)
+                    if let login = request.login {
+                        Text("Logged in as \(login)")
+                    } else if organization.identityProvider != nil {
+                        Text("Login could not be verified")
+                    }
                 }
                 .buttonsInRow()
             }
@@ -261,7 +298,7 @@ struct OrganizationView: View {
     }
 
     private func row(for member: OrganizationMember, in organization: Organization) -> some View {
-        LabeledContent(member.name) {
+        LabeledContent {
             if organization.isOwner, !member.isSelf {
                 Picker("Role", selection: Binding { member.role } set: { change(member, to: $0) }) {
                     ForEach([OrganizationRole.member, .admin, .owner], id: \.self) { Text($0.title).tag($0) }
@@ -277,6 +314,9 @@ struct OrganizationView: View {
                     .buttonStyle(.borderless)
                     .help("Remove from this organization")
             }
+        } label: {
+            Text(member.name)
+            if member.isDeactivated { Text("Deactivated by the identity provider") }
         }
     }
 
@@ -295,6 +335,12 @@ struct OrganizationView: View {
                 }
             }
             Button("Invite Person…") { isInviting = true }
+            if !organization.expected.isEmpty {
+                LabeledContent("Not Joined Yet") {
+                    Text(organization.expected.formatted())
+                        .textSelection(.enabled)
+                }
+            }
         }
     }
 
@@ -332,6 +378,18 @@ struct OrganizationView: View {
         } footer: {
             Text("This is a setting of the app. Members can still copy what they can see.")
                 .foregroundStyle(.secondary)
+        }
+        Section {
+            LabeledContent("Single Sign-On") {
+                Button(organization.identityProvider == nil ? "Set Up…" : "Edit…") { isEditingProvider = true }
+                    .accessibilityLabel("Set up single sign-on")
+            }
+            if organization.identityProvider != nil {
+                LabeledContent("List of People") {
+                    Button(organization.hasProvisioning ? "Edit…" : "Set Up…") { isEditingPeople = true }
+                        .accessibilityLabel("Set up the list of people")
+                }
+            }
         }
         Section {
             Button("Rename Organization…") { isRenaming = true }
@@ -495,19 +553,32 @@ struct JoinOrganizationView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var preview: OrganizationPreview?
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var message: String?
     @State private var isWorking = false
 
     var body: some View {
         if let preview {
-            ActionForm(title: "Join Organization", action: "Ask to Join") {
+            ActionForm(
+                title: "Join Organization",
+                action: preview.identityProvider == nil ? "Ask to Join" : "Log In and Ask to Join"
+            ) {
                 let link = link
-                try await model.perform { try $0.joinOrganization(link: link) }
+                var token: String?
+                if preview.identityProvider != nil {
+                    token = try await model.token(in: browser) { try $0.startInvitationLogin(link: link) }
+                    if token == nil { throw CancellationError() }
+                }
+                let proof = token
+                try await model.perform { try $0.joinOrganization(link: link, token: proof) }
                 model.sync()
             } content: {
                 Section {
                     LabeledContent("Organization", value: preview.name)
                     LabeledContent("Members", value: preview.memberCount.formatted())
+                    if let provider = preview.identityProvider {
+                        LabeledContent("Login", value: URL(string: provider.issuer)?.host() ?? provider.issuer)
+                    }
                 } footer: {
                     Text("The admin who sent you the link sees your email address and has to accept you.")
                         .foregroundStyle(.secondary)

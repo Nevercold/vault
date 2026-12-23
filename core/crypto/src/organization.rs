@@ -150,6 +150,20 @@ impl OrgRecovery {
     }
 }
 
+/// Goes into the token of an identity provider, so that the token proves whom
+/// the keys of an account belong to. In hexadecimal digits.
+pub fn login_nonce(org_id: &Hash, user_id: &Id, fingerprint: &Hash) -> String {
+    let subject = Value::Array(vec![
+        Value::Text("vault/v1/org-login".into()),
+        Value::Bytes(org_id.to_vec()),
+        Value::Bytes(user_id.to_vec()),
+        Value::Bytes(fingerprint.to_vec()),
+    ]);
+    use sha2::Digest;
+    let hash: Hash = Sha256::digest(subject.encode()).into();
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// What an invited person sends to prove that they have the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JoinRequest {

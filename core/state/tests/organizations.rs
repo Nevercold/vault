@@ -1,4 +1,4 @@
-//! Test cases from section 8 of `spec/organizations.md`.
+//! Test cases from section 9 of `spec/organizations.md`.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
@@ -84,6 +84,7 @@ impl Fixture {
             recovery_key: vec![1; 1216],
             owners_vault: owners_vault.vault_id(),
             allow_export: true,
+            sso: None,
             members: vec![
                 person(OWNER, OrgRole::Owner),
                 person(SECOND_OWNER, OrgRole::Owner),
@@ -153,12 +154,20 @@ fn admins_cannot_change_roles_or_settings() {
     let recovery = next(&f.first, |s| s.recovery_key = vec![2; 1216]);
     let vault = next(&f.first, |s| s.owners_vault = [1; 32]);
     let export = next(&f.first, |s| s.allow_export = false);
+    let sso = next(&f.first, |s| {
+        s.sso = Some(OrgSso {
+            issuer: "https://id.example.org".into(),
+            client_id: "vault".into(),
+            hours: 24,
+        });
+    });
     let without_owner = remove(&f.first, SECOND_OWNER);
     for state in [
         promoted,
         demoted,
         renamed,
         recovery,
+        sso,
         vault,
         export,
         without_owner,

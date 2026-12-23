@@ -67,6 +67,8 @@ calls! {
     CreateInvitation => Empty, "organization/invitations/create";
     DeleteInvitation => Empty, "organization/invitations/delete";
     JoinOrganization => Empty, "organization/join";
+    LogInToOrganization => Empty, "organization/login";
+    SetProvisioning => Provisioning, "organization/provisioning";
     OpenPairing => Empty, "pairing/open";
     SendPairing => Empty, "pairing/send";
     ReceivePairing => PairingMessage, "pairing/receive";
@@ -107,6 +109,10 @@ pub enum ErrorCode {
     TooManyRequests,
     /// The owner of the vault has no space left.
     StorageFull,
+    /// The organization wants a login at its identity provider.
+    LoginRequired,
+    /// The server does not work with this identity provider.
+    UnknownProvider,
     Internal,
 }
 
@@ -522,6 +528,20 @@ pub struct Organization {
     pub users: Vec<User>,
     /// Invitations created by the user.
     pub invitations: Vec<OrgInvitation>,
+    /// Whether the user has to log in at the identity provider before they can
+    /// access the vaults.
+    #[serde(default)]
+    pub login_required: bool,
+    /// For admins, members that the identity provider has deactivated.
+    #[serde(default)]
+    pub deactivated: Vec<Id>,
+    /// For admins, names of people from the identity provider who are not
+    /// members yet.
+    #[serde(default)]
+    pub expected: Vec<String>,
+    /// Whether the identity provider can send a list of people.
+    #[serde(default)]
+    pub provisioning: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -536,6 +556,9 @@ pub struct OrgInvitation {
 pub struct JoinRequest {
     pub user: User,
     pub code: Hash,
+    /// From the identity provider. Admins verify it themselves.
+    #[serde(default)]
+    pub id_token: Option<String>,
 }
 
 /// Creates an organization with its first vaults. Owners also use this to put
@@ -608,6 +631,28 @@ pub struct JoinOrganization {
     pub org_id: Hash,
     pub invitation_id: Id,
     pub code: Hash,
+    #[serde(default)]
+    pub id_token: Option<String>,
+}
+
+/// Shows that the user has logged in at the identity provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogInToOrganization {
+    pub org_id: Hash,
+    pub id_token: String,
+}
+
+/// Creates a token with which the identity provider can send a list of people,
+/// or removes the token and the list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetProvisioning {
+    pub org_id: Hash,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provisioning {
+    pub token: Option<Hash>,
 }
 
 // Setting up a device from another one

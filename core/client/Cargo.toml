@@ -19,12 +19,15 @@ url = "2.5"
 vault-crypto = { path = "../crypto" }
 vault-model = { path = "../model" }
 vault-protocol = { path = "../protocol" }
+vault-sso = { path = "../sso" }
 vault-state = { path = "../state" }
 zeroize = "1.9"
 zxcvbn = { version = "3.1", default-features = false }
 
 [dev-dependencies]
 age = { version = "0.13", default-features = false }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["alloc", "aws-lc-sys"] }
+base64 = "0.23"
 tempfile = "3"
 tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
 vault-server = { path = "../../server" }

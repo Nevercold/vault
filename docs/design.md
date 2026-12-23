@@ -147,7 +147,7 @@ Using the recovery key runs the same rotation, and also replaces the Secret Key 
 The app offers two levels. In both, the device is removed from the account state, its sessions end, the Secret Key and `account_key` are replaced, and the user's own vaults are re-encrypted. For shared vaults, the user rotates the key if they manage the vault. Otherwise the managers are asked to.
 
 - Lost while locked: the remaining devices receive a signed package with the new `account_key` and Secret Key. Each device asks for the master password once and recreates its own local wrap.
-- Compromised: the attacker may have the identity key and could sign such packages. There are no packages. The user gets a new identity key and new vaults with the same items, all devices are set up again, contacts verify the new fingerprint, and organizations issue a new certificate. The app reminds the user to change the stored passwords as well.
+- Compromised: the attacker may have the identity key and could sign such packages. There are no packages. The user gets a new identity key and new vaults with the same items, all devices are set up again, contacts verify the new fingerprint, and admins of organizations accept the new key. The app reminds the user to change the stored passwords as well.
 
 ## Sharing
 
@@ -183,7 +183,7 @@ If all owners are lost, the root key is gone. The app recommends at least two ow
 
 ### Single sign-on
 
-An identity provider proves who someone is. It cannot supply the `account_key`. Organizations choose one of three modes:
+An identity provider proves who someone is. It cannot supply the `account_key`. Three modes are planned. Only the default exists so far:
 
 | Mode | How it works | Trade-off |
 | --- | --- | --- |
@@ -195,7 +195,7 @@ In the trusted-device mode, each device has its own device password with the sam
 
 To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it signs a state with the new member. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
 
-SCIM only creates pending memberships. An optional confirmation service, off by default, can issue plain member certificates after checking the SSO binding. It never receives vault keys and runs on a different host than the server. Wrapping vault keys is always done by an admin's client.
+SCIM can end access and tells admins who is missing. It cannot make anyone a member. Planned is an optional confirmation service, off by default, that can accept plain members after checking the SSO binding. It never receives vault keys and runs on a different host than the server. Wrapping vault keys is always done by an admin's client.
 
 ## Emergency access
 

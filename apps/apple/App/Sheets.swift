@@ -43,6 +43,8 @@ struct ActionForm<Content: View>: View {
             do {
                 try await perform()
                 dismiss()
+            } catch is CancellationError {
+                // The user can try again.
             } catch {
                 message = error.userMessage
             }

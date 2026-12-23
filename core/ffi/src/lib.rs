@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 pub use error::VaultError;
 pub use item::{Field, FieldValue, UrlRule, VaultItem};
 pub use organization::{
-    JoinRequest, Organization, OrganizationInvitation, OrganizationMember, OrganizationPreview,
-    OrganizationRole, OrganizationVault, PendingOrganization,
+    IdentityProvider, JoinRequest, Organization, OrganizationInvitation, OrganizationLogin,
+    OrganizationMember, OrganizationPreview, OrganizationRole, OrganizationVault,
+    PendingOrganization,
 };
 use vault_client::{Client, Hash, Id, Kit, Person, QuickKey, RecoveryKey, SecretKey};
 use vault_model::Totp;

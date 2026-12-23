@@ -40,6 +40,15 @@ pub enum VaultError {
     InvalidLink,
     #[error("the invitation is for an account on another server")]
     OtherServer,
+    /// The user has to log in at the identity provider of the organization.
+    #[error("a login is required")]
+    LoginRequired,
+    #[error("this person has not logged in at the identity provider")]
+    MissingLogin,
+    #[error("the server does not work with this identity provider")]
+    UnknownProvider,
+    #[error("{0}")]
+    LoginFailed(String),
     #[error("not permitted")]
     NotPermitted,
     #[error("the identity of this person has not been verified")]
@@ -70,6 +79,8 @@ impl From<Error> for VaultError {
             Error::NotFound => VaultError::NotFound,
             Error::InvalidLink => VaultError::InvalidLink,
             Error::OtherServer => VaultError::OtherServer,
+            Error::MissingLogin => VaultError::MissingLogin,
+            Error::Sso(error) => VaultError::LoginFailed(error.to_string()),
             Error::NotPermitted | Error::HomeVault => VaultError::NotPermitted,
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,
@@ -90,6 +101,8 @@ impl From<Error> for VaultError {
                 ErrorCode::Taken => VaultError::EmailTaken,
                 ErrorCode::RegistrationClosed => VaultError::RegistrationClosed,
                 ErrorCode::TooManyRequests => VaultError::TooManyRequests,
+                ErrorCode::LoginRequired => VaultError::LoginRequired,
+                ErrorCode::UnknownProvider => VaultError::UnknownProvider,
                 ErrorCode::StorageFull => VaultError::StorageFull,
                 ErrorCode::NotFound => VaultError::NotFound,
                 ErrorCode::Forbidden => VaultError::NotPermitted,

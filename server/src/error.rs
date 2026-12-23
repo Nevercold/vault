@@ -55,6 +55,7 @@ impl IntoResponse for Error {
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::Taken | ErrorCode::Conflict => StatusCode::CONFLICT,
             ErrorCode::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::LoginRequired | ErrorCode::UnknownProvider => StatusCode::FORBIDDEN,
             ErrorCode::StorageFull => StatusCode::INSUFFICIENT_STORAGE,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };

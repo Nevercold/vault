@@ -30,6 +30,8 @@ pub struct Client {
     pub(crate) state: State,
     pub(crate) vaults: BTreeMap<Hash, LocalVault>,
     pub(crate) organizations: BTreeMap<Hash, Org>,
+    /// What the server has for vaults that could not be synced or opened.
+    pub(crate) unsynced: BTreeMap<Hash, Hash>,
     pub(crate) clock: ClockSource,
 }
 
@@ -141,6 +143,7 @@ impl Client {
             clock: ClockSource::new(profile.device_id.0),
             vaults: BTreeMap::new(),
             organizations: BTreeMap::new(),
+            unsynced: BTreeMap::new(),
             store,
             transport,
             profile,

@@ -1,6 +1,6 @@
 # Organizations
 
-Status: draft. Single sign-on and provisioning are not part of it yet.
+Status: draft.
 
 An organization is a list of people with roles, signed by a root key or by admins. It owns vaults that do not depend on a single account. The types and notation are those of the [state model](state-model.md).
 
@@ -40,6 +40,12 @@ org_state = {
   8: hash,                            ; vault_id of the owners vault
   9: 0 / 1,                           ; whether members may export items
   10: [+ org_member],                 ; sorted by user_id, no duplicates
+  11: org_sso / null,
+}
+org_sso = {
+  1: tstr,                            ; issuer
+  2: tstr,                            ; client_id
+  3: 1..720,                          ; hours that a login lasts
 }
 org_member = {
   1: id,                              ; user_id
@@ -153,7 +159,41 @@ Members who have replaced their identity need a new invitation. The admin then r
 
 The link authenticates both sides: the organization through the hash, and the new member through the secret. Whoever sees the link before it is used can take the place of the invited person, so admins see the email address of the account before they confirm.
 
-## 8. Required test cases
+## 8. Single sign-on
+
+An identity provider proves who someone is. It cannot decrypt anything, so members keep their master password and Secret Key. It does two things:
+
+- Admins see who is behind a request to join, without trusting the server.
+- The server only gives the vaults of the organization to members with a recent login.
+
+Field 11 of the state names an OpenID provider and the client ID of the app there. Because it is signed by the root key, the server cannot send members to another login page.
+
+The app uses the authorization code flow with PKCE as a public client, with the redirect address `digital.wltr.vault:/login`. The client ID MUST NOT have any other redirect address. The nonce binds the token to the keys of the account:
+
+```
+nonce = hex(SHA-256(CBOR(["vault/v1/org-login", org_id, user_id, fingerprint])))
+```
+
+Whoever checks an ID token gets the keys of the provider themselves, over TLS from the address in the state. They check the signature, `iss`, `aud`, `azp`, `nonce` and `iat`. The algorithm has to fit the key. Supported are RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA.
+
+1. Joining: the new member adds an ID token to their request. The admin's client accepts it for 8 days and shows the email address or user name in it, but no address with `email_verified` set to false. Without a valid token it refuses to add the member.
+2. Syncing: members send an ID token that is at most 10 minutes old. The server then gives them access for the hours in the state. The first login of a member decides which subject belongs to them, and a subject belongs to one member only.
+
+Owners need no login. Otherwise a broken or hostile provider could lock everyone out. Without a login, members can still read what is on their device.
+
+The operator of a server lists the providers it works with. This keeps users from making the server connect to any address.
+
+### Provisioning
+
+Owners can create a token for the provider, which then manages a list of people with [SCIM 2.0](https://www.rfc-editor.org/rfc/rfc7644) at `/scim/v2/Users`. The server compares `userName` with the email address and the user name of the last login, and `externalId` with the subject.
+
+- Active people who are not members are shown to admins. Only an admin can add them, because that needs a signature.
+- Deactivated members lose access to the server right away, except owners. Admins see this and remove them, which replaces the keys. Until then they still have the old keys, but get no data.
+- `DELETE` deactivates. Groups, passwords and other attributes are ignored.
+
+The token of the provider cannot give anyone access. It can only take it away.
+
+## 9. Required test cases
 
 The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
 

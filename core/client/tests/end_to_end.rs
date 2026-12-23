@@ -2,13 +2,16 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+mod identity_provider;
+
 use std::path::{Path, PathBuf};
 
+use identity_provider::IdentityProvider;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
     Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
-    Kit, NewLogin, OrgRole, OrganizationInfo, RegistrationMode, Role, SecretKey,
+    Kit, NewLogin, OrgRole, OrgSso, OrganizationInfo, RegistrationMode, Role, SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -23,19 +26,25 @@ struct Server {
     runtime: Option<Runtime>,
     app: std::sync::Arc<App>,
     url: String,
+    issuers: Vec<String>,
 }
 
 impl Server {
     fn new(registration: RegistrationMode) -> Server {
+        Self::with_issuers(registration, Vec::new())
+    }
+
+    fn with_issuers(registration: RegistrationMode, issuers: Vec<String>) -> Server {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("vault.db");
-        let (runtime, app, url) = Self::run(&database, registration, "127.0.0.1:0");
+        let (runtime, app, url) = Self::run(&database, registration, "127.0.0.1:0", &issuers);
         Server {
             directory,
             database,
             runtime: Some(runtime),
             app,
             url,
+            issuers,
         }
     }
 
@@ -43,11 +52,13 @@ impl Server {
         database: &Path,
         registration: RegistrationMode,
         address: &str,
+        issuers: &[String],
     ) -> (Runtime, std::sync::Arc<App>, String) {
         let config = Config {
             registration,
             behind_proxy: false,
             storage_limit: STORAGE_LIMIT,
+            sso_issuers: issuers.to_vec(),
         };
         let app = App::new(Database::open(database).unwrap(), config).unwrap();
         let runtime = Runtime::new().unwrap();
@@ -82,7 +93,12 @@ impl Server {
         let address = self.url.strip_prefix("http://").unwrap().to_owned();
         // The old listener may need a moment to go away.
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let (runtime, app, _) = Self::run(&self.database, RegistrationMode::Open, &address);
+        let (runtime, app, _) = Self::run(
+            &self.database,
+            RegistrationMode::Open,
+            &address,
+            &self.issuers,
+        );
         self.runtime = Some(runtime);
         self.app = app;
     }
@@ -269,7 +285,7 @@ fn servers_cannot_show_old_states_to_a_new_device() {
     server.runtime.take().unwrap().shutdown_background();
     std::thread::sleep(std::time::Duration::from_millis(200));
     let address = server.url.strip_prefix("http://").unwrap();
-    let (runtime, app, _) = Server::run(&old, RegistrationMode::Open, address);
+    let (runtime, app, _) = Server::run(&old, RegistrationMode::Open, address, &[]);
     server.runtime = Some(runtime);
     server.app = app;
 
@@ -1261,7 +1277,7 @@ fn own_id(client: &Client) -> Id {
 fn admit(owner: &mut Client, guest: &mut Client, role: OrgRole) {
     let id = organization(owner).id;
     let link = owner.invite(&id, "someone").unwrap();
-    assert_eq!(guest.join_organization(&link).unwrap(), id);
+    assert_eq!(guest.join_organization(&link, None).unwrap(), id);
     sync(owner);
     let request = organization(owner).requests.remove(0);
     assert_eq!(request.email, guest.email());
@@ -1373,15 +1389,15 @@ fn invitations_work_for_one_person() {
         Err(Error::OtherServer)
     ));
 
-    ben.join_organization(&link).unwrap();
+    ben.join_organization(&link, None).unwrap();
     assert_eq!(ben.pending_organizations()[0].name, "Example");
-    assert!(cleo.join_organization(&link).is_err());
+    assert!(cleo.join_organization(&link, None).is_err());
     sync(&mut owner);
     let request = organization(&owner).requests.remove(0);
     assert_eq!(request.fingerprint, ben.fingerprint());
     owner.accept_request(&id, &request.invitation_id).unwrap();
     assert!(organization(&owner).requests.is_empty());
-    assert!(cleo.join_organization(&link).is_err());
+    assert!(cleo.join_organization(&link, None).is_err());
 
     // Other devices of the user join as well.
     sync(&mut ben);
@@ -1392,7 +1408,7 @@ fn invitations_work_for_one_person() {
     let link = owner.invite(&id, "Cleo").unwrap();
     let open = organization(&owner).invitations.remove(0);
     owner.cancel_invitation(&id, &open.invitation_id).unwrap();
-    assert!(cleo.join_organization(&link).is_err());
+    assert!(cleo.join_organization(&link, None).is_err());
 }
 
 #[test]
@@ -1531,7 +1547,7 @@ fn a_new_identity_needs_a_new_invitation() {
     member.sync().unwrap();
     assert_eq!(organization(&member).role, None);
     let link = admin.invite(&id, "again").unwrap();
-    member.join_organization(&link).unwrap();
+    member.join_organization(&link, None).unwrap();
     sync(&mut admin);
     let request = organization(&admin).requests.remove(0);
     admin.accept_request(&id, &request.invitation_id).unwrap();
@@ -1542,4 +1558,215 @@ fn a_new_identity_needs_a_new_invitation() {
     sync(&mut admin);
     assert_eq!(text(&admin, &vault, &login, "title"), "Switch");
     sync(&mut owner);
+}
+
+// Identity providers
+
+fn log_in(client: &mut Client, provider: &IdentityProvider, id: &Hash) -> Result<(), Error> {
+    let login = client.start_organization_login(id)?;
+    let token = login.finish(&provider.browse(login.url()))?;
+    client.log_in_to_organization(id, token)
+}
+
+/// Whether the server keeps the client waiting for changes.
+fn is_up_to_date(client: &Client) -> bool {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let watcher = client.watcher();
+    std::thread::spawn(move || sender.send(watcher.wait()));
+    let limit = std::time::Duration::from_secs(1);
+    receiver.recv_timeout(limit).is_err()
+}
+
+fn sso(provider: &IdentityProvider) -> OrgSso {
+    OrgSso {
+        issuer: provider.issuer.clone(),
+        client_id: "vault".into(),
+        hours: 1,
+    }
+}
+
+#[test]
+fn members_log_in_at_their_identity_provider() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    let login = add_login(&mut admin, &vault, "Router", "x");
+    admin
+        .share_organization_vault(&vault, &own_id(&member), Role::Write)
+        .unwrap();
+    sync(&mut member);
+
+    assert!(admin.set_sso(&id, Some(sso(&provider))).is_err());
+    let other = IdentityProvider::start();
+    assert!(matches!(
+        owner.set_sso(&id, Some(sso(&other))),
+        Err(Error::Refused(ErrorCode::UnknownProvider))
+    ));
+    owner.set_sso(&id, Some(sso(&provider))).unwrap();
+    // Owners are never locked out.
+    assert!(!organization(&owner).login_required);
+    owner.take_over_vault(&id, &vault).unwrap();
+    set(&mut owner, &vault, &login, "password", "y");
+    sync(&mut owner);
+
+    // The others keep what they have, but get nothing new.
+    sync(&mut member);
+    assert!(organization(&member).login_required);
+    assert!(member.vaults().iter().all(|v| v.available));
+    assert_eq!(text(&member, &vault, &login, "password"), "x");
+    set(&mut member, &vault, &login, "title", "New title");
+    member.sync().unwrap();
+    // They do not ask the server again and again.
+    assert!(is_up_to_date(&member));
+
+    provider.set_user("1", "cleo@example.org");
+    log_in(&mut member, &provider, &id).unwrap();
+    sync(&mut member);
+    assert!(!organization(&member).login_required);
+    assert_eq!(text(&member, &vault, &login, "password"), "y");
+    sync(&mut owner);
+    assert_eq!(text(&owner, &vault, &login, "title"), "New title");
+
+    // One person cannot stand for two members.
+    sync(&mut admin);
+    assert!(admin.invite(&id, "someone").is_err());
+    assert!(log_in(&mut admin, &provider, &id).is_err());
+    provider.set_user("2", "ben@example.org");
+    log_in(&mut admin, &provider, &id).unwrap();
+    admin.invite(&id, "someone").unwrap();
+    // Tokens name the account they are for.
+    let started = member.start_organization_login(&id).unwrap();
+    let callback = provider.browse(started.url());
+    assert!(
+        started
+            .finish(&callback.replace("state=", "state=x"))
+            .is_err()
+    );
+    let token = started.finish(&callback).unwrap();
+    assert!(admin.log_in_to_organization(&id, token).is_err());
+
+    owner.set_sso(&id, None).unwrap();
+    sync(&mut member);
+    assert!(!organization(&member).login_required);
+}
+
+#[test]
+fn admins_see_who_wants_to_join() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let (mut owner, _) = register(&server, "ada@example.org");
+    let (mut member, _) = register(&server, "private-address@example.com");
+    let id = owner.create_organization("Example").unwrap();
+    owner.set_sso(&id, Some(sso(&provider))).unwrap();
+    let link = owner.invite(&id, "Cleo").unwrap();
+    let preview = member.preview_invitation(&link).unwrap();
+    assert_eq!(preview.sso, Some(sso(&provider)));
+    assert!(member.join_organization(&link, None).is_err());
+
+    // The server cannot check this. The admin does.
+    member
+        .join_organization(&link, Some("invalid".into()))
+        .unwrap();
+    sync(&mut owner);
+    let request = organization(&owner).requests.remove(0);
+    assert_eq!(request.login, None);
+    assert!(matches!(
+        owner.accept_request(&id, &request.invitation_id),
+        Err(Error::MissingLogin)
+    ));
+
+    provider.set_user("1", "cleo@example.org");
+    let login = member.start_invitation_login(&link).unwrap();
+    let token = login.finish(&provider.browse(login.url())).unwrap();
+    member.join_organization(&link, Some(token)).unwrap();
+    sync(&mut owner);
+    let request = organization(&owner).requests.remove(0);
+    assert_eq!(request.login.as_deref(), Some("cleo@example.org"));
+    owner.accept_request(&id, &request.invitation_id).unwrap();
+    sync(&mut member);
+    assert!(organization(&member).login_required);
+    log_in(&mut member, &provider, &id).unwrap();
+    assert!(!organization(&member).login_required);
+}
+
+#[test]
+fn identity_providers_can_end_access() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    admin
+        .share_organization_vault(&vault, &own_id(&member), Role::Write)
+        .unwrap();
+    owner.set_sso(&id, Some(sso(&provider))).unwrap();
+    provider.set_user("1", "cleo@example.org");
+    sync(&mut member);
+    log_in(&mut member, &provider, &id).unwrap();
+    sync(&mut member);
+
+    assert!(admin.set_provisioning(&id, true).is_err());
+    let token = owner.set_provisioning(&id, true).unwrap().unwrap();
+    let scim = |method: &str, path: &str, body: &str| {
+        identity_provider::send(
+            &server.url,
+            method,
+            &format!("/scim/v2/{path}"),
+            &token,
+            body,
+        )
+    };
+    let (status, created) = scim("POST", "Users", r#"{"userName": "Cleo@example.org"}"#);
+    assert_eq!((status, created["active"].as_bool()), (201, Some(true)));
+    assert_eq!(
+        scim("POST", "Users", r#"{"userName": "cleo@example.org"}"#).0,
+        409
+    );
+    assert_eq!(
+        scim("POST", "Users", r#"{"userName": "dan@example.org"}"#).0,
+        201
+    );
+    let found = scim(
+        "GET",
+        "Users?filter=userName%20eq%20%22CLEO@example.org%22",
+        "",
+    )
+    .1;
+    assert_eq!(found["totalResults"], 1);
+    assert_eq!(found["Resources"][0]["id"], created["id"]);
+    assert_eq!(scim("GET", "Users", "").1["totalResults"], 2);
+    assert_eq!(scim("GET", "Users?filter=title%20eq%20%22x%22", "").0, 400);
+    let wrong = identity_provider::send(&server.url, "GET", "/scim/v2/Users", "wrong", "");
+    assert_eq!(wrong.0, 401);
+    sync(&mut owner);
+    assert_eq!(organization(&owner).expected, ["dan@example.org"]);
+
+    let path = format!("Users/{}", created["id"].as_str().unwrap());
+    let change = r#"{"Operations": [{"op": "Replace", "path": "active", "value": "False"}]}"#;
+    let (status, changed) = scim("PATCH", &path, change);
+    assert_eq!((status, changed["active"].as_bool()), (200, Some(false)));
+    member.sync().unwrap();
+    assert!(!organization(&member).available);
+    assert!(log_in(&mut member, &provider, &id).is_err());
+    sync(&mut owner);
+    let members = organization(&owner).members;
+    let ended = members.iter().find(|m| m.deactivated).unwrap();
+    assert_eq!(ended.user_id, own_id(&member));
+
+    // Back again, and gone for good.
+    let change = r#"{"Operations": [{"op": "replace", "value": {"active": true}}]}"#;
+    assert_eq!(scim("PATCH", &path, change).0, 200);
+    sync(&mut member);
+    assert!(organization(&member).available);
+    assert_eq!(scim("DELETE", &path, "").0, 204);
+    member.sync().unwrap();
+    assert!(!organization(&member).available);
+    let user = own_id(&member);
+    owner.remove_organization_member(&id, &user).unwrap();
+
+    assert_eq!(owner.set_provisioning(&id, false).unwrap(), None);
+    assert_eq!(scim("GET", "Users", "").0, 401);
+    assert!(organization(&owner).expected.is_empty());
 }

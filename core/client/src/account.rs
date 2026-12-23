@@ -295,6 +295,7 @@ impl Client {
             },
             vaults: BTreeMap::from([(home_id, home)]),
             organizations: BTreeMap::new(),
+            unsynced: BTreeMap::new(),
             clock: ClockSource::new(device_id),
         };
         client.describe_vault(&home_id, HOME, true)?;
@@ -395,6 +396,7 @@ impl Client {
             },
             vaults: BTreeMap::new(),
             organizations: BTreeMap::new(),
+            unsynced: BTreeMap::new(),
             clock: ClockSource::new(device_id),
         };
         let mut next = client.next_state();

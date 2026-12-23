@@ -9,11 +9,12 @@ use vault_state::{Hash, Id, Kind, OrgGenesis, OrgRole, OrgState, Organization, S
 
 use crate::accounts::{Session, decode_all, fingerprint, read_user};
 use crate::app::{ensure, now};
-use crate::{Error, vaults};
+use crate::{Error, logins, provisioning, vaults};
 
 const INVITATION_LIFETIME: i64 = 7 * 24 * 60 * 60;
 /// Open invitations of one admin.
 const MAX_INVITATIONS: i64 = 200;
+const MAX_TOKEN: usize = 32 << 10;
 
 /// Loads what was verified when it was stored.
 pub(crate) fn load(tx: &Transaction, org_id: &Hash) -> Result<Organization, Error> {
@@ -48,7 +49,8 @@ fn states(tx: &Transaction, org_id: &Hash, known: u64) -> Result<Vec<api::Bytes>
 pub(crate) fn role(tx: &Transaction, org_id: &Hash, user_id: &Id) -> Result<OrgRole, Error> {
     let role: Option<i64> = tx
         .query_row(
-            "SELECT role FROM org_members WHERE org_id = ?1 AND user_id = ?2",
+            "SELECT role FROM org_access
+             WHERE org_id = ?1 AND user_id = ?2 AND NOT deactivated",
             params![org_id, user_id],
             |row| row.get(0),
         )
@@ -58,8 +60,17 @@ pub(crate) fn role(tx: &Transaction, org_id: &Hash, user_id: &Id) -> Result<OrgR
     Ok(OrgRole::from_uint(role as u64)?)
 }
 
-fn require(tx: &Transaction, org_id: &Hash, user_id: &Id, minimum: OrgRole) -> Result<(), Error> {
-    ensure(role(tx, org_id, user_id)? >= minimum, ErrorCode::Forbidden)
+pub(crate) fn require(
+    tx: &Transaction,
+    org_id: &Hash,
+    user_id: &Id,
+    minimum: OrgRole,
+) -> Result<(), Error> {
+    ensure(role(tx, org_id, user_id)? >= minimum, ErrorCode::Forbidden)?;
+    ensure(
+        !logins::is_required(tx, org_id, user_id)?,
+        ErrorCode::LoginRequired,
+    )
 }
 
 /// Stores the states after `known` and the members of the newest one.
@@ -93,6 +104,15 @@ fn store(
                 params![current.org_id, member.user_id, member.role as i64],
             )?;
         }
+        tx.execute(
+            "UPDATE orgs SET sso_issuer = ?2 WHERE id = ?1",
+            params![current.org_id, current.sso.as_ref().map(|sso| &sso.issuer)],
+        )?;
+        tx.execute(
+            "DELETE FROM org_logins WHERE org_id = ?1 AND user_id NOT IN
+                (SELECT user_id FROM org_members WHERE org_id = ?1)",
+            [current.org_id],
+        )?;
         // It was made for a state that is not the newest one anymore.
         tx.execute(
             "DELETE FROM org_proposals WHERE org_id = ?1",
@@ -121,6 +141,7 @@ fn store_approvals(tx: &Transaction, org_id: &Hash, approvals: &[api::Bytes]) ->
 
 pub(crate) fn create(
     tx: &Transaction,
+    issuers: &[String],
     user_id: &Id,
     request: api::CreateOrganization,
 ) -> Result<api::Empty, Error> {
@@ -143,6 +164,7 @@ pub(crate) fn create(
         &decode_all(&request.approvals)?,
         Some(&newest),
     )?;
+    logins::check_issuer(issuers, organization.current().sso.as_ref())?;
     let member = organization.current().member(user_id);
     ensure(
         member.is_some_and(|m| m.role == OrgRole::Owner),
@@ -163,6 +185,7 @@ pub(crate) fn create(
 /// depends on who signed it.
 pub(crate) fn update(
     tx: &Transaction,
+    issuers: &[String],
     user_id: &Id,
     request: api::UpdateOrganization,
 ) -> Result<api::Empty, Error> {
@@ -170,6 +193,12 @@ pub(crate) fn update(
     let role = role(tx, &org_id, user_id)?;
     let mut organization = load(tx, &org_id)?;
     let known = organization.current().number;
+    let known_sso = organization.current().sso.clone();
+    // Members can only leave, which needs no login.
+    ensure(
+        role != OrgRole::Admin || !logins::is_required(tx, &org_id, user_id)?,
+        ErrorCode::LoginRequired,
+    )?;
     let states = decode_all(&request.states)?;
     let approvals = decode_all(&request.approvals)?;
     let mut result = organization.advance(&states, &approvals, None);
@@ -193,6 +222,12 @@ pub(crate) fn update(
     if let Some(last) = last {
         let last = OrgState::decode(last?.0)?;
         ensure(&last == organization.current(), ErrorCode::Conflict)?;
+    }
+    let sso = &organization.current().sso;
+    if *sso != known_sso {
+        logins::check_issuer(issuers, sso.as_ref())?;
+        // Subjects are only unique for one provider.
+        tx.execute("DELETE FROM org_logins WHERE org_id = ?1", [org_id])?;
     }
     store(
         tx,
@@ -267,6 +302,18 @@ pub(crate) fn get(
         proposal,
         users,
         invitations: invitations(tx, &org_id, user_id)?,
+        login_required: logins::is_required(tx, &org_id, user_id)?,
+        deactivated: if role >= OrgRole::Admin {
+            logins::deactivated(tx, &org_id)?
+        } else {
+            Vec::new()
+        },
+        expected: if role >= OrgRole::Admin {
+            provisioning::expected(tx, &org_id)?
+        } else {
+            Vec::new()
+        },
+        provisioning: provisioning::is_enabled(tx, &org_id)?,
     })
 }
 
@@ -277,7 +324,8 @@ fn invitations(
     user_id: &Id,
 ) -> Result<Vec<api::OrgInvitation>, Error> {
     let mut query = tx.prepare(
-        "SELECT users.id, email, key_bundle, org_invites.id, expires_at, code
+        "SELECT users.id, email, key_bundle, org_invites.id, expires_at, code,
+                id_token
          FROM org_invites LEFT JOIN users ON users.id = requested_by
          WHERE org_id = ?1 AND created_by = ?2 AND expires_at > ?3 ORDER BY org_invites.id",
     )?;
@@ -288,6 +336,7 @@ fn invitations(
             Some(_) => Some(api::JoinRequest {
                 user: read_user(row)?,
                 code: row.get::<_, Hash>(5)?.into(),
+                id_token: row.get(6)?,
             }),
         };
         Ok(api::OrgInvitation {
@@ -300,8 +349,9 @@ fn invitations(
 }
 
 pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Organizations, Error> {
-    let mut query =
-        tx.prepare("SELECT org_id FROM org_members WHERE user_id = ?1 ORDER BY org_id")?;
+    let mut query = tx.prepare(
+        "SELECT org_id FROM org_access WHERE user_id = ?1 AND NOT deactivated ORDER BY org_id",
+    )?;
     let ids: Vec<Hash> = query
         .query_map([user_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
@@ -399,8 +449,13 @@ pub(crate) fn join(
     request: api::JoinOrganization,
 ) -> Result<api::Empty, Error> {
     let org_id = request.org_id.0;
+    let token = &request.id_token;
+    ensure(
+        token.as_ref().is_none_or(|t| t.len() <= MAX_TOKEN),
+        ErrorCode::Invalid,
+    )?;
     let found = tx.execute(
-        "UPDATE org_invites SET requested_by = ?3, code = ?4
+        "UPDATE org_invites SET requested_by = ?3, code = ?4, id_token = ?6
          WHERE org_id = ?1 AND id = ?2 AND expires_at > ?5
             AND (requested_by IS NULL OR requested_by = ?3)",
         params![
@@ -408,7 +463,8 @@ pub(crate) fn join(
             request.invitation_id.0,
             user_id,
             request.code.0,
-            now()
+            now(),
+            token
         ],
     )?;
     ensure(found == 1, ErrorCode::NotFound)?;

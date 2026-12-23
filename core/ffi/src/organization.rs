@@ -1,6 +1,8 @@
 //! Organizations and their vaults.
 
-use vault_client::{Client, OrgRole};
+use std::sync::Arc;
+
+use vault_client::{Client, OrgLogin, OrgRole, OrgSso};
 
 use crate::{Result, Role, Session, from_hex, to_hex};
 
@@ -31,6 +33,52 @@ impl From<OrganizationRole> for OrgRole {
     }
 }
 
+/// Where the members of an organization log in.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IdentityProvider {
+    /// Address of an OpenID provider.
+    pub issuer: String,
+    pub client_id: String,
+    /// How long a login lasts.
+    pub hours: u64,
+}
+
+impl From<OrgSso> for IdentityProvider {
+    fn from(sso: OrgSso) -> Self {
+        IdentityProvider {
+            issuer: sso.issuer,
+            client_id: sso.client_id,
+            hours: sso.hours,
+        }
+    }
+}
+
+impl From<IdentityProvider> for OrgSso {
+    fn from(provider: IdentityProvider) -> Self {
+        OrgSso {
+            issuer: provider.issuer,
+            client_id: provider.client_id,
+            hours: provider.hours,
+        }
+    }
+}
+
+/// A login that is open in the browser.
+#[derive(uniffi::Object)]
+pub struct OrganizationLogin(OrgLogin);
+
+#[uniffi::export]
+impl OrganizationLogin {
+    pub fn url(&self) -> String {
+        self.0.url().to_owned()
+    }
+
+    /// Takes the address that the browser was sent to and returns a token.
+    pub fn finish(&self, callback: &str) -> Result<String> {
+        Ok(self.0.finish(callback)?)
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Organization {
     pub id: String,
@@ -46,6 +94,12 @@ pub struct Organization {
     pub requests: Vec<JoinRequest>,
     /// Those that nobody has used yet.
     pub invitations: Vec<OrganizationInvitation>,
+    pub identity_provider: Option<IdentityProvider>,
+    /// Whether this user has to log in there before the vaults can be synced.
+    pub login_required: bool,
+    /// Names of people who are not members yet, from the identity provider.
+    pub expected: Vec<String>,
+    pub has_provisioning: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -55,12 +109,16 @@ pub struct OrganizationMember {
     pub email: String,
     pub role: OrganizationRole,
     pub is_self: bool,
+    /// Whether the identity provider has ended the access of this person.
+    pub is_deactivated: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct JoinRequest {
     pub invitation_id: String,
     pub email: String,
+    /// Verified name from the identity provider.
+    pub login: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -81,6 +139,7 @@ pub struct PendingOrganization {
 pub struct OrganizationPreview {
     pub name: String,
     pub member_count: u64,
+    pub identity_provider: Option<IdentityProvider>,
 }
 
 /// A vault as the owners of its organization see it.
@@ -106,6 +165,7 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
                 email: member.email.or(own_email).unwrap_or_default(),
                 role: member.role.into(),
                 is_self,
+                is_deactivated: member.deactivated,
             }
         });
         let requests = organization.requests.into_iter();
@@ -121,6 +181,7 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
                 .map(|request| JoinRequest {
                     invitation_id: to_hex(&request.invitation_id),
                     email: request.email,
+                    login: request.login,
                 })
                 .collect(),
             invitations: invitations
@@ -130,6 +191,10 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
                     expires_at: invitation.expires_at,
                 })
                 .collect(),
+            identity_provider: organization.sso.map(IdentityProvider::from),
+            login_required: organization.login_required,
+            expected: organization.expected,
+            has_provisioning: organization.provisioning,
         }
     };
     client.organizations().into_iter().map(convert).collect()
@@ -222,13 +287,50 @@ impl Session {
         Ok(OrganizationPreview {
             name: preview.name,
             member_count: preview.members as u64,
+            identity_provider: preview.sso.map(IdentityProvider::from),
         })
     }
 
-    /// Asks the person who has sent the link to accept this user.
-    pub fn join_organization(&self, link: &str) -> Result<()> {
-        self.update(|client| client.join_organization(link))?;
+    /// Asks the person who has sent the link to accept this user. `token` is
+    /// from [`Self::start_invitation_login`], if there is an identity provider.
+    pub fn join_organization(&self, link: &str, token: Option<String>) -> Result<()> {
+        self.update(|client| client.join_organization(link, token))?;
         Ok(())
+    }
+
+    /// The app opens the address of the login in a browser.
+    pub fn start_invitation_login(&self, link: &str) -> Result<Arc<OrganizationLogin>> {
+        let login = self.client().start_invitation_login(link)?;
+        Ok(Arc::new(OrganizationLogin(login)))
+    }
+
+    pub fn start_organization_login(&self, id: &str) -> Result<Arc<OrganizationLogin>> {
+        let login = self.client().start_organization_login(&from_hex(id)?)?;
+        Ok(Arc::new(OrganizationLogin(login)))
+    }
+
+    /// `token` is from [`Self::start_organization_login`].
+    pub fn log_in_to_organization(&self, id: &str, token: String) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.log_in_to_organization(&id, token))
+    }
+
+    /// Everyone except owners has to log in there. Members keep their master
+    /// passwords.
+    pub fn set_identity_provider(
+        &self,
+        id: &str,
+        provider: Option<IdentityProvider>,
+    ) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.set_sso(&id, provider.map(OrgSso::from)))
+    }
+
+    /// Returns a new token with which the identity provider can send a list of
+    /// people, or removes the list.
+    pub fn set_provisioning(&self, id: &str, enabled: bool) -> Result<Option<String>> {
+        let id = from_hex(id)?;
+        self.update(|client| client.set_provisioning(&id, enabled))
     }
 
     pub fn create_organization_vault(&self, id: &str, name: &str) -> Result<String> {

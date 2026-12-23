@@ -143,6 +143,45 @@ const MIGRATIONS: &[&str] = &[
         data BLOB NOT NULL
     ) STRICT;
 ",
+    "
+    ALTER TABLE orgs ADD COLUMN sso_issuer TEXT;
+    ALTER TABLE orgs ADD COLUMN provisioning_token BLOB;
+    ALTER TABLE org_invites ADD COLUMN id_token TEXT;
+    CREATE UNIQUE INDEX orgs_by_token ON orgs (provisioning_token);
+    CREATE TABLE org_logins (
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        user_id BLOB NOT NULL,
+        subject TEXT NOT NULL,
+        email TEXT,
+        user_name TEXT,
+        valid_until INTEGER NOT NULL,
+        PRIMARY KEY (org_id, user_id),
+        UNIQUE (org_id, subject)
+    ) STRICT;
+    CREATE TABLE org_people (
+        id BLOB PRIMARY KEY,
+        org_id BLOB NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
+        user_name TEXT NOT NULL,
+        external_id TEXT,
+        active INTEGER NOT NULL,
+        UNIQUE (org_id, user_name)
+    ) STRICT;
+    -- Owners always have access. Otherwise a broken identity provider could
+    -- lock everyone out.
+    CREATE VIEW org_access AS
+        SELECT org_id, user_id, role,
+            role < 2 AND EXISTS (
+                SELECT 1 FROM org_logins l JOIN org_people p ON p.org_id = l.org_id
+                WHERE l.org_id = m.org_id AND l.user_id = m.user_id AND NOT p.active
+                    AND (p.user_name IN (l.email, l.user_name) OR p.external_id = l.subject)
+            ) AS deactivated,
+            role < 2 AND sso_issuer IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM org_logins l
+                WHERE l.org_id = m.org_id AND l.user_id = m.user_id
+                    AND l.valid_until > unixepoch()
+            ) AS login_required
+        FROM org_members m JOIN orgs ON orgs.id = org_id;
+",
 ];
 
 pub struct Database(pub(crate) Connection);

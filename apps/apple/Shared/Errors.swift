@@ -39,6 +39,14 @@ extension Error {
             String(localized: "This link is not complete. Copy the whole invitation link.")
         case .OtherServer:
             String(localized: "This invitation is for an account on another server.")
+        case .LoginRequired:
+            String(localized: "Log in to the organization first. You find this in the settings.")
+        case .MissingLogin:
+            String(localized: "This person has not logged in at the identity provider.")
+        case .UnknownProvider:
+            String(localized: "The person who runs the server has to allow this identity provider first.")
+        case .LoginFailed(let message):
+            String(localized: "The login did not work: \(message)")
         case .NotPermitted:
             String(localized: "Your role doesn’t allow this change.")
         case .UnverifiedContact:

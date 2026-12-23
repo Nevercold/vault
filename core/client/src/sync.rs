@@ -94,12 +94,8 @@ impl Client {
 
     pub(crate) fn sync_vaults(&mut self) -> Result<Report, Error> {
         let mut report = Report::default();
-        let offered: Vec<Hash> = self
-            .call(&api::ListVaults {})?
-            .vaults
-            .iter()
-            .map(|head| head.vault_id.0)
-            .collect();
+        let heads = self.call(&api::ListVaults {})?.vaults;
+        let offered: Vec<Hash> = heads.iter().map(|head| head.vault_id.0).collect();
         let new: Vec<Hash> = offered
             .iter()
             .filter(|id| !self.vaults.contains_key(*id))
@@ -179,6 +175,18 @@ impl Client {
                 report.problems.push((vault_id, error));
             }
         }
+        self.unsynced = heads
+            .into_iter()
+            .map(|head| (head.vault_id.0, head.manifest.0))
+            .filter(|(id, _)| {
+                let has_problem = report.problems.iter().any(|(problem, _)| problem == id);
+                !self.is_deleted(id) && (has_problem || !self.vaults.contains_key(id))
+            })
+            .collect();
+        // The organization already says so.
+        report
+            .problems
+            .retain(|(_, e)| !matches!(e, Error::Refused(api::ErrorCode::LoginRequired)));
         self.observe_items();
         self.save()?;
         Ok(report)
@@ -495,10 +503,13 @@ impl Client {
                 vaults: self
                     .vaults
                     .values()
-                    .filter(|v| v.available)
-                    .map(|v| api::Head {
-                        vault_id: (*v.id()).into(),
-                        manifest: (*v.state.head()).into(),
+                    .filter(|v| v.available && !self.unsynced.contains_key(v.id()))
+                    .map(|v| (v.id(), v.state.head()))
+                    // Otherwise the server would always have changes.
+                    .chain(&self.unsynced)
+                    .map(|(id, head)| api::Head {
+                        vault_id: (*id).into(),
+                        manifest: (*head).into(),
                     })
                     .collect(),
                 state_number: self.chain.current().number,

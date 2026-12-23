@@ -80,6 +80,18 @@ pub(crate) struct OrgData {
     pub proposal: Option<Bytes>,
     pub version: Option<Hash>,
     pub available: bool,
+    #[serde(default)]
+    pub login_required: bool,
+    #[serde(default)]
+    pub deactivated: Vec<Id>,
+    #[serde(default)]
+    pub expected: Vec<String>,
+    #[serde(default)]
+    pub provisioning: bool,
+    /// Names of the people behind requests, by invitation, as verified with the
+    /// identity provider.
+    #[serde(default)]
+    pub logins: BTreeMap<Id, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

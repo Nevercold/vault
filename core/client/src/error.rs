@@ -35,6 +35,8 @@ pub enum Error {
     InvalidLink,
     #[error("the invitation is for an account on another server")]
     OtherServer,
+    #[error("this person has not logged in at the identity provider")]
+    MissingLogin,
     #[error("the identity of this person has not been verified")]
     UnverifiedContact,
     #[error("the identity of this person has changed")]
@@ -56,6 +58,8 @@ pub enum Error {
     Busy,
     #[error(transparent)]
     Crypto(vault_crypto::Error),
+    #[error(transparent)]
+    Sso(#[from] vault_sso::Error),
     #[error(transparent)]
     State(#[from] vault_state::Error),
     #[error(transparent)]

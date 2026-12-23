@@ -146,7 +146,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "7 Tagen"
+            "value" : "7 Tage"
           }
         }
       }
@@ -186,7 +186,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "30 Tagen"
+            "value" : "30 Tage"
           }
         }
       }
@@ -5191,6 +5191,316 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tresore von Organisationen, die das nicht erlauben, sind nicht enthalten."
+          }
+        }
+      }
+    },
+    "Single Sign-On" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Single Sign-On"
+          }
+        }
+      }
+    },
+    "Members Log In at an Identity Provider" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder melden sich bei einem Identitätsanbieter an"
+          }
+        }
+      }
+    },
+    "Members need a login to sync the vaults of the organization. They keep their own master password. Owners don’t need a login, so that a broken provider can’t lock everyone out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder müssen sich anmelden, um die Tresore der Organisation zu synchronisieren. Ihr eigenes Master-Passwort behalten sie. Eigentümer brauchen keine Anmeldung, damit ein gestörter Anbieter nicht alle aussperren kann."
+          }
+        }
+      }
+    },
+    "Issuer" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aussteller"
+          }
+        }
+      }
+    },
+    "Client ID" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client-ID"
+          }
+        }
+      }
+    },
+    "New Login After" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Anmeldung nach"
+          }
+        }
+      }
+    },
+    "8 Hours" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "8 Stunden"
+          }
+        }
+      }
+    },
+    "Create a public client with PKCE for this app at your provider. Its only redirect address is %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege bei deinem Anbieter einen öffentlichen Client mit PKCE für diese App an. Seine einzige Weiterleitungsadresse ist %@."
+          }
+        }
+      }
+    },
+    "Token" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token"
+          }
+        }
+      }
+    },
+    "Copy Token" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token kopieren"
+          }
+        }
+      }
+    },
+    "Create Token" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token erstellen"
+          }
+        }
+      }
+    },
+    "Your identity provider can use SCIM to report who joins and leaves. Members it deactivates lose access right away. A new token replaces the previous one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Identitätsanbieter kann über SCIM melden, wer dazukommt und wer geht. Mitglieder, die er deaktiviert, verlieren sofort den Zugriff. Ein neuer Token ersetzt den bisherigen."
+          }
+        }
+      }
+    },
+    "Enter the address and the token at your identity provider. The token is not shown again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trage Adresse und Token bei deinem Identitätsanbieter ein. Der Token wird nicht noch einmal angezeigt."
+          }
+        }
+      }
+    },
+    "Turn Off" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausschalten"
+          }
+        }
+      }
+    },
+    "List of People" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personenliste"
+          }
+        }
+      }
+    },
+    "Log In…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmelden …"
+          }
+        }
+      }
+    },
+    "Log in to %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei %@ anmelden"
+          }
+        }
+      }
+    },
+    "Log in to sync its vaults" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich an, um ihre Tresore zu synchronisieren"
+          }
+        }
+      }
+    },
+    "Log in to “%@” to sync its vaults" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich bei „%@“ an, um ihre Tresore zu synchronisieren"
+          }
+        }
+      }
+    },
+    "Logged in as %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angemeldet als %@"
+          }
+        }
+      }
+    },
+    "Login could not be verified" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmeldung konnte nicht geprüft werden"
+          }
+        }
+      }
+    },
+    "Deactivated by the identity provider" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vom Identitätsanbieter deaktiviert"
+          }
+        }
+      }
+    },
+    "Not Joined Yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht dabei"
+          }
+        }
+      }
+    },
+    "Set Up…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einrichten …"
+          }
+        }
+      }
+    },
+    "Set up single sign-on" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Single Sign-On einrichten"
+          }
+        }
+      }
+    },
+    "Set up the list of people" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personenliste einrichten"
+          }
+        }
+      }
+    },
+    "Log In and Ask to Join" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmelden und Beitritt anfragen"
+          }
+        }
+      }
+    },
+    "Log in to the organization first. You find this in the settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Melde dich zuerst bei der Organisation an. Du findest das in den Einstellungen."
+          }
+        }
+      }
+    },
+    "This person has not logged in at the identity provider." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Person hat sich nicht beim Identitätsanbieter angemeldet."
+          }
+        }
+      }
+    },
+    "The person who runs the server has to allow this identity provider first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wer den Server betreibt, muss diesen Identitätsanbieter erst erlauben."
+          }
+        }
+      }
+    },
+    "The login did not work: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldung hat nicht geklappt: %@"
           }
         }
       }

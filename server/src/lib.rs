@@ -8,8 +8,10 @@ mod emergency;
 mod error;
 mod http;
 mod limits;
+mod logins;
 mod organizations;
 mod pairings;
+mod provisioning;
 mod storage;
 mod vaults;
 

@@ -3781,6 +3781,8 @@ name = "vault-client"
 version = "0.0.0"
 dependencies = [
  "age",
+ "aws-lc-rs",
+ "base64",
  "psl",
  "rustls",
  "serde",
@@ -3794,6 +3796,7 @@ dependencies = [
  "vault-model",
  "vault-protocol",
  "vault-server",
+ "vault-sso",
  "vault-state",
  "zeroize",
  "zxcvbn",
@@ -3814,6 +3817,7 @@ dependencies = [
  "opaque-ke",
  "p256",
  "rand_core 0.6.4",
+ "serde_json",
  "sha2 0.10.9",
  "sha2 0.11.3",
  "thiserror 2.0.24",
@@ -3889,6 +3893,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
@@ -3898,7 +3903,22 @@ dependencies = [
  "tracing-subscriber",
  "vault-crypto",
  "vault-protocol",
+ "vault-sso",
  "vault-state",
+]
+
+[[package]]
+name = "vault-sso"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "ureq",
+ "url",
 ]
 
 [[package]]

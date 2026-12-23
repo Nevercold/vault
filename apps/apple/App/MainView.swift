@@ -135,6 +135,7 @@ private struct Notices: View {
         VStack(spacing: 0) {
             EmergencyNotice()
             JoinNotice()
+            LoginNotice()
             ChangedContactNotice()
             SyncStatus()
         }
@@ -320,6 +321,21 @@ private struct JoinNotice: View {
             SettingsNotice(
                 text: "\(request.email) wants to join “\(organization.name)”",
                 symbol: "person.badge.plus",
+                target: .organizations
+            )
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct LoginNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let organization = model.snapshot.organizations.first(where: \.loginRequired) {
+            SettingsNotice(
+                text: "Log in to “\(organization.name)” to sync its vaults",
+                symbol: "person.crop.circle.badge.exclamationmark",
                 target: .organizations
             )
             .foregroundStyle(.secondary)
