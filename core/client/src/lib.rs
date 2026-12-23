@@ -6,6 +6,7 @@
 mod account;
 mod client;
 mod error;
+mod generate;
 mod kit;
 mod sharing;
 mod store;
@@ -15,6 +16,7 @@ mod vault;
 
 pub use client::{Client, ItemWriter, VaultInfo};
 pub use error::Error;
+pub use generate::{generate_passphrase, generate_password};
 pub use kit::{Kit, check_password};
 pub use sharing::{Contact, Person};
 pub use sync::{Invitation, Report, Watcher};

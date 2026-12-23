@@ -9,6 +9,11 @@ use crate::{Error, RecoveryKey, SecretKey};
 /// Crockford's base32 alphabet.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/// The English BIP-39 list with 2048 words.
+pub fn word_list() -> &'static [&'static str; 2048] {
+    bip39::Language::English.word_list()
+}
+
 fn checksum(key: &SecretKey) -> [u8; 4] {
     let digest: [u8; 32] = Sha256::new()
         .chain_update(b"vault/v1/secret-key\0")

@@ -17,3 +17,4 @@ pub use identity::{Identity, KeyBundle};
 pub use keys::{AccountKey, Kek, RecoveryKey, SecretKey, VaultKey, random};
 pub use password::{Level, PasswordInput};
 pub use share::Share;
+pub use text::word_list;

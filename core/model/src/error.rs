@@ -14,6 +14,8 @@ pub enum Error {
     PasskeyExists,
     #[error("content does not match its hash")]
     HashMismatch,
+    #[error("invalid settings for one-time codes")]
+    InvalidTotp,
     #[error(transparent)]
     State(#[from] vault_state::Error),
     #[error(transparent)]

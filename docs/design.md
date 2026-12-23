@@ -262,7 +262,7 @@ Backups are tested in three ways:
 
 After a restore the server is older than its clients. Clients cannot tell this apart from a rollback attack, so they never accept the older state. They upload their newer signed state. Password and recovery logins stay blocked for an account until one of its devices has reconciled it or the admin has released it.
 
-Users can export everything in CXF format inside a container encrypted with a separate export password. Plain CSV export shows a warning first.
+Users can export everything into a file encrypted with a separate password. It is a regular age file containing JSON in the format of Bitwarden, so other tools can open it. CXF will follow for direct transfers between apps. An export without encryption shows a warning first.
 
 ## Further reading
 

@@ -142,8 +142,11 @@ impl Client {
         SecretKey::from_bytes(self.profile.secret_key.0)
     }
 
-    /// Removes the account from this device. Unpublished changes are lost.
-    pub fn remove_from_device(self) -> Result<(), Error> {
+    /// Removes the account from this device. Changes that were not synced are
+    /// lost. The client must not be used afterwards.
+    pub fn clear(&mut self) -> Result<(), Error> {
+        self.vaults.clear();
+        self.profile.local_wrap = Default::default();
         self.store.clear()
     }
 

@@ -1,0 +1,24 @@
+services:
+  vault:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Only for the reverse proxy on this machine.
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - data:/data
+      # Copy these to another machine.
+      - backups:/backups
+    environment:
+      VAULT_REGISTRATION: invite
+      VAULT_BEHIND_PROXY: "true"
+      # Public key from `age-keygen -pq`. Keep the private key somewhere else.
+      VAULT_BACKUP_RECIPIENT: ${VAULT_BACKUP_RECIPIENT:?}
+
+volumes:
+  data:
+  backups:

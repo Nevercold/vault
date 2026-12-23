@@ -1,0 +1,753 @@
+mod prompt;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use prompt::Prompt;
+use vault_client::{
+    Client, Error, ErrorCode, Hash, Id, Item, Kit, RecoveryKey, Report, Role, SecretKey, Value,
+    VaultInfo,
+};
+use vault_exchange::{Draft, UrlRule};
+use vault_model::Totp;
+use zeroize::Zeroizing;
+
+type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
+
+#[derive(Parser)]
+#[command(
+    name = "vault",
+    version,
+    about = "Password manager for the command line"
+)]
+struct Arguments {
+    /// Directory for the encrypted local copy.
+    #[arg(long, env = "VAULT_DIR")]
+    dir: Option<PathBuf>,
+    /// Read passwords and answers from standard input, one per line.
+    #[arg(long)]
+    stdin: bool,
+    /// Do not contact the server.
+    #[arg(long)]
+    offline: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Account {
+    #[arg(long)]
+    server: String,
+    #[arg(long)]
+    email: String,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create an account.
+    Register {
+        #[command(flatten)]
+        account: Account,
+        #[arg(long)]
+        invite: Option<String>,
+    },
+    /// Use an existing account on this device.
+    SignIn(Account),
+    /// Get back into an account with the recovery key.
+    Recover(Account),
+    /// Exchange changes with the server.
+    Sync,
+    /// Show the account, its vaults and devices.
+    Status,
+    /// List items.
+    List {
+        /// Only items that contain this text in the title, user name or URL.
+        search: Option<String>,
+        #[arg(long)]
+        vault: Option<String>,
+    },
+    /// Show an item. Secrets are hidden unless a field is selected.
+    Show {
+        item: String,
+        /// Print only this field.
+        #[arg(long)]
+        field: Option<String>,
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Print the current one-time code.
+    Code { item: String },
+    /// Add a login.
+    Add {
+        title: String,
+        #[arg(long)]
+        username: Option<String>,
+        #[arg(long)]
+        url: Vec<String>,
+        /// Generate a password instead of asking for one.
+        #[arg(long)]
+        generate: bool,
+        #[arg(long)]
+        vault: Option<String>,
+    },
+    /// Change a field. Asks for the value.
+    Set { item: String, field: String },
+    /// Delete an item. It can be restored for 30 days.
+    Delete { item: String },
+    /// Restore a deleted item.
+    Restore { item: String },
+    /// Generate a password or passphrase.
+    Generate {
+        #[arg(long, default_value_t = 20)]
+        length: usize,
+        #[arg(long)]
+        no_symbols: bool,
+        /// Generate a passphrase with this many words.
+        #[arg(long)]
+        words: Option<usize>,
+    },
+    /// Import a Bitwarden export, a CSV file or an export of this program.
+    Import {
+        file: PathBuf,
+        #[arg(long)]
+        vault: Option<String>,
+    },
+    /// Export all items into a file.
+    Export {
+        file: PathBuf,
+        /// Do not encrypt the file.
+        #[arg(long)]
+        plain: bool,
+    },
+    /// Manage vaults.
+    #[command(subcommand)]
+    Vault(VaultCommand),
+    /// Verify people you want to share vaults with.
+    #[command(subcommand)]
+    Contact(ContactCommand),
+    /// Change the master password.
+    Password,
+    /// Remove a lost device and replace all keys.
+    RemoveDevice { id: String },
+    /// Delete the local copy.
+    Forget,
+}
+
+#[derive(Subcommand)]
+enum VaultCommand {
+    Create {
+        name: String,
+    },
+    Rename {
+        vault: String,
+        name: String,
+    },
+    /// Delete a vault for everyone.
+    Delete {
+        vault: String,
+    },
+    /// Share a vault, or change the role of a member.
+    Share {
+        vault: String,
+        email: String,
+        #[arg(long, default_value = "read")]
+        role: RoleArgument,
+    },
+    /// Remove a member and replace the key of the vault.
+    Unshare {
+        vault: String,
+        email: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ContactCommand {
+    /// Compare the fingerprint with the person before you confirm.
+    Add {
+        email: String,
+    },
+    List,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RoleArgument {
+    Read,
+    Write,
+    Manage,
+}
+
+impl From<RoleArgument> for Role {
+    fn from(role: RoleArgument) -> Self {
+        match role {
+            RoleArgument::Read => Role::Read,
+            RoleArgument::Write => Role::Write,
+            RoleArgument::Manage => Role::Manage,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    match run(Arguments::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Groups of four digits are easier to compare.
+fn fingerprint(hash: &Hash) -> String {
+    let groups: Vec<String> = hash.chunks(2).map(hex).collect();
+    groups.join(" ")
+}
+
+fn directory(given: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(directory) = given {
+        return Ok(directory);
+    }
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"));
+    let base = data.or(home).ok_or("set VAULT_DIR")?;
+    Ok(base.join("vault"))
+}
+
+/// Shows new keys and waits until the user has saved them.
+fn save_kit(prompt: &Prompt, kit: &Kit, account: &Account, new_secret_key: bool) -> Result<()> {
+    println!("Server:       {}", account.server);
+    println!("Email:        {}", account.email);
+    if new_secret_key {
+        println!("Secret Key:   {}", *kit.secret_key.to_text());
+    }
+    println!("Recovery key: {}\n", *kit.recovery_key.to_words()?);
+    println!("You need the Secret Key and your password to sign in on another device.");
+    println!("The recovery key gives access on its own. Keep it offline in a safe place.");
+    prompt.confirm("Have you saved both?")
+}
+
+fn run(arguments: Arguments) -> Result<()> {
+    let prompt = Prompt {
+        from_stdin: arguments.stdin,
+    };
+    let directory = directory(arguments.dir)?;
+    match arguments.command {
+        Command::Generate {
+            length,
+            no_symbols,
+            words,
+        } => {
+            let password = match words {
+                Some(words) => vault_client::generate_passphrase(words)?,
+                None => vault_client::generate_password(length, !no_symbols)?,
+            };
+            println!("{}", *password);
+            Ok(())
+        }
+        Command::Register { account, invite } => {
+            let password = prompt.new_secret("New master password")?;
+            vault_client::check_password(&password, &account.email)?;
+            let kit = Kit::generate()?;
+            save_kit(&prompt, &kit, &account, true)?;
+            Client::register(
+                &directory,
+                &account.server,
+                &account.email,
+                &password,
+                &kit,
+                invite.as_deref(),
+            )?;
+            println!("The account is ready.");
+            Ok(())
+        }
+        Command::SignIn(account) => {
+            let secret_key = SecretKey::from_text(&prompt.secret("Secret Key")?)?;
+            let password = prompt.secret("Master password")?;
+            Client::sign_in(
+                &directory,
+                &account.server,
+                &account.email,
+                &password,
+                &secret_key,
+            )?;
+            println!("Signed in.");
+            Ok(())
+        }
+        Command::Recover(account) => {
+            let recovery_key = RecoveryKey::from_words(&prompt.secret("Recovery key")?)?;
+            let password = prompt.new_secret("New master password")?;
+            vault_client::check_password(&password, &account.email)?;
+            let kit = Kit::generate()?;
+            save_kit(&prompt, &kit, &account, true)?;
+            Client::recover(
+                &directory,
+                &account.server,
+                &account.email,
+                &recovery_key,
+                &password,
+                &kit,
+            )?;
+            println!("The account is yours again. Your old keys no longer work.");
+            Ok(())
+        }
+        command => {
+            if !Client::exists(&directory)? {
+                return Err(Error::NoAccount.into());
+            }
+            let password = prompt.secret("Master password")?;
+            let client = Client::unlock(&directory, &password)?;
+            let mut session = Session {
+                client,
+                password,
+                prompt,
+                offline: arguments.offline,
+            };
+            session.run(command)
+        }
+    }
+}
+
+struct Session {
+    client: Client,
+    password: Zeroizing<String>,
+    prompt: Prompt,
+    offline: bool,
+}
+
+impl Session {
+    fn run(&mut self, command: Command) -> Result<()> {
+        // Work on the newest state, but do not depend on the server.
+        if !matches!(command, Command::Forget | Command::Sync) {
+            self.sync(false)?;
+        }
+        match command {
+            Command::Sync => return self.sync(true),
+            Command::Status => return self.status(),
+            Command::List { search, vault } => return self.list(search, vault),
+            Command::Show {
+                item,
+                field,
+                reveal,
+            } => return self.show(&item, field.as_deref(), reveal),
+            Command::Code { item } => return self.code(&item),
+            Command::Export { file, plain } => return self.export(&file, plain),
+            Command::Forget => {
+                self.prompt
+                    .confirm("Delete the local copy, including changes not synced yet?")?;
+                return Ok(self.client.clear()?);
+            }
+            Command::Add {
+                title,
+                username,
+                url,
+                generate,
+                vault,
+            } => {
+                let mut draft = Draft::new("login", &title);
+                draft.text("username", &username.unwrap_or_default());
+                for url in url {
+                    draft.url(&url, UrlRule::ExactHost)?;
+                }
+                let password = if generate {
+                    vault_client::generate_password(20, true)?
+                } else {
+                    self.prompt.secret("Password for the item")?
+                };
+                draft.text("password", &password);
+                let vault = self.vault(vault.as_deref())?;
+                self.create(&vault, &draft)?;
+            }
+            Command::Set { item, field } => {
+                let (vault, id) = self.find(&item)?;
+                let value = self.prompt.secret("New value")?;
+                self.client.edit_item(&vault, &id, |item| {
+                    if value.is_empty() {
+                        item.remove(&field)
+                    } else {
+                        item.set_text(&field, &value)
+                    }
+                })?;
+            }
+            Command::Delete { item } => {
+                let (vault, id) = self.find(&item)?;
+                self.client.delete_item(&vault, &id)?;
+            }
+            Command::Restore { item } => {
+                let (vault, id) = self.find_deleted(&item)?;
+                self.client.restore_item(&vault, &id)?;
+            }
+            Command::Import { file, vault } => self.import(&file, vault.as_deref())?,
+            Command::Vault(command) => self.vault_command(command)?,
+            Command::Contact(command) => self.contact_command(command)?,
+            Command::Password => {
+                let new = self.prompt.new_secret("New master password")?;
+                vault_client::check_password(&new, self.client.email())?;
+                let kit = Kit {
+                    secret_key: self.client.secret_key(),
+                    recovery_key: Kit::generate()?.recovery_key,
+                };
+                save_kit(&self.prompt, &kit, &self.account(), false)?;
+                self.client.change_password(&self.password, &new, &kit)?;
+                println!("Changed. Your other devices need the new password.");
+            }
+            Command::RemoveDevice { id } => {
+                let devices: Vec<Id> = self
+                    .client
+                    .devices()
+                    .iter()
+                    .filter(|(device, own)| !own && hex(device).starts_with(&id))
+                    .map(|(device, _)| *device)
+                    .collect();
+                let [device] = devices.as_slice() else {
+                    return Err("no single device matches".into());
+                };
+                let kit = Kit::generate()?;
+                save_kit(&self.prompt, &kit, &self.account(), true)?;
+                self.client
+                    .remove_devices(&[*device], &self.password, &kit)?;
+                println!("Removed. Your other devices need the new Secret Key.");
+            }
+            Command::Register { .. }
+            | Command::SignIn(_)
+            | Command::Recover(_)
+            | Command::Generate { .. } => {}
+        }
+        self.sync(false)
+    }
+
+    fn account(&self) -> Account {
+        Account {
+            server: self.client.server().to_owned(),
+            email: self.client.email().to_owned(),
+        }
+    }
+
+    /// Without `required`, an unreachable server is not an error.
+    fn sync(&mut self, required: bool) -> Result<()> {
+        if self.offline {
+            return Ok(());
+        }
+        let mut result = self.client.sync();
+        if matches!(
+            result,
+            Err(Error::Refused(
+                ErrorCode::Unauthorized | ErrorCode::FreshLoginRequired
+            ))
+        ) {
+            result = self
+                .client
+                .reconnect(&self.password, None)
+                .and_then(|()| self.client.sync());
+        }
+        match result {
+            Ok(report) => {
+                self.print_report(&report);
+                Ok(())
+            }
+            Err(Error::Network(error)) if !required => {
+                eprintln!("The server cannot be reached, changes stay on this device ({error})");
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn print_report(&self, report: &Report) {
+        for invitation in &report.invitations {
+            eprintln!(
+                "Someone shares a vault with you. Add its owner as a contact to open it. Their \
+                 fingerprint is\n  {}",
+                fingerprint(&invitation.owner)
+            );
+        }
+        for (vault, error) in &report.problems {
+            eprintln!("Vault {}: {error}", hex(vault));
+        }
+    }
+
+    fn status(&self) -> Result<()> {
+        println!("Server:      {}", self.client.server());
+        println!("Email:       {}", self.client.email());
+        println!("Fingerprint: {}", fingerprint(&self.client.fingerprint()));
+        println!("\nVaults");
+        for vault in self.client.vaults() {
+            let mut notes = Vec::new();
+            if vault.home {
+                notes.push("private".to_owned());
+            }
+            if vault.members.members.len() > 1 {
+                notes.push(format!("{} members", vault.members.members.len()));
+            }
+            if !vault.available {
+                notes.push("no longer on the server".to_owned());
+            }
+            if vault.has_changes {
+                notes.push("has unsynced changes".to_owned());
+            }
+            println!("  {}  {}", vault.name, notes.join(", "));
+        }
+        println!("\nDevices");
+        for (device, own) in self.client.devices() {
+            println!("  {}{}", hex(&device), if own { "  this one" } else { "" });
+        }
+        Ok(())
+    }
+
+    /// Finds a vault by its name. The default is the private one.
+    fn vault(&self, name: Option<&str>) -> Result<Hash> {
+        let Some(name) = name else {
+            return Ok(self.client.home().ok_or(Error::NotFound)?);
+        };
+        let vaults = self.client.vaults();
+        let matches: Vec<&VaultInfo> = vaults
+            .iter()
+            .filter(|v| v.name.eq_ignore_ascii_case(name) || hex(&v.id) == name)
+            .collect();
+        match matches.as_slice() {
+            [vault] => Ok(vault.id),
+            [] => Err(format!("there is no vault called {name}").into()),
+            _ => Err(format!("there are several vaults called {name}").into()),
+        }
+    }
+
+    /// Finds an item by its title or the start of its id.
+    fn find(&self, name: &str) -> Result<(Hash, Id)> {
+        let mut matches = Vec::new();
+        for vault in self.client.vaults() {
+            for (id, item) in self.client.items(&vault.id)? {
+                if is_match(name, id, item) {
+                    matches.push((vault.id, *id));
+                }
+            }
+        }
+        single(name, &matches)
+    }
+
+    fn find_deleted(&self, name: &str) -> Result<(Hash, Id)> {
+        let mut matches = Vec::new();
+        for vault in self.client.vaults() {
+            for (id, item, _) in self.client.deleted_items(&vault.id)? {
+                if is_match(name, id, item) {
+                    matches.push((vault.id, *id));
+                }
+            }
+        }
+        single(name, &matches)
+    }
+
+    fn list(&self, search: Option<String>, vault: Option<String>) -> Result<()> {
+        let search = search.unwrap_or_default().to_lowercase();
+        let only = vault.map(|name| self.vault(Some(&name))).transpose()?;
+        let mut rows = Vec::new();
+        for vault in self.client.vaults() {
+            if only.is_some_and(|id| id != vault.id) {
+                continue;
+            }
+            for (id, item) in self.client.items(&vault.id)? {
+                let title = item.text("title").unwrap_or_default().to_owned();
+                let username = item.text("username").unwrap_or_default().to_owned();
+                let urls = urls(item).join(" ");
+                let text = format!("{title} {username} {urls}").to_lowercase();
+                if text.contains(&search) {
+                    rows.push((title, username, vault.name.clone(), hex(id)));
+                }
+            }
+        }
+        rows.sort();
+        for (title, username, vault, id) in rows {
+            let id: String = id.chars().take(8).collect();
+            println!("{id}  {title}  {username}  [{vault}]");
+        }
+        Ok(())
+    }
+
+    fn show(&self, name: &str, field: Option<&str>, reveal: bool) -> Result<()> {
+        let (vault, id) = self.find(name)?;
+        let item = self.client.item(&vault, &id)?;
+        if let Some(field) = field {
+            println!("{}", item.text(field).ok_or("the item has no such field")?);
+            return Ok(());
+        }
+        for (name, value) in item.fields() {
+            let (label, text, hidden) = describe(name, value);
+            let text = if hidden && !reveal {
+                "••••••••"
+            } else {
+                &text
+            };
+            println!("{label}: {text}");
+        }
+        Ok(())
+    }
+
+    fn code(&self, name: &str) -> Result<()> {
+        let (vault, id) = self.find(name)?;
+        let item = self.client.item(&vault, &id)?;
+        let totp = Totp::parse(item.text("totp").ok_or("the item has no one-time codes")?)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let (code, remaining) = totp.code(now)?;
+        println!("{code}");
+        eprintln!("valid for {remaining} seconds");
+        Ok(())
+    }
+
+    fn create(&mut self, vault: &Hash, draft: &Draft) -> Result<()> {
+        self.client.create_item(vault, |item| {
+            draft
+                .fields
+                .iter()
+                .try_for_each(|(name, value)| item.set(name, value.clone()))
+        })?;
+        Ok(())
+    }
+
+    fn import(&mut self, file: &PathBuf, vault: Option<&str>) -> Result<()> {
+        let contents = Zeroizing::new(std::fs::read(file)?);
+        let import = match vault_exchange::import(&contents) {
+            Err(vault_exchange::Error::Encrypted) if contents.starts_with(b"age-") => {
+                let password = self.prompt.secret("Password of the file")?;
+                vault_exchange::import_encrypted(&contents, &password)?
+            }
+            other => other?,
+        };
+        let vault = self.vault(vault)?;
+        for draft in &import.drafts {
+            self.create(&vault, draft)?;
+        }
+        println!("Imported {} items.", import.drafts.len());
+        if import.skipped > 0 {
+            println!("Skipped {} unknown or empty entries.", import.skipped);
+        }
+        println!("The file still contains your passwords. Delete it if you do not need it.");
+        Ok(())
+    }
+
+    fn export(&self, file: &PathBuf, plain: bool) -> Result<()> {
+        let mut items = Vec::new();
+        for vault in self.client.vaults() {
+            items.extend(self.client.items(&vault.id)?.map(|(_, item)| item));
+        }
+        let items = items.into_iter();
+        let contents = if plain {
+            self.prompt
+                .confirm("Anyone with this file can read all your passwords. Continue?")?;
+            vault_exchange::export_plain(items)?
+        } else {
+            let password = self.prompt.new_secret("Password for the file")?;
+            Zeroizing::new(vault_exchange::export_encrypted(items, &password)?)
+        };
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        std::io::Write::write_all(&mut options.open(file)?, &contents)?;
+        Ok(())
+    }
+
+    fn vault_command(&mut self, command: VaultCommand) -> Result<()> {
+        match command {
+            VaultCommand::Create { name } => {
+                self.client.create_vault(&name)?;
+            }
+            VaultCommand::Rename { vault, name } => {
+                let vault = self.vault(Some(&vault))?;
+                self.client.rename_vault(&vault, &name)?;
+            }
+            VaultCommand::Delete { vault } => {
+                let id = self.vault(Some(&vault))?;
+                self.prompt
+                    .confirm(&format!("Delete {vault} for all its members?"))?;
+                self.client.delete_vault(&id)?;
+            }
+            VaultCommand::Share { vault, email, role } => {
+                let vault = self.vault(Some(&vault))?;
+                self.client.share_vault(&vault, &email, role.into())?;
+            }
+            VaultCommand::Unshare { vault, email } => {
+                let vault = self.vault(Some(&vault))?;
+                let contacts = self.client.contacts();
+                let contact = contacts
+                    .iter()
+                    .find(|c| c.person.email == email.trim().to_lowercase())
+                    .ok_or(Error::NotFound)?;
+                self.client.remove_member(&vault, &contact.person.user_id)?;
+                println!("Removed. Change the passwords in this vault, they may have a copy.");
+            }
+        }
+        Ok(())
+    }
+
+    fn contact_command(&mut self, command: ContactCommand) -> Result<()> {
+        match command {
+            ContactCommand::List => {
+                for contact in self.client.contacts() {
+                    let person = contact.person;
+                    println!("{}  {}", person.email, fingerprint(&person.fingerprint));
+                }
+            }
+            ContactCommand::Add { email } => {
+                let person = self.client.find_person(&email)?;
+                println!("Their fingerprint: {}", fingerprint(&person.fingerprint));
+                println!(
+                    "Yours:             {}",
+                    fingerprint(&self.client.fingerprint())
+                );
+                println!("Compare both in person or on a call. `vault status` shows them as well.");
+                self.prompt.confirm("Are they the same on both sides?")?;
+                self.client.add_contact(&person)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_match(name: &str, id: &Id, item: &Item) -> bool {
+    let title = item.text("title").unwrap_or_default();
+    title.to_lowercase() == name.to_lowercase() || name.len() >= 8 && hex(id).starts_with(name)
+}
+
+fn single(name: &str, matches: &[(Hash, Id)]) -> Result<(Hash, Id)> {
+    match matches {
+        [item] => Ok(*item),
+        [] => Err(format!("there is no item called {name}").into()),
+        _ => Err(format!("several items are called {name}, use the id from `vault list`").into()),
+    }
+}
+
+fn urls(item: &Item) -> Vec<String> {
+    item.fields()
+        .filter(|(name, _)| name.starts_with("url."))
+        .filter_map(|(_, value)| match value.clone().fields().ok()? {
+            [Value::Text(url), Value::Uint(_)] => Some(url),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Label, text and whether the value is secret.
+fn describe(name: &str, value: &Value) -> (String, String, bool) {
+    if name.starts_with("url.")
+        && let Ok([Value::Text(url), _]) = value.clone().fields()
+    {
+        return ("url".into(), url, false);
+    }
+    if name.starts_with("custom.")
+        && let Ok([Value::Text(label), Value::Text(text), Value::Uint(hidden)]) =
+            value.clone().fields()
+    {
+        return (label, text, hidden == 1);
+    }
+    if let Some(tag) = name.strip_prefix("tag.") {
+        return ("tag".into(), tag.into(), false);
+    }
+    const SECRET: &[&str] = &["password", "totp", "cc-number", "cc-csc", "private-key"];
+    match value {
+        Value::Text(text) => (name.into(), text.clone(), SECRET.contains(&name)),
+        _ => (name.into(), "(not shown)".into(), false),
+    }
+}

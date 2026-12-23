@@ -1,0 +1,28 @@
+[package]
+name = "vault-cli"
+description = "Command line client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vault"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+rpassword = "7.5"
+vault-client = { path = "../core/client" }
+vault-exchange = { path = "../core/exchange" }
+vault-model = { path = "../core/model" }
+zeroize = "1.9"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
+vault-server = { path = "../server" }
+
+[lints]
+workspace = true

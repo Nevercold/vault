@@ -2,21 +2,23 @@
 
 A self-hosted password manager with end-to-end encryption. `vault` is only the package name; the app does not have a name yet.
 
-This is an early draft. There is a design, a specification of the formats, a server and a client library. There are no apps yet. Nothing has been reviewed externally. Do not use it for real passwords.
+This is an early draft. There is a design, a specification of the formats, a server and a command line client. There are no apps yet. Nothing has been reviewed externally. Do not use it for real passwords.
 
 - [Design](docs/design.md)
 - [Specification](spec/README.md)
+- [Running a server](server/README.md)
 
 ## Layout
 
 | Directory | Contents | License |
 | --- | --- | --- |
 | `spec/` | Protocol and formats, test vectors | to be decided |
-| `core/` | Rust workspace shared by clients and server | GPL-3.0 |
+| `core/` | Rust libraries shared by clients and server | GPL-3.0 |
+| `cli/` | Command line client | GPL-3.0 |
 | `server/` | Server | AGPL-3.0 |
 | `apps/` | Client apps and browser extension | GPL-3.0 |
 
-More directories will follow for the push relay, the organization services and the command line tool.
+More directories will follow for the push relay and the organization services.
 
 ## Development
 
