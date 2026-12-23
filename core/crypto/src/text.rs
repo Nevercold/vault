@@ -151,4 +151,34 @@ mod tests {
         );
         assert!(RecoveryKey::from_words("abandon abandon").is_err());
     }
+
+    /// From the reference implementation of BIP-39. Printed kits depend on it.
+    #[test]
+    fn recovery_words_follow_the_standard() {
+        let same = |word: &str, last: &str| format!("{}{last}", format!("{word} ").repeat(23));
+        let mixed = "hamster diagram private dutch cause delay private meat slide toddler razor \
+                     book happy fancy gospel tennis maple dilemma loan word shrug inflict delay \
+                     length";
+        let mixed_key = [
+            0x68, 0xa7, 0x9e, 0xac, 0xa2, 0x32, 0x48, 0x73, 0xea, 0xcc, 0x50, 0xcb, 0x9c, 0x6e,
+            0xca, 0x8c, 0xc6, 0x8e, 0xa5, 0xd9, 0x36, 0xf9, 0x87, 0x87, 0xc6, 0x0c, 0x7e, 0xbc,
+            0x74, 0xe6, 0xce, 0x7c,
+        ];
+        for (key, words) in [
+            ([0; 32], same("abandon", "art")),
+            (
+                [0x7f; 32],
+                format!(
+                    "{}title",
+                    "legal winner thank year wave sausage worth useful ".repeat(3)
+                )
+                .replace("useful title", "title"),
+            ),
+            ([0xff; 32], same("zoo", "vote")),
+            (mixed_key, mixed.to_owned()),
+        ] {
+            assert_eq!(*RecoveryKey::from_bytes(key).to_words().unwrap(), words);
+            assert_eq!(*RecoveryKey::from_words(&words).unwrap().expose(), key);
+        }
+    }
 }

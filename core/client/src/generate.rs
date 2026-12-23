@@ -3,13 +3,13 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 
-const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
-const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const DIGITS: &str = "0123456789";
-const SYMBOLS: &str = "!#$%&*+-.:;=?@_";
+pub(crate) const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+pub(crate) const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+pub(crate) const DIGITS: &str = "0123456789";
+pub(crate) const SYMBOLS: &str = "!#$%&*+-.:;=?@_";
 
 /// A number below `limit` without bias.
-fn below(limit: usize) -> Result<usize, Error> {
+pub(crate) fn below(limit: usize) -> Result<usize, Error> {
     let limit = u32::try_from(limit)
         .ok()
         .filter(|limit| *limit > 0)

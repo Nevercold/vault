@@ -23,7 +23,7 @@ sha2 = "0.11"
 sha2-opaque = { package = "sha2", version = "0.10" }
 thiserror = "2.0"
 unicode-normalization = "0.1"
-bip39 = { version = "2", default-features = false, features = ["std"] }
+bip39 = { version = "3", default-features = false, features = ["std"] }
 vault-state = { path = "../state" }
 zeroize = "1.9"
 

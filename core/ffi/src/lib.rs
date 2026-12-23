@@ -257,6 +257,25 @@ pub fn generate_passphrase(words: u32) -> Result<String> {
     Ok(vault_client::generate_passphrase(words as usize)?.to_string())
 }
 
+#[derive(uniffi::Record)]
+pub struct PasswordSuggestions {
+    pub strong: String,
+    /// Without special characters.
+    pub alphanumeric: Option<String>,
+    pub passphrase: Option<String>,
+}
+
+/// `rules` are in the format of the HTML attribute `passwordrules`, or empty.
+#[uniffi::export]
+pub fn suggest_passwords(rules: &str) -> Result<PasswordSuggestions> {
+    let suggestions = vault_client::suggest_passwords(rules)?;
+    Ok(PasswordSuggestions {
+        strong: suggestions.strong.to_string(),
+        alphanumeric: suggestions.alphanumeric.map(|p| p.to_string()),
+        passphrase: suggestions.passphrase.map(|p| p.to_string()),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OneTimeCode {
     pub code: String,

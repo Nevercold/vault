@@ -207,7 +207,7 @@ private struct NewPasswordView: View {
         VStack(spacing: 16) {
             NewLoginHeader(symbol: "key.fill", title: login.title, userName: login.userName)
             TargetPicker(logins: logins, target: $target)
-            Button(target?.itemId == nil ? "Save Password" : "Replace Password") {
+            Button(replacesPassword(in: logins) ? "Replace Password" : "Save Password") {
                 if let target { model.save(login, in: target) }
             }
             .buttonStyle(.borderedProminent)
@@ -218,6 +218,8 @@ private struct NewPasswordView: View {
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
+            // A suggested password is saved before the user name is known.
+            let samePassword = logins.first { $0.text("password") == login.password }
             let sameUser = logins.first {
                 !login.userName.isEmpty
                     && $0.text("username")?.caseInsensitiveCompare(login.userName) == .orderedSame
@@ -225,9 +227,16 @@ private struct NewPasswordView: View {
             // Forms for a new password often don't contain the user name.
             let onlyOne = login.userName.isEmpty && logins.count == 1 ? logins.first : nil
             target =
-                (sameUser ?? onlyOne).map(SaveTarget.init)
+                (samePassword ?? sameUser ?? onlyOne).map(SaveTarget.init)
                 ?? model.writableVaults.first.map { .newItem(vault: $0.id) }
         }
+    }
+}
+
+extension NewPasswordView {
+    private func replacesPassword(in logins: [VaultItem]) -> Bool {
+        let chosen = logins.first { SaveTarget($0) == target }
+        return chosen?.text("password").map { $0 != login.password } ?? false
     }
 }
 

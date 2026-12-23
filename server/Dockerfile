@@ -1,7 +1,7 @@
 # Build from the root of the repository:
 #   docker build -f server/Dockerfile -t vault-server .
 
-FROM rust:1.90-bookworm AS build
+FROM rust:1.99-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core core

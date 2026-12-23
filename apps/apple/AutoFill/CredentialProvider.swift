@@ -97,7 +97,32 @@ final class CredentialProvider: ASCredentialProviderViewController {
     }
 
     #if os(iOS)
-        /// The vault is locked, so this always needs the user.
+        /// Works without unlocking, because nothing is read or stored. The system
+        /// asks to save the password when it is used.
+        @available(iOS 26.2, *)
+        override func performWithoutUserInteraction(generatePasswordsRequest request: ASGeneratePasswordsRequest) {
+            let rules = [
+                request.passwordFieldPasswordRules, request.confirmPasswordFieldPasswordRules,
+                request.passwordRulesFromQuirks,
+            ]
+            guard let passwords = try? suggestPasswords(rules: rules.lazy.compactMap(\.self).first { !$0.isEmpty } ?? "")
+            else {
+                cancel(.failed)
+                return
+            }
+            var results = [ASGeneratedPassword(kind: .strong, value: passwords.strong)]
+            if let password = passwords.alphanumeric {
+                results.append(ASGeneratedPassword(kind: .alphanumeric, value: password))
+            }
+            if let password = passwords.passphrase {
+                results.append(ASGeneratedPassword(kind: .passphrase, value: password))
+            }
+            extensionContext.completeGeneratePasswordRequest(results: results)
+        }
+
+        /// The vault is locked, so this always needs the user. That includes a
+        /// suggested password in a form that was not sent yet, because it would
+        /// be lost if the form never reports back.
         @available(iOS 26.2, *)
         override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
             cancel(.userInteractionRequired)
