@@ -13,6 +13,12 @@ docker compose -f server/compose.yaml exec vault vault-server invite
 
 The last command prints a code for one registration.
 
+The compose file builds the image from this repository. Releases are also published as `ghcr.io/nevercold/vault-server` for amd64 and arm64. To check that such an image was built from this repository by its own workflow:
+
+```
+gh attestation verify oci://ghcr.io/nevercold/vault-server:<version> --repo Nevercold/vault
+```
+
 Without Docker, run `cargo run --release --package vault-server -- serve`.
 
 | Variable | Default | Meaning |
@@ -21,6 +27,7 @@ Without Docker, run `cargo run --release --package vault-server -- serve`.
 | `VAULT_DATA` | `data` | Directory of the database |
 | `VAULT_REGISTRATION` | `invite` | `open`, `invite` or `closed` |
 | `VAULT_BEHIND_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
+| `VAULT_STORAGE_LIMIT` | `2048` | MiB each account can store, `0` for no limit |
 | `VAULT_BACKUP_RECIPIENT` | none | Public age key. There are no backups without it. |
 | `VAULT_BACKUP_DIR` | `backups` | Directory for backups |
 

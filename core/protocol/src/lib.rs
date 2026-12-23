@@ -95,6 +95,8 @@ pub enum ErrorCode {
     Conflict,
     RegistrationClosed,
     TooManyRequests,
+    /// The owner of the vault has no space left.
+    StorageFull,
     Internal,
 }
 

@@ -55,6 +55,7 @@ impl IntoResponse for Error {
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::Taken | ErrorCode::Conflict => StatusCode::CONFLICT,
             ErrorCode::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::StorageFull => StatusCode::INSUFFICIENT_STORAGE,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(Failure { error: code })).into_response()

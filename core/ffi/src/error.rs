@@ -32,6 +32,8 @@ pub enum VaultError {
     RegistrationClosed,
     #[error("too many requests")]
     TooManyRequests,
+    #[error("the storage of this account is full")]
+    StorageFull,
     #[error("not found")]
     NotFound,
     #[error("not permitted")]
@@ -82,6 +84,7 @@ impl From<Error> for VaultError {
                 ErrorCode::Taken => VaultError::EmailTaken,
                 ErrorCode::RegistrationClosed => VaultError::RegistrationClosed,
                 ErrorCode::TooManyRequests => VaultError::TooManyRequests,
+                ErrorCode::StorageFull => VaultError::StorageFull,
                 ErrorCode::NotFound => VaultError::NotFound,
                 ErrorCode::Forbidden => VaultError::NotPermitted,
                 _ => VaultError::Other(error.to_string()),

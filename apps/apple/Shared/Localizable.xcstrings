@@ -4504,6 +4504,16 @@
           }
         }
       }
+    },
+    "The storage on the server is full. Delete attachments you no longer need." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Speicher auf dem Server ist voll. Lösche Anhänge, die du nicht mehr brauchst."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

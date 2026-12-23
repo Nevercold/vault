@@ -20,6 +20,7 @@ fn items_survive_the_way_through_the_bindings() {
     let config = Config {
         registration: RegistrationMode::Open,
         behind_proxy: false,
+        storage_limit: 0,
     };
     let database = Database::open(&directory.path().join("server.db")).unwrap();
     let app = App::new(database, config).unwrap();

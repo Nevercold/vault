@@ -18,6 +18,8 @@ pub struct Config {
     pub registration: RegistrationMode,
     /// Take the client address from the last `X-Forwarded-For` entry.
     pub behind_proxy: bool,
+    /// Bytes per account, or 0 for no limit.
+    pub storage_limit: u64,
 }
 
 /// A login between its two steps.

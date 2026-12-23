@@ -31,6 +31,8 @@ extension Error {
             String(localized: "This server needs a valid invitation code for new accounts.")
         case .TooManyRequests:
             String(localized: "There were too many attempts. Wait a few minutes and try again.")
+        case .StorageFull:
+            String(localized: "The storage on the server is full. Delete attachments you no longer need.")
         case .NotFound:
             String(localized: "Nothing was found.")
         case .NotPermitted:

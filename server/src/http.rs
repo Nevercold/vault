@@ -16,7 +16,7 @@ use vault_protocol::{Call, ErrorCode};
 
 use crate::accounts::{self, Session};
 use crate::app::ensure;
-use crate::{App, Error, emergency, vaults};
+use crate::{App, Error, emergency, storage, vaults};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
@@ -71,14 +71,28 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::ReplaceIdentity>(r, |_, tx, s, c| accounts::replace_identity(tx, s, c));
     r = private::<api::FindUser>(r, |_, tx, _, c| accounts::find(tx, c));
     r = private::<api::ListVaults>(r, |_, tx, s, _| vaults::list(tx, &s.user_id));
-    r = private::<api::CreateVault>(r, |_, tx, s, c| vaults::create(tx, &s.user_id, c, None));
+    r = private::<api::CreateVault>(r, |app, tx, s, c| {
+        storage::limited(tx, app.config.storage_limit, &[s.user_id], || {
+            vaults::create(tx, &s.user_id, c, None)
+        })
+    });
     r = private::<api::Pull>(r, |_, tx, s, c| vaults::pull(tx, &s.user_id, c));
-    r = private::<api::PushVault>(r, |_, tx, s, c| vaults::push(tx, &s.user_id, c));
+    r = private::<api::PushVault>(r, |app, tx, s, c| {
+        let owners = storage::owners(tx, &c.vault_id.0)?;
+        storage::limited(tx, app.config.storage_limit, &owners, || {
+            vaults::push(tx, &s.user_id, c)
+        })
+    });
     r = private::<api::DeleteVault>(r, |_, tx, s, c| vaults::delete(tx, &s.user_id, c));
     r = private::<api::FetchBlobs>(r, |_, tx, s, c| vaults::blobs(tx, &s.user_id, c));
 
     r = private::<api::FindMissingBlobs>(r, |_, tx, s, c| vaults::missing(tx, &s.user_id, c));
-    r = private::<api::UploadBlobs>(r, |_, tx, s, c| vaults::upload(tx, &s.user_id, c));
+    r = private::<api::UploadBlobs>(r, |app, tx, s, c| {
+        let owners = storage::owners(tx, &c.vault_id.0)?;
+        storage::limited(tx, app.config.storage_limit, &owners, || {
+            vaults::upload(tx, &s.user_id, c)
+        })
+    });
     r = private::<api::ListMembers>(r, |_, tx, s, c| vaults::members(tx, &s.user_id, c));
 
     r = private::<api::ListEmergency>(r, |_, tx, s, _| emergency::list(tx, &s.user_id));

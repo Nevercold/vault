@@ -9,6 +9,7 @@ mod error;
 mod http;
 mod limits;
 mod pairings;
+mod storage;
 mod vaults;
 
 pub use app::{App, Config};

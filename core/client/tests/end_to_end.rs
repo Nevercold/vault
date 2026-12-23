@@ -14,6 +14,8 @@ use vault_server::{App, Config, Database, backup};
 
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "seven purple lamps in winter";
+/// In bytes. Large enough for all tests that don't fill it on purpose.
+const STORAGE_LIMIT: u64 = 32 << 20;
 
 struct Server {
     directory: TempDir,
@@ -45,6 +47,7 @@ impl Server {
         let config = Config {
             registration,
             behind_proxy: false,
+            storage_limit: STORAGE_LIMIT,
         };
         let app = App::new(Database::open(database).unwrap(), config).unwrap();
         let runtime = Runtime::new().unwrap();
@@ -1143,6 +1146,33 @@ fn passkeys_get_from_the_extension_into_the_account() {
     assert_eq!(files.count(), 1);
     let client = Client::unlock(directory.path(), NEW_PASSWORD).unwrap();
     assert!(client.passkey(&passkey.credential_id).is_some());
+}
+
+#[test]
+fn a_full_account_can_still_save_passwords() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "one");
+    let large = vec![7; STORAGE_LIMIT as usize - (1 << 20)];
+    attach(&mut a, &home, &id, "large.bin", &large);
+    sync(&mut a);
+    set(&mut a, &home, &id, "password", "two");
+    sync(&mut a);
+
+    let more = attach(&mut a, &home, &id, "more.bin", &vec![8; 2 << 20]);
+    let problems = a.sync().unwrap().problems;
+    assert!(matches!(
+        problems[..],
+        [(vault, Error::Refused(ErrorCode::StorageFull))] if vault == home
+    ));
+    a.edit_item(&home, &id, |item| {
+        item.remove(&Attachment::field_name(&more))
+    })
+    .unwrap();
+    sync(&mut a);
+    let b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(text(&b, &home, &id, "password"), "two");
 }
 
 #[test]

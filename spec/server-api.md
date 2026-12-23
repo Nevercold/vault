@@ -27,6 +27,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `taken` | 409 | The email address or id is in use |
 | `conflict` | 409 | The server's state is not an ancestor of the new one |
 | `too_many_requests` | 429 | Rate limit |
+| `storage_full` | 507 | The owner of the vault has reached the limit in section 6 |
 | `internal` | 500 | See the server's log |
 
 ## 2. Accounts
@@ -128,6 +129,8 @@ After the period, the contact can call `vault/pull` and `vault/blobs/get` for th
 | --- | --- |
 | Logins per email address | 10 per minute |
 | Calls without a session per client address | 60 per minute |
+
+The admin can also limit the storage of each account. The item lists and blobs of a vault count for its owner. Requests that add up to 256 KiB may exceed the limit by 10 percent, so that passwords can be saved when attachments have filled it. Blobs that are not referred to only count towards a second limit, which is twice as high and includes everything. A request that needs no additional space always succeeds.
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 

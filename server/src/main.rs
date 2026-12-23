@@ -50,6 +50,9 @@ struct ServeArguments {
     /// Read client addresses from X-Forwarded-For.
     #[arg(long, env = "VAULT_BEHIND_PROXY")]
     behind_proxy: bool,
+    /// MiB each account can store, or 0 for no limit.
+    #[arg(long, env = "VAULT_STORAGE_LIMIT", default_value_t = 2048)]
+    storage_limit: u64,
     #[command(flatten)]
     backup: BackupArguments,
 }
@@ -121,6 +124,7 @@ fn run(arguments: Arguments) -> Result<(), Error> {
             let config = Config {
                 registration: RegistrationMode::Closed,
                 behind_proxy: false,
+                storage_limit: 0,
             };
             let app = App::new(open()?, config)?;
             println!("{}", back_up(&app, &arguments)?.display());
@@ -151,6 +155,7 @@ fn run_server(database: Database, arguments: ServeArguments) -> Result<(), Error
     let config = Config {
         registration: arguments.registration.into(),
         behind_proxy: arguments.behind_proxy,
+        storage_limit: arguments.storage_limit.saturating_mul(1024 * 1024),
     };
     let app = App::new(database, config)?;
     let runtime = tokio::runtime::Runtime::new()?;
