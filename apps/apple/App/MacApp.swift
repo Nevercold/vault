@@ -5,7 +5,8 @@ struct MacApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Vault", id: "main") {
+        // The name of the app. The translated "Vault" is the kind that holds items.
+        Window(Text(verbatim: "Vault"), id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 440)
