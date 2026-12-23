@@ -197,8 +197,10 @@ struct GeneratorView: View {
                 Slider(value: $length, in: 12...64, step: 1) {
                     Text("\(Int(length)) characters").padding(.trailing, 8)
                 }
-                Toggle("Symbols", isOn: $symbols)
             }
+            // Stays in place, because the popover closes when it shrinks away from the pointer.
+            Toggle("Symbols", isOn: $symbols)
+                .disabled(usesWords)
             HStack {
                 Button("Try Another", systemImage: "arrow.clockwise", action: generate)
                 Spacer()
