@@ -1361,8 +1361,7 @@ fn invitations_work_for_one_person() {
     assert_eq!((preview.name.as_str(), preview.members), ("Example", 1));
     // A wrong hash means that the server shows another organization.
     let mut parts: Vec<&str> = link.split('.').collect();
-    let position = parts.len() - 3;
-    parts[position] = parts[position - 1];
+    parts[1] = parts[0].strip_prefix("vault-invite:").unwrap();
     assert!(ben.preview_invitation(&parts.join(".")).is_err());
     assert!(matches!(
         ben.preview_invitation("https://example.org/"),

@@ -2839,16 +2839,6 @@
         }
       }
     },
-    "This link can’t be used for one-time codes." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Link lässt sich nicht für Einmalcodes verwenden."
-          }
-        }
-      }
-    },
     "This password is easy to guess. Use at least 12 characters, or several random words." : {
       "localizations" : {
         "de" : {
@@ -4511,6 +4501,696 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Der Speicher auf dem Server ist voll. Lösche Anhänge, die du nicht mehr brauchst."
+          }
+        }
+      }
+    },
+    "Organizations" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisationen"
+          }
+        }
+      }
+    },
+    "Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation"
+          }
+        }
+      }
+    },
+    "Member" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglied"
+          }
+        }
+      }
+    },
+    "Admin" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Admin"
+          }
+        }
+      }
+    },
+    "New Organization…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Organisation …"
+          }
+        }
+      }
+    },
+    "New Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Organisation"
+          }
+        }
+      }
+    },
+    "Rename Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation umbenennen"
+          }
+        }
+      }
+    },
+    "Rename Organization…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation umbenennen …"
+          }
+        }
+      }
+    },
+    "Join Organization…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation beitreten …"
+          }
+        }
+      }
+    },
+    "Join Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation beitreten"
+          }
+        }
+      }
+    },
+    "An organization has vaults that don’t belong to a single person, for example for a company or a club." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Organisation hat Tresore, die nicht einer einzelnen Person gehören, zum Beispiel für eine Firma oder einen Verein."
+          }
+        }
+      }
+    },
+    "Manage…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwalten …"
+          }
+        }
+      }
+    },
+    "Manage %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ verwalten"
+          }
+        }
+      }
+    },
+    "You are no longer a member" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du bist kein Mitglied mehr"
+          }
+        }
+      }
+    },
+    "You have new keys. Ask an admin for a new invitation." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast neue Schlüssel. Bitte einen Admin um eine neue Einladung."
+          }
+        }
+      }
+    },
+    "An admin has to accept you" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Admin muss dich noch aufnehmen"
+          }
+        }
+      }
+    },
+    "The server can read the name and the members of an organization, but not its vaults." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server kann den Namen und die Mitglieder einer Organisation lesen, aber nicht ihre Tresore."
+          }
+        }
+      }
+    },
+    "Leave Organization…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation verlassen …"
+          }
+        }
+      }
+    },
+    "Remove %@ from this organization?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aus dieser Organisation entfernen?"
+          }
+        }
+      }
+    },
+    "Remove from this organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus dieser Organisation entfernen"
+          }
+        }
+      }
+    },
+    "They may have kept a copy of the vaults they had access to. Change those passwords afterwards." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Person kann eine Kopie der Tresore behalten haben, auf die sie Zugriff hatte. Ändere diese Passwörter danach."
+          }
+        }
+      }
+    },
+    "Make %@ an owner?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ als Eigentümer festlegen?"
+          }
+        }
+      }
+    },
+    "Make Owner" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Festlegen"
+          }
+        }
+      }
+    },
+    "Owners can open all vaults of the organization and remove everyone else, including you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eigentümer können alle Tresore der Organisation öffnen und alle anderen entfernen, auch dich."
+          }
+        }
+      }
+    },
+    "Leave “%@”?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ verlassen?"
+          }
+        }
+      }
+    },
+    "Leave" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verlassen"
+          }
+        }
+      }
+    },
+    "You lose access to its vaults. You need a new invitation to come back." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du verlierst den Zugriff auf ihre Tresore. Um zurückzukommen, brauchst du eine neue Einladung."
+          }
+        }
+      }
+    },
+    "Get access to “%@”?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff auf „%@“ übernehmen?"
+          }
+        }
+      }
+    },
+    "Get access to %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff auf %@ übernehmen"
+          }
+        }
+      }
+    },
+    "Get Access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übernehmen"
+          }
+        }
+      }
+    },
+    "Get Access…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff übernehmen …"
+          }
+        }
+      }
+    },
+    "You can then manage this vault. Its members see that you have access." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kannst diesen Tresor dann verwalten. Seine Mitglieder sehen, dass du Zugriff hast."
+          }
+        }
+      }
+    },
+    "Decline" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ablehnen"
+          }
+        }
+      }
+    },
+    "Decline %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ablehnen"
+          }
+        }
+      }
+    },
+    "Accept" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufnehmen"
+          }
+        }
+      }
+    },
+    "Accept %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aufnehmen"
+          }
+        }
+      }
+    },
+    "Asking to Join" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Möchten beitreten"
+          }
+        }
+      }
+    },
+    "Check that these are the people you sent an invitation to." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe, ob das die Personen sind, denen du eine Einladung geschickt hast."
+          }
+        }
+      }
+    },
+    "Make a second person an owner. If you lose your account, nobody else can manage this organization." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lege eine zweite Person als Eigentümer fest. Verlierst du deinen Account, kann sonst niemand diese Organisation verwalten."
+          }
+        }
+      }
+    },
+    "Cancel Invitation" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurückziehen"
+          }
+        }
+      }
+    },
+    "Expires on %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft am %@ ab"
+          }
+        }
+      }
+    },
+    "Invite Person…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Person einladen …"
+          }
+        }
+      }
+    },
+    "Invite Person" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Person einladen"
+          }
+        }
+      }
+    },
+    "Unreadable Vault" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht lesbarer Tresor"
+          }
+        }
+      }
+    },
+    "No one manages this vault" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niemand verwaltet diesen Tresor"
+          }
+        }
+      }
+    },
+    "Members Can Export Vaults" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder dürfen Tresore exportieren"
+          }
+        }
+      }
+    },
+    "This is a setting of the app. Members can still copy what they can see." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das ist eine Einstellung der App. Mitglieder können trotzdem kopieren, was sie sehen."
+          }
+        }
+      }
+    },
+    "Delete Organization…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation löschen …"
+          }
+        }
+      }
+    },
+    "Delete Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Organisation löschen"
+          }
+        }
+      }
+    },
+    "“%@” and all its vaults are deleted for all members. This can’t be undone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ wird mit allen Tresoren für alle Mitglieder gelöscht. Das kann nicht rückgängig gemacht werden."
+          }
+        }
+      }
+    },
+    "Copy Link" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link kopieren"
+          }
+        }
+      }
+    },
+    "Share Link…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link teilen …"
+          }
+        }
+      }
+    },
+    "Send this link only to %@. It works once within 7 days. Whoever uses it first can ask to join, and you see their email address before you accept." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schicke diesen Link nur an %@. Er funktioniert einmal innerhalb von 7 Tagen. Wer ihn zuerst verwendet, kann den Beitritt anfragen. Du siehst die E-Mail-Adresse, bevor du die Person aufnimmst."
+          }
+        }
+      }
+    },
+    "Who is it for?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für wen ist sie?"
+          }
+        }
+      }
+    },
+    "Only you see this name." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur du siehst diesen Namen."
+          }
+        }
+      }
+    },
+    "Create Link" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link erstellen"
+          }
+        }
+      }
+    },
+    "Ask to Join" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beitritt anfragen"
+          }
+        }
+      }
+    },
+    "The admin who sent you the link sees your email address and has to accept you." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Admin, von dem du den Link hast, sieht deine E-Mail-Adresse und muss dich noch aufnehmen."
+          }
+        }
+      }
+    },
+    "Invitation Link" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einladungslink"
+          }
+        }
+      }
+    },
+    "You get the link from an admin of the organization." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du bekommst den Link von einem Admin der Organisation."
+          }
+        }
+      }
+    },
+    "This invitation was already used or has expired. Ask for a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Einladung wurde schon verwendet oder ist abgelaufen. Bitte um eine neue."
+          }
+        }
+      }
+    },
+    "This link can’t be used here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Link kann hier nicht verwendet werden."
+          }
+        }
+      }
+    },
+    "This link is not complete. Copy the whole invitation link." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Link ist nicht vollständig. Kopiere den ganzen Einladungslink."
+          }
+        }
+      }
+    },
+    "This invitation is for an account on another server." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Einladung ist für einen Account auf einem anderen Server."
+          }
+        }
+      }
+    },
+    "%@ wants to join “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ möchte „%2$@“ beitreten"
+          }
+        }
+      }
+    },
+    "Belongs To" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gehört"
+          }
+        }
+      }
+    },
+    "Me" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mir"
+          }
+        }
+      }
+    },
+    "Only members of the organization can get access. Only admins can manage a vault." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur Mitglieder der Organisation können Zugriff bekommen. Nur Admins können einen Tresor verwalten."
+          }
+        }
+      }
+    },
+    "Vaults of organizations that don’t allow it are not included." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tresore von Organisationen, die das nicht erlauben, sind nicht enthalten."
           }
         }
       }

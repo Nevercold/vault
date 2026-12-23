@@ -35,6 +35,10 @@ extension Error {
             String(localized: "The storage on the server is full. Delete attachments you no longer need.")
         case .NotFound:
             String(localized: "Nothing was found.")
+        case .InvalidLink:
+            String(localized: "This link is not complete. Copy the whole invitation link.")
+        case .OtherServer:
+            String(localized: "This invitation is for an account on another server.")
         case .NotPermitted:
             String(localized: "Your role doesn’t allow this change.")
         case .UnverifiedContact:

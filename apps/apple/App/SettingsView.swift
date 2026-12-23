@@ -6,6 +6,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case account
     case devices
     case emergency
+    case organizations
 
     var id: Self { self }
 
@@ -15,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .account: "Account"
         case .devices: "Devices"
         case .emergency: "Emergency"
+        case .organizations: "Organizations"
         }
     }
 
@@ -24,6 +26,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .account: "person.crop.circle"
         case .devices: "laptopcomputer.and.iphone"
         case .emergency: "staroflife"
+        case .organizations: "building.2"
         }
     }
 
@@ -34,6 +37,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .account: AccountSettings()
         case .devices: DeviceSettings()
         case .emergency: EmergencySettings()
+        case .organizations: OrganizationSettings()
         }
     }
 }
@@ -185,6 +189,14 @@ private struct EmergencySettings: View {
 
     var body: some View {
         if model.isUnlocked { EmergencySettingsView() } else { LockedNotice() }
+    }
+}
+
+private struct OrganizationSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.isUnlocked { OrganizationSettingsView() } else { LockedNotice() }
     }
 }
 

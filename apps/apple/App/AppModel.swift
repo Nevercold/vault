@@ -10,7 +10,8 @@ enum Place: Hashable {
 
 extension Snapshot {
     static let empty = Snapshot(
-        fingerprint: "", emergencyContacts: [], emergencyOffers: [], vaults: [], items: [], contacts: [], devices: [])
+        fingerprint: "", emergencyContacts: [], emergencyOffers: [], vaults: [], organizations: [],
+        pendingOrganizations: [], items: [], contacts: [], devices: [])
 }
 
 extension SyncReport {
@@ -40,11 +41,13 @@ enum Sheet: Identifiable {
     case export
     case reconnect
     case codeSetup(CodeSetup)
+    case joinOrganization(String)
     case settings(SettingsTab?)
 
     var id: String {
         switch self {
         case .codeSetup: "codeSetup"
+        case .joinOrganization: "joinOrganization"
         case .settings: "settings"
         case .editor: "editor"
         case .newVault: "newVault"
@@ -90,7 +93,7 @@ final class AppModel {
     var errorMessage: String?
 
     /// Waits until the account is unlocked and no other sheet is open.
-    @ObservationIgnored private var codeSetup: CodeSetup?
+    @ObservationIgnored private var linkedSheet: Sheet?
     @ObservationIgnored var undoManager: UndoManager?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
@@ -132,23 +135,26 @@ final class AppModel {
         place = .all
         syncState = .idle
         updateSuggestions()
-        showCodeSetup()
+        showLinkedSheet()
     }
 
-    /// Opens a link for setting up one-time codes.
+    /// Opens an invitation, or a link for setting up one-time codes.
     func open(_ url: URL) {
-        guard let setup = CodeSetup(url) else {
-            errorMessage = String(localized: "This link can’t be used for one-time codes.")
+        if url.scheme?.lowercased() == "vault-invite" {
+            linkedSheet = .joinOrganization(url.absoluteString)
+        } else if let setup = CodeSetup(url) {
+            linkedSheet = .codeSetup(setup)
+        } else {
+            errorMessage = String(localized: "This link can’t be used here.")
             return
         }
-        codeSetup = setup
-        showCodeSetup()
+        showLinkedSheet()
     }
 
-    func showCodeSetup() {
-        guard isUnlocked, sheet == nil, let setup = codeSetup else { return }
-        codeSetup = nil
-        sheet = .codeSetup(setup)
+    func showLinkedSheet() {
+        guard isUnlocked, sheet == nil, let linkedSheet else { return }
+        self.linkedSheet = nil
+        sheet = linkedSheet
     }
 
     func unlock(password: String) async throws {
@@ -198,7 +204,7 @@ final class AppModel {
         selection = nil
         search = ""
         sheet = nil
-        codeSetup = nil
+        linkedSheet = nil
         vaultToDelete = nil
         vaultToForget = nil
         errorMessage = nil
@@ -343,6 +349,16 @@ final class AppModel {
 
     func vault(_ id: String) -> Vault? {
         snapshot.vaults.first { $0.id == id }
+    }
+
+    /// Without an organization, the vaults of the user and those that others
+    /// have shared.
+    func vaults(of organization: Organization?) -> [Vault] {
+        let known = Set(snapshot.organizations.map(\.id))
+        return snapshot.vaults.filter { vault in
+            let id = vault.organizationId.flatMap { known.contains($0) ? $0 : nil }
+            return id == organization?.id
+        }
     }
 
     /// The vault that is selected in the sidebar.

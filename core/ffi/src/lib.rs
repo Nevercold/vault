@@ -6,6 +6,7 @@
 
 mod error;
 mod item;
+mod organization;
 
 use std::fs::File;
 use std::path::Path;
@@ -13,6 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub use error::VaultError;
 pub use item::{Field, FieldValue, UrlRule, VaultItem};
+pub use organization::{
+    JoinRequest, Organization, OrganizationInvitation, OrganizationMember, OrganizationPreview,
+    OrganizationRole, OrganizationVault, PendingOrganization,
+};
 use vault_client::{Client, Hash, Id, Kit, Person, QuickKey, RecoveryKey, SecretKey};
 use vault_model::Totp;
 
@@ -88,6 +93,8 @@ pub struct Vault {
     pub role: Role,
     /// The private vault. It cannot be shared or deleted.
     pub is_home: bool,
+    pub organization_id: Option<String>,
+    pub may_export: bool,
     pub is_available: bool,
     pub has_changes: bool,
     pub members: Vec<VaultMember>,
@@ -150,6 +157,9 @@ pub struct Snapshot {
     pub emergency_contacts: Vec<EmergencyContact>,
     pub emergency_offers: Vec<EmergencyOffer>,
     pub vaults: Vec<Vault>,
+    pub organizations: Vec<Organization>,
+    /// Organizations that have not accepted this user yet.
+    pub pending_organizations: Vec<PendingOrganization>,
     /// Including deleted items.
     pub items: Vec<VaultItem>,
     pub contacts: Vec<Contact>,
@@ -585,6 +595,10 @@ fn snapshot(client: &Client) -> Snapshot {
     let mut items = Vec::new();
     let mut vaults = Vec::new();
     for vault in client.vaults() {
+        // It has nothing but the keys of an organization.
+        if vault.owners_vault {
+            continue;
+        }
         if let Ok(current) = client.items(&vault.id) {
             items.extend(current.map(|(id, item)| VaultItem::new(&vault.id, id, item, None)));
         }
@@ -616,6 +630,8 @@ fn snapshot(client: &Client) -> Snapshot {
             name: vault.name,
             role: vault.role.into(),
             is_home: vault.home,
+            organization_id: vault.organization.map(|id| to_hex(&id)),
+            may_export: client.may_export(&vault.id),
             is_available: vault.available,
             has_changes: vault.has_changes,
         });
@@ -646,6 +662,8 @@ fn snapshot(client: &Client) -> Snapshot {
         emergency_contacts: emergency_contacts.collect(),
         emergency_offers: emergency_offers.collect(),
         vaults,
+        organizations: organization::organizations(client),
+        pending_organizations: organization::pending(client),
         items,
         contacts,
         devices: client
@@ -911,11 +929,15 @@ impl Session {
         })
     }
 
-    /// Without a password the file is not encrypted.
+    /// Without a password the file is not encrypted. Vaults with
+    /// [`Vault::may_export`] false are left out.
     pub fn export_items(&self, password: Option<String>) -> Result<Vec<u8>> {
         let client = self.client();
         let mut items = Vec::new();
         for vault in client.vaults() {
+            if !client.may_export(&vault.id) {
+                continue;
+            }
             items.extend(client.items(&vault.id)?.map(|(_, item)| item));
         }
         let items = items.into_iter();

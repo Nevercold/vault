@@ -55,6 +55,12 @@ struct VaultNameView: View {
     let vault: Vault?
     @Environment(AppModel.self) private var model
     @State private var name = ""
+    /// Empty for a vault of the user.
+    @State private var organizationId = ""
+
+    private var organizations: [Organization] {
+        vault == nil ? model.snapshot.organizations.filter(\.isAdmin) : []
+    }
 
     var body: some View {
         ActionForm(
@@ -63,10 +69,14 @@ struct VaultNameView: View {
             isValid: !name.trimmingCharacters(in: .whitespaces).isEmpty
         ) {
             let (name, id) = (name.trimmingCharacters(in: .whitespaces), vault?.id)
+            let organizationId = organizationId
             let new = try await model.perform { session in
                 if let id {
                     try session.renameVault(id: id, name: name)
                     return id
+                }
+                if !organizationId.isEmpty {
+                    return try session.createOrganizationVault(id: organizationId, name: name)
                 }
                 return try session.createVault(name: name)
             }
@@ -76,8 +86,18 @@ struct VaultNameView: View {
         } content: {
             TextField("Name", text: $name, prompt: Text("Family"))
                 .fieldLabel("Name")
+            if !organizations.isEmpty {
+                Picker("Belongs To", selection: $organizationId) {
+                    Text("Me").tag("")
+                    ForEach(organizations) { Text($0.name).tag($0.id) }
+                }
+            }
         }
-        .onAppear { name = vault?.name ?? "" }
+        .onAppear {
+            name = vault?.name ?? ""
+            let open = model.openVault?.organizationId
+            organizationId = organizations.first { $0.id == open }?.id ?? ""
+        }
     }
 }
 
@@ -102,7 +122,22 @@ struct MembersView: View {
 
     private var vault: Vault? { model.vault(vaultId) }
 
-    private var canManage: Bool { vault?.role == .manage || vault?.role == .owner }
+    private var canManage: Bool { vault?.canManage == true }
+
+    private var organization: Organization? {
+        model.snapshot.organizations.first { $0.id == vault?.organizationId }
+    }
+
+    private var otherMembers: [OrganizationMember] {
+        let members = Set(vault?.members.map(\.userId) ?? [])
+        return organization?.members.filter { !members.contains($0.userId) && !$0.email.isEmpty } ?? []
+    }
+
+    /// Only admins can manage vaults of an organization.
+    private func roles(for member: VaultMember) -> [Role] {
+        let isMember = organization?.members.contains { $0.userId == member.userId && $0.role == .member }
+        return isMember == true ? [.read, .write] : [.read, .write, .manage]
+    }
 
     private var otherContacts: [Contact] {
         let members = Set(vault?.members.map(\.userId) ?? [])
@@ -115,11 +150,25 @@ struct MembersView: View {
                 Section("Members") {
                     ForEach(vault?.members ?? [], id: \.userId) { row(for: $0) }
                 }
-                if canManage {
+                if canManage, let organization {
+                    Section {
+                        ForEach(otherMembers, id: \.userId) { member in
+                            LabeledContent(member.name) {
+                                Button("Add") { share(member.userId, member.email, .read) }
+                                    .accessibilityLabel("Add \(member.name)")
+                            }
+                        }
+                    } header: {
+                        Text(organization.name)
+                    } footer: {
+                        Text("Only members of the organization can get access. Only admins can manage a vault.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if canManage {
                     Section {
                         ForEach(otherContacts, id: \.userId) { contact in
                             LabeledContent(contact.email) {
-                                Button("Add") { share(contact.email, .read) }
+                                Button("Add") { share(contact.userId, contact.email, .read) }
                                     .accessibilityLabel("Add \(contact.email)")
                             }
                         }
@@ -162,14 +211,15 @@ struct MembersView: View {
 
     @ViewBuilder
     private func row(for member: VaultMember) -> some View {
-        let name = member.email.isEmpty ? String(localized: "Unknown Person") : member.email
+        let email = email(of: member)
+        let name = email.isEmpty ? String(localized: "Unknown Person") : email
         LabeledContent(member.isSelf ? String(localized: "\(name) (You)") : name) {
-            if canManage, !member.isSelf, member.role != .owner, !member.email.isEmpty {
+            if canManage, !member.isSelf, member.role != .owner, !email.isEmpty {
                 Picker(
                     "Role",
-                    selection: Binding { member.role } set: { share(member.email, $0) }
+                    selection: Binding { member.role } set: { share(member.userId, member.email, $0) }
                 ) {
-                    ForEach([Role.read, .write, .manage], id: \.self) { Text($0.title).tag($0) }
+                    ForEach(roles(for: member), id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()
@@ -183,8 +233,20 @@ struct MembersView: View {
         }
     }
 
-    private func share(_ email: String, _ role: Role) {
-        run { [vaultId] in try $0.shareVault(id: vaultId, email: email, role: role) }
+    private func email(of member: VaultMember) -> String {
+        if !member.email.isEmpty { return member.email }
+        return organization?.members.first { $0.userId == member.userId }?.email ?? ""
+    }
+
+    private func share(_ user: String, _ email: String, _ role: Role) {
+        let isInOrganization = organization != nil
+        run { [vaultId] session in
+            if isInOrganization {
+                try session.shareOrganizationVault(vaultId: vaultId, userId: user, role: role)
+            } else {
+                try session.shareVault(id: vaultId, email: email, role: role)
+            }
+        }
     }
 
     private func run(_ work: @escaping @Sendable (Session) throws -> Void) {
@@ -363,6 +425,10 @@ struct ExportView: View {
                     .foregroundStyle(.secondary)
                     if model.snapshot.items.contains(where: { !$0.attachments.isEmpty }) {
                         Text("Attachments are not included. Save them separately.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if model.snapshot.vaults.contains(where: { !$0.mayExport }) {
+                        Text("Vaults of organizations that don’t allow it are not included.")
                             .foregroundStyle(.secondary)
                     }
                 }

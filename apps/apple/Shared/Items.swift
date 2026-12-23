@@ -5,6 +5,11 @@ extension Vault {
     var title: String {
         isHome && name == "Personal" ? String(localized: "Personal") : name
     }
+
+    var canManage: Bool { role == .manage || role == .owner }
+
+    /// Vaults of an organization have no owner.
+    var canDelete: Bool { organizationId == nil ? role == .owner : canManage }
 }
 
 enum ItemKind: String, CaseIterable, Identifiable {

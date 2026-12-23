@@ -138,10 +138,10 @@ Private vaults of members are not covered. Losing all owners means losing the ro
 An invitation is a link that the organization sends through its own channels, never through the server:
 
 ```
-https://<server>/#org.<org_id>.<H(newest state)>.<invitation_id>.<secret>
+vault-invite:<org_id>.<H(newest state)>.<invitation_id>.<secret>@<server address>
 ```
 
-Browsers do not send the part after `#`. `secret` consists of 32 random bytes and is stored in the home vault of the admin who created the invitation. All values are base64url without padding.
+The link opens the app. It MUST NOT be a web address, because a page of the server could then read the secret. `secret` consists of 32 random bytes and is stored in the home vault of the admin who created the invitation. All values are base64url without padding.
 
 1. The new member's client loads the states and requires that the state with the hash from the link is one of them.
 2. It sends `user_id`, its fingerprint and `HMAC-SHA-256(secret, request)` to the server, where `request` is the CBOR array `["vault/v1/org-join", org_id, invitation_id, user_id, fingerprint]`.

@@ -167,7 +167,7 @@ When a member is removed, the client creates a new `vault_key`, re-encrypts all 
 
 ## Organizations
 
-- The owner's client creates an Ed25519 root key. All members, their roles and the settings are in a chain of signed states that starts with this key. Members pin a state when they join. Its hash travels in the URL fragment of the invitation link, which the organization distributes through its own channels and never through the server's SMTP.
+- The owner's client creates an Ed25519 root key. All members, their roles and the settings are in a chain of signed states that starts with this key. Members pin a state when they join. Its hash is part of the invitation link, which the organization distributes through its own channels and never through the server's SMTP. The link opens the app and not a web page, so the server never sees it.
 - The root key signs states that change admins, owners, settings or the organization recovery key. Admins sign states that add or remove ordinary members. A removal is a state like any other, so there is no revocation list that a server could withhold.
 - Only owners hold the private root key and the private recovery key. Admins hold the keys of the vaults assigned to them.
 - A member's `account_key` is never wrapped for an organization key. Organization recovery covers organization vaults only.

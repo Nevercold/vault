@@ -36,6 +36,10 @@ pub enum VaultError {
     StorageFull,
     #[error("not found")]
     NotFound,
+    #[error("this is not a complete invitation link")]
+    InvalidLink,
+    #[error("the invitation is for an account on another server")]
+    OtherServer,
     #[error("not permitted")]
     NotPermitted,
     #[error("the identity of this person has not been verified")]
@@ -64,6 +68,8 @@ impl From<Error> for VaultError {
             Error::WrongPassword => VaultError::WrongPassword,
             Error::WeakPassword => VaultError::WeakPassword,
             Error::NotFound => VaultError::NotFound,
+            Error::InvalidLink => VaultError::InvalidLink,
+            Error::OtherServer => VaultError::OtherServer,
             Error::NotPermitted | Error::HomeVault => VaultError::NotPermitted,
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,

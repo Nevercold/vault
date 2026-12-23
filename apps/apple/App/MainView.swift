@@ -37,6 +37,7 @@ struct MainView: View {
             case .export: ExportView()
             case .reconnect: ReconnectView()
             case .codeSetup(let setup): CodeSetupView(setup: setup)
+            case .joinOrganization(let link): JoinOrganizationView(link: link)
             case .settings(let tab):
                 #if os(iOS)
                     SettingsView(path: tab.map { [$0] } ?? [])
@@ -45,7 +46,7 @@ struct MainView: View {
                 #endif
             }
         }
-        .onChange(of: model.sheet?.id) { model.showCodeSetup() }
+        .onChange(of: model.sheet?.id) { model.showLinkedSheet() }
         .fileImporter(isPresented: $model.isImporting, allowedContentTypes: [.json, .commaSeparatedText, .data]) {
             read($0)
         }
@@ -133,6 +134,7 @@ private struct Notices: View {
     var body: some View {
         VStack(spacing: 0) {
             EmergencyNotice()
+            JoinNotice()
             ChangedContactNotice()
             SyncStatus()
         }
@@ -154,11 +156,11 @@ struct SidebarView: View {
             }
             Label("Recently Deleted", systemImage: "trash").tag(Place.deleted)
 
-            Section("Vaults") {
-                ForEach(model.snapshot.vaults, id: \.id) { vault in
-                    VaultRow(vault: vault)
-                        .tag(Place.vault(vault.id))
-                        .contextMenu { VaultActions(vault: vault, model: model) }
+            Section("Vaults") { rows(for: model.vaults(of: nil)) }
+            ForEach(model.snapshot.organizations) { organization in
+                let vaults = model.vaults(of: organization)
+                if !vaults.isEmpty {
+                    Section(organization.name) { rows(for: vaults) }
                 }
             }
             if !model.tags.isEmpty {
@@ -212,6 +214,14 @@ struct SidebarView: View {
             Text("The vault is not on the server anymore. This may be the only copy of its items.")
         }
     }
+
+    private func rows(for vaults: [Vault]) -> some View {
+        ForEach(vaults, id: \.id) { vault in
+            VaultRow(vault: vault)
+                .tag(Place.vault(vault.id))
+                .contextMenu { VaultActions(vault: vault, model: model) }
+        }
+    }
 }
 
 /// Used by the context menu and the menu bar.
@@ -227,7 +237,7 @@ struct VaultActions: View {
             Divider()
             if vault.isAvailable {
                 Button("Delete…", systemImage: "trash") { model.vaultToDelete = vault }
-                    .disabled(vault.role != .owner)
+                    .disabled(!vault.canDelete)
             } else {
                 Button("Remove from This Mac…", systemImage: "trash") { model.vaultToForget = vault }
             }
@@ -254,8 +264,11 @@ private struct VaultRow: View {
     }
 }
 
-/// Tells the user in time to refuse.
-private struct EmergencyNotice: View {
+/// Leads to a page of the settings.
+private struct SettingsNotice: View {
+    let text: LocalizedStringKey
+    let symbol: String
+    let target: SettingsTab
     @Environment(AppModel.self) private var model
     #if os(macOS)
         @Environment(\.openSettings) private var openSettings
@@ -263,24 +276,53 @@ private struct EmergencyNotice: View {
     #endif
 
     var body: some View {
+        Button {
+            #if os(macOS)
+                tab = target
+                openSettings()
+            #else
+                model.sheet = .settings(target)
+            #endif
+        } label: {
+            Label(text, systemImage: symbol)
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Tells the user in time to refuse.
+private struct EmergencyNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         if let contact = model.snapshot.emergencyContacts.first(where: { $0.availableAt != nil }) {
-            Button {
-                #if os(macOS)
-                    tab = .emergency
-                    openSettings()
-                #else
-                    model.sheet = .settings(.emergency)
-                #endif
-            } label: {
-                Label("\(contact.email) asks for emergency access", systemImage: "staroflife")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 6)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+            SettingsNotice(
+                text: "\(contact.email) asks for emergency access", symbol: "staroflife", target: .emergency
+            )
+            .foregroundStyle(.red)
+        }
+    }
+}
+
+/// Someone has used an invitation and waits.
+private struct JoinNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let organization = model.snapshot.organizations.first(where: { !$0.requests.isEmpty }),
+            let request = organization.requests.first
+        {
+            SettingsNotice(
+                text: "\(request.email) wants to join “\(organization.name)”",
+                symbol: "person.badge.plus",
+                target: .organizations
+            )
+            .foregroundStyle(.secondary)
         }
     }
 }

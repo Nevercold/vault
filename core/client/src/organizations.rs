@@ -28,6 +28,10 @@ const KEYS_TYPE: &str = "organization-keys";
 const MEMBERSHIP_TYPE: &str = "organization";
 const INVITATION_TYPE: &str = "organization-invitation";
 
+/// Start of a link. It opens the app and not a page of the server, which could
+/// read the secret.
+const LINK: &str = "vault-invite:";
+
 const ATTEMPTS: usize = 3;
 
 /// Whether an item is a record of the client that users don't see.
@@ -136,7 +140,8 @@ struct Link {
 
 impl Link {
     fn parse(text: &str) -> Result<Link, Error> {
-        let (server, rest) = text.trim().split_once("/#org.").ok_or(Error::InvalidLink)?;
+        let rest = text.trim().strip_prefix(LINK).ok_or(Error::InvalidLink)?;
+        let (rest, server) = rest.split_once('@').ok_or(Error::InvalidLink)?;
         let mut parts = rest.split('.');
         let mut hash = || -> Result<Hash, Error> {
             let part = parts.next().ok_or(Error::InvalidLink)?;
@@ -152,7 +157,7 @@ impl Link {
             return Err(Error::InvalidLink);
         }
         Ok(Link {
-            server: server.to_owned(),
+            server: server.trim_end_matches('/').to_owned(),
             org_id,
             state,
             invitation_id: id.0,
@@ -944,12 +949,12 @@ impl Client {
         self.refresh_organization(id)?;
         self.save()?;
         Ok(format!(
-            "{}/#org.{}.{}.{}.{}",
-            self.server().trim_end_matches('/'),
+            "{LINK}{}.{}.{}.{}@{}",
             api::Hash::from(*id),
             api::Hash::from(state),
             api::Id::from(invitation_id),
             api::Hash::from(*secret),
+            self.server().trim_end_matches('/'),
         ))
     }
 

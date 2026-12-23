@@ -14,6 +14,16 @@
 				<string>otpauth</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>digital.wltr.vault.invitation</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>vault-invite</string>
+			</array>
+		</dict>
 	</array>
 	<key>VaultGroup</key>
 	<string>$(VAULT_GROUP)</string>
