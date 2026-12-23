@@ -8,6 +8,7 @@ dist/
 DerivedData/
 xcuserdata/
 /apps/apple/Core/
+/apps/apple/Local.xcconfig
 
 .env
 .env.*
