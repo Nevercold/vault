@@ -45,12 +45,32 @@ Names with `<id>` can occur several times. The id is 32 hex digits and random un
 | `totp` | `otpauth` URI |
 | `url.<id>` | map with 1: URL or pattern, 2: rule (0 exact host, 1 whole domain, 2 regular expression) |
 | `tag.<name>` | empty text |
-| `passkey.<credential id in hex>` | map, format open |
+| `passkey.<credential id in hex>` | map, see below |
 | `attachment.<id>` | map with 1: name, 2: size, 3: key, 4: ciphertext hash |
 | `custom.<id>` | map with 1: label, 2: value, 3: hidden (0 or 1) |
 | `cc-name`, `cc-number`, `given-name`, ... | text, named after the HTML `autocomplete` token |
 
-A `passkey` field is written once and can then only be removed.
+### Passkeys
+
+```cddl
+passkey = {
+  1: tstr,                            ; RP ID
+  2: tstr,                            ; user name
+  3: tstr,                            ; display name, may be empty
+  4: bytes,                           ; user handle
+  5: bytes,                           ; private key, PKCS #8
+  6: u,                               ; time of creation in milliseconds, 0 if unknown
+}
+```
+
+A `passkey` field is written once and can then only be removed. New credential ids are 32 random bytes. The key is ECDSA with P-256 and SHA-256 (ES256). Clients refuse to create a passkey if the website does not accept that.
+
+- The signature counter is always 0, because several devices use the same passkey.
+- The flags are user present, user verified, backup eligible and backed up. Clients unlock the account for every request, so the user is verified.
+- The attestation has the format `none`, and the AAGUID is zero.
+- A client only signs for the RP ID in the field. The browser or the operating system has checked that the website may use it.
+
+The entries correspond to `passkey` credentials in the Credential Exchange Format (CXF), which also contain a PKCS #8 key.
 
 ### Items used by clients
 
@@ -113,6 +133,5 @@ Without `base`, everything counts as changed. The result may then bring back a d
 
 ## 6. Open questions
 
-- I1: Format of passkey entries, aligned with CXF.
 - I2: Block format for attachments.
 - I3: Vaults with many thousand items transfer the whole list on every change. Measure before changing this.

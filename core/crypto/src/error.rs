@@ -20,6 +20,8 @@ pub enum Error {
     StaleKeyBundle,
     #[error("mistyped or incomplete key")]
     KeyText,
+    #[error("unsupported or damaged passkey")]
+    PasskeyKey,
     #[error(transparent)]
     State(#[from] vault_state::Error),
 }

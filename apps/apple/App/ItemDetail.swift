@@ -30,6 +30,11 @@ struct ItemDetail: View {
                     }
                 }
             }
+            if !item.passkeys.isEmpty {
+                Section {
+                    ForEach(item.passkeys) { PasskeyRow(passkey: $0) }
+                }
+            }
             if !item.urls.isEmpty {
                 Section {
                     ForEach(item.urls, id: \.self) { UrlRow(text: $0) }
@@ -197,6 +202,27 @@ private struct OneTimeCodeRow: View {
     private func grouped(_ code: String) -> String {
         let half = code.count / 2
         return code.prefix(half) + "\u{2009}" + code.dropFirst(half)
+    }
+}
+
+struct PasskeyRow: View {
+    let passkey: Passkey
+
+    var body: some View {
+        LabeledContent("Passkey") {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(name).textSelection(.enabled)
+                if let created = passkey.created {
+                    Text("Created on \(created.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var name: String {
+        [passkey.userName, passkey.relyingParty].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

@@ -10,6 +10,10 @@ enum AutoFillIdentity {
         try? await store.replaceCredentialIdentities(items.flatMap(identities))
     }
 
+    static func add(_ passkey: Passkey) async {
+        try? await ASCredentialIdentityStore.shared.saveCredentialIdentities([identity(of: passkey, record: nil)])
+    }
+
     static func removeAll() async {
         guard Storage.group != nil else { return }
         try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities()
@@ -19,11 +23,20 @@ enum AutoFillIdentity {
         "\(item.vaultId)/\(item.id)"
     }
 
+    private static func identity(of passkey: Passkey, record: String?) -> ASPasskeyCredentialIdentity {
+        ASPasskeyCredentialIdentity(
+            relyingPartyIdentifier: passkey.relyingParty, userName: passkey.userName,
+            credentialID: passkey.id, userHandle: passkey.userHandle, recordIdentifier: record
+        )
+    }
+
     private static func identities(of item: VaultItem) -> [any ASCredentialIdentity] {
-        guard item.deletedAt == nil, item.itemKind == .login else { return [] }
+        guard item.deletedAt == nil else { return [] }
         let record = recordIdentifier(of: item)
+        let passkeys = item.passkeys.map { identity(of: $0, record: record) }
+        guard item.itemKind == .login else { return passkeys }
         let user = item.text("username") ?? ""
-        return item.fields.flatMap { field -> [any ASCredentialIdentity] in
+        return passkeys + item.fields.flatMap { field -> [any ASCredentialIdentity] in
             guard case .url(let url, let rule) = field.value, let service = service(url, rule) else { return [] }
             var identities: [any ASCredentialIdentity] = []
             if item.text("password") != nil {

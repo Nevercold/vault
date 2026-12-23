@@ -17,6 +17,7 @@ vault-state = { path = "../state" }
 zeroize = "1.9"
 
 [dev-dependencies]
+p256 = { version = "0.14", features = ["ecdsa"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

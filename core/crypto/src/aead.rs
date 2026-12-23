@@ -94,6 +94,22 @@ impl AccountKey {
     pub fn open_local(&self, user_id: &Id, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         open(self.expose(), &local_context(user_id), sealed)
     }
+
+    /// Encrypts an item for the process that manages the local state.
+    pub fn seal_pending(&self, user_id: &Id, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        seal(self.expose(), &pending_context(user_id), plaintext)
+    }
+
+    pub fn open_pending(&self, user_id: &Id, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        open(self.expose(), &pending_context(user_id), sealed)
+    }
+}
+
+fn pending_context(user_id: &Id) -> Value {
+    Value::Array(vec![
+        Value::Text("vault/v1/pending-item".into()),
+        Value::Bytes(user_id.to_vec()),
+    ])
 }
 
 fn vault_key_context(vault_id: &Hash, key_epoch: u64) -> Value {

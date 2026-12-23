@@ -8,7 +8,11 @@ struct FillView: View {
             if model.isFinished {
                 Color.clear
             } else if model.isUnlocked {
-                ItemPicker()
+                if case .registration(let request) = model.kind {
+                    NewPasskeyView(request: request)
+                } else {
+                    ItemPicker()
+                }
             } else {
                 FillUnlockView()
             }
@@ -79,6 +83,59 @@ private struct FillUnlockView: View {
     }
 }
 
+private struct NewPasskeyView: View {
+    let request: PasskeyRegistrationRequest
+    @Environment(FillModel.self) private var model
+    /// Id of a login, or nil for a new item.
+    @State private var target: String?
+
+    var body: some View {
+        let logins = model.loginsForNewPasskey
+        VStack(spacing: 16) {
+            Image(systemName: "person.badge.key.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(spacing: 4) {
+                Text(verbatim: request.relyingParty)
+                    .font(.title2.bold())
+                Text(verbatim: request.userName)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            if !logins.isEmpty {
+                Picker("Save In", selection: $target) {
+                    Text("New Item").tag(String?.none)
+                    Divider()
+                    ForEach(logins, id: \.id) { login in
+                        Text(verbatim: "\(login.title) (\(login.subtitle))").tag(Optional(login.id))
+                    }
+                }
+                .fixedSize()
+            }
+            Button("Create Passkey") {
+                model.createPasskey(in: logins.first { $0.id == target })
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.isWorking)
+            if let message = model.message {
+                ErrorLabel(message)
+            } else if model.hasPasskeyForUser {
+                Text("Vault already has a passkey for this account. It is kept.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            target = logins.first { $0.text("username") == request.userName }?.id
+        }
+    }
+}
+
 private struct ItemPicker: View {
     @Environment(FillModel.self) private var model
     @FocusState private var isSearching: Bool
@@ -90,7 +147,15 @@ private struct ItemPicker: View {
             .labelsHidden()
             .focused($isSearching)
             .padding()
+        let passkeys = model.passkeys
         List {
+            if !passkeys.isEmpty {
+                Section("Passkeys") {
+                    ForEach(passkeys, id: \.passkey) { entry in
+                        row(entry.item.title, entry.passkey.userName) { model.use(entry.passkey) }
+                    }
+                }
+            }
             if !model.matching.isEmpty {
                 Section("For This Website") { rows(model.matching) }
             }
@@ -99,7 +164,7 @@ private struct ItemPicker: View {
             }
         }
         .overlay {
-            if model.matching.isEmpty && model.others.isEmpty {
+            if passkeys.isEmpty && model.matching.isEmpty && model.others.isEmpty {
                 if model.search.isEmpty {
                     ContentUnavailableView(
                         "No Matching Logins", systemImage: "key",
@@ -118,19 +183,24 @@ private struct ItemPicker: View {
 
     private func rows(_ items: [VaultItem]) -> some View {
         ForEach(items, id: \.id) { item in
-            Button { model.fill(item) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                    Text(details(item))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+            row(item.title, details(item)) { model.fill(item) }
         }
+    }
+
+    private func row(_ title: String, _ details: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(details)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isWorking)
     }
 
     /// The address helps to notice a login that belongs to another website.

@@ -185,6 +185,8 @@ struct ItemDraft {
     var names: [String]
     var urls: [Url] = []
     var customs: [Custom] = []
+    /// They can only be removed.
+    var passkeys: [Field] = []
     var tags = ""
 
     var id: String? { original?.id }
@@ -212,6 +214,8 @@ struct ItemDraft {
                 urls.append(Url(id: field.name, url: url, rule: rule))
             case .custom(let label, let text, let hidden):
                 customs.append(Custom(id: field.name, label: label, text: text, hidden: hidden))
+            case .passkey:
+                passkeys.append(field)
             case .tag:
                 break
             }
@@ -243,7 +247,7 @@ struct ItemDraft {
         for name in names where !name.isEmpty {
             fields.append(Field(name: "tag.\(name)", value: .tag(name: name)))
         }
-        return fields
+        return fields + passkeys
     }
 
     /// Only what has changed, so that edits on other devices are kept.

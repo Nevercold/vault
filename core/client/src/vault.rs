@@ -405,6 +405,17 @@ impl LocalVault {
         Ok(())
     }
 
+    /// Shows an item without storing it, for clients that only read.
+    pub fn preview(&mut self, id: Id, item: Item) {
+        let entry = self.working.entries.entry(id).or_insert(Entry {
+            revision: 1,
+            blob: [0; 32],
+            deleted_at: None,
+        });
+        entry.deleted_at = None;
+        self.items.insert(id, item);
+    }
+
     /// Takes over a newer state from the server. Local changes are kept.
     pub fn receive(
         &mut self,

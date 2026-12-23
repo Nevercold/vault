@@ -651,6 +651,26 @@
         }
       }
     },
+    "Create Passkey" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passkey erstellen"
+          }
+        }
+      }
+    },
+    "Created on %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstellt am %@"
+          }
+        }
+      }
+    },
     "Current Password" : {
       "localizations" : {
         "de" : {
@@ -1601,6 +1621,26 @@
         }
       }
     },
+    "Passkey" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passkey"
+          }
+        }
+      }
+    },
+    "Passkeys" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passkeys"
+          }
+        }
+      }
+    },
     "Password" : {
       "localizations" : {
         "de" : {
@@ -1761,6 +1801,16 @@
         }
       }
     },
+    "Remove Passkey" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passkey entfernen"
+          }
+        }
+      }
+    },
     "Remove Website" : {
       "localizations" : {
         "de" : {
@@ -1917,6 +1967,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sichern"
+          }
+        }
+      }
+    },
+    "Save In" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speichern in"
           }
         }
       }
@@ -2541,6 +2601,16 @@
         }
       }
     },
+    "Vault already has a passkey for this account. It is kept." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Vault gibt es schon einen Passkey für diesen Account. Er bleibt erhalten."
+          }
+        }
+      }
+    },
     "Vault also locks when the Mac is locked or goes to sleep. Copied passwords are cleared after 90 seconds." : {
       "localizations" : {
         "de" : {
@@ -2627,6 +2697,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Du kannst Tresore mit Personen teilen, deren Fingerabdruck du verglichen hast."
+          }
+        }
+      }
+    },
+    "You can’t sign in with a passkey after you have removed it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit einem entfernten Passkey kannst du dich nicht mehr anmelden."
           }
         }
       }

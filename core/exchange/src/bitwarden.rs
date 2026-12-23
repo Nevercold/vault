@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use vault_model::Item;
+use vault_model::{Item, Passkey};
 use vault_state::cbor::Value;
 use zeroize::Zeroizing;
 
-use crate::{Draft, Error, Import, UrlRule};
+use crate::fido::Credential;
+use crate::{Draft, Error, Import, UrlRule, uuid};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -60,12 +61,13 @@ struct Custom {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 struct Login {
     uris: Option<Vec<Uri>>,
     username: Option<String>,
     password: Option<String>,
     totp: Option<String>,
+    fido2_credentials: Option<Vec<Credential>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -181,6 +183,12 @@ pub(crate) fn read(contents: &[u8]) -> Result<Import, Error> {
                 };
                 draft.url(uri.uri.as_deref().unwrap_or_default(), rule)?;
             }
+            for credential in login.fido2_credentials.iter().flatten() {
+                match credential.passkey() {
+                    Some(passkey) => draft.passkey(&passkey),
+                    None => import.skipped += 1,
+                }
+            }
         }
         for (fields, names) in [
             (&entry.card, CARD_FIELDS),
@@ -254,6 +262,12 @@ pub(crate) fn write<'a>(
                     username: item.text("username").map(str::to_owned),
                     password: item.text("password").map(str::to_owned),
                     totp: item.text("totp").map(str::to_owned),
+                    fido2_credentials: Some(
+                        item.fields()
+                            .filter_map(|(name, value)| Passkey::from_field(name, value))
+                            .map(|passkey| Credential::new(&passkey))
+                            .collect(),
+                    ),
                 });
             }
         }
@@ -292,14 +306,7 @@ fn random_uuid() -> Result<String, Error> {
     // Version 4, variant 1
     bytes = bytes & !(0xf << 76) | 4 << 76;
     bytes = bytes & !(0x3 << 62) | 2 << 62;
-    Ok(format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        bytes >> 96,
-        bytes >> 80 & 0xffff,
-        bytes >> 64 & 0xffff,
-        bytes >> 48 & 0xffff,
-        bytes & 0xffff_ffff_ffff
-    ))
+    Ok(uuid(bytes.to_be_bytes()))
 }
 
 fn folder(folders: &mut Vec<Folder>, name: &str) -> Result<String, Error> {
@@ -419,6 +426,24 @@ mod tests {
         ));
         let third = import_encrypted(&encrypted, "export password").unwrap();
         assert_eq!(normalized(&third.drafts), normalized(&first.drafts));
+    }
+
+    #[test]
+    fn passkeys_survive_export_and_import() {
+        let mut draft = Draft::new("login", "Mail");
+        let mut passkey = Passkey::create("example.org", "ada", b"1", 1_700_000_000_123).unwrap();
+        draft.passkey(&passkey);
+        passkey.credential_id.truncate(16);
+        draft.passkey(&passkey);
+        let export = export_plain(items(std::slice::from_ref(&draft)).iter()).unwrap();
+        let import = import(&export).unwrap();
+        assert_eq!(normalized(&import.drafts), normalized(&[draft]));
+
+        let text = String::from_utf8(export.to_vec()).unwrap();
+        assert!(text.contains("\"2023-11-14T22:13:20.123Z\""));
+        let damaged = text.replace("\"keyValue\": \"", "\"keyValue\": \"AAAA");
+        let import = super::read(damaged.as_bytes()).unwrap();
+        assert_eq!((import.drafts.len(), import.skipped), (1, 2));
     }
 
     #[test]

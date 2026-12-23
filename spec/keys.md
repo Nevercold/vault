@@ -59,6 +59,7 @@ The associated data is a deterministic CBOR array. Its first element names the p
 | Item list | `vault_key` | `["vault/v1/item-list", vault_id, seq]` |
 | Own `vault_key` | `account_key` | `["vault/v1/vault-key", vault_id, key_epoch]` |
 | Local state of a device | `account_key` | `["vault/v1/local-state", user_id]` |
+| New passkey that is not part of the local state yet | `account_key` | `["vault/v1/pending-item", user_id]` |
 | `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local" / "quick"]` |
 | Identity | `account_key` | `["vault/v1/identity", user_id, number]` |
 

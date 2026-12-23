@@ -253,17 +253,98 @@ fn parse_quick_key(bytes: Vec<u8>) -> Result<QuickKey> {
     ))
 }
 
-/// Reads the account, even while a session is open in another process.
-#[uniffi::export]
-pub fn read_account(directory: &str, password: &str) -> Result<Snapshot> {
-    Ok(snapshot(&Client::read(Path::new(directory), password)?))
+/// Answer to the request of a website to sign in with a passkey.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyAssertion {
+    pub user_handle: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
-/// Like [`read_account`], with a key from [`Session::create_quick_key`].
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyRegistration {
+    pub credential_id: Vec<u8>,
+    pub attestation_object: Vec<u8>,
+}
+
+/// An unlocked account for AutoFill. It also works while a session is open in
+/// another process, and can only add passkeys.
+#[derive(uniffi::Object)]
+pub struct Reader(Mutex<Client>);
+
+impl Reader {
+    fn client(&self) -> MutexGuard<'_, Client> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[uniffi::export]
-pub fn read_account_quick(directory: &str, key: Vec<u8>) -> Result<Snapshot> {
-    let key = parse_quick_key(key)?;
-    Ok(snapshot(&Client::read_quick(Path::new(directory), &key)?))
+impl Reader {
+    #[uniffi::constructor]
+    pub fn unlock(directory: &str, password: &str) -> Result<Arc<Reader>> {
+        let client = Client::read(Path::new(directory), password)?;
+        Ok(Arc::new(Reader(Mutex::new(client))))
+    }
+
+    /// `key` is from [`Session::create_quick_key`].
+    #[uniffi::constructor]
+    pub fn unlock_quick(directory: &str, key: Vec<u8>) -> Result<Arc<Reader>> {
+        let client = Client::read_quick(Path::new(directory), &parse_quick_key(key)?)?;
+        Ok(Arc::new(Reader(Mutex::new(client))))
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        snapshot(&self.client())
+    }
+
+    /// The system has checked that the request comes from the website with
+    /// this domain, or from an app that belongs to it.
+    pub fn use_passkey(
+        &self,
+        credential_id: Vec<u8>,
+        rp_id: &str,
+        client_data_hash: Vec<u8>,
+    ) -> Result<PasskeyAssertion> {
+        let passkey = self
+            .client()
+            .passkey(&credential_id)
+            .filter(|passkey| passkey.rp_id == rp_id)
+            .ok_or(VaultError::NotFound)?;
+        let assertion = passkey
+            .sign(&client_data_hash)
+            .map_err(|e| VaultError::Other(e.to_string()))?;
+        Ok(PasskeyAssertion {
+            user_handle: passkey.user_handle,
+            authenticator_data: assertion.authenticator_data,
+            signature: assertion.signature,
+        })
+    }
+
+    /// Creates and saves a passkey, in a new item unless `vault_id` and
+    /// `item_id` name an existing one. The session in the app takes it over
+    /// with its next sync.
+    pub fn create_passkey(
+        &self,
+        rp_id: &str,
+        user_name: &str,
+        user_handle: Vec<u8>,
+        vault_id: Option<String>,
+        item_id: Option<String>,
+    ) -> Result<PasskeyRegistration> {
+        let target = match (vault_id, item_id) {
+            (Some(vault), Some(item)) => Some((from_hex(&vault)?, from_hex(&item)?)),
+            _ => None,
+        };
+        let passkey = Client::new_passkey(rp_id, user_name, &user_handle)?;
+        let registration = PasskeyRegistration {
+            credential_id: passkey.credential_id.clone(),
+            attestation_object: passkey
+                .attestation()
+                .map_err(|e| VaultError::Other(e.to_string()))?,
+        };
+        self.client().add_passkey(passkey, target)?;
+        Ok(registration)
+    }
 }
 
 /// Whether an item with this URL may be filled in at `target`, which is a URL
@@ -547,7 +628,9 @@ impl Session {
         self.update(|client| {
             let edit = |item: &mut vault_client::ItemWriter| {
                 for field in &fields {
-                    item.set(&field.name, field.value.encode())?;
+                    if let Some(value) = field.value.encode() {
+                        item.set(&field.name, value)?;
+                    }
                 }
                 for name in &removed {
                     if item.item().get(name).is_some() {

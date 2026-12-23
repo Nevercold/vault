@@ -1,8 +1,9 @@
 import AuthenticationServices
 import SwiftUI
 
-/// Fills logins and one-time codes into other apps. It has no network access
-/// and only reads what the app has stored.
+/// Fills logins, one-time codes and passkeys into other apps. It has no network
+/// access. The only thing it stores are new passkeys, which the app then takes
+/// over.
 final class CredentialProvider: ASCredentialProviderViewController {
     private let model = FillModel()
 
@@ -16,6 +17,18 @@ final class CredentialProvider: ASCredentialProviderViewController {
         model.start(.password, for: serviceIdentifiers.map(\.identifier))
     }
 
+    override func prepareCredentialList(
+        for serviceIdentifiers: [ASCredentialServiceIdentifier],
+        requestParameters: ASPasskeyCredentialRequestParameters
+    ) {
+        let request = PasskeyRequest(
+            relyingParty: requestParameters.relyingPartyIdentifier,
+            clientDataHash: requestParameters.clientDataHash,
+            allowed: requestParameters.allowedCredentials
+        )
+        model.start(.passkey(request), for: serviceIdentifiers.map(\.identifier))
+    }
+
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         model.start(.oneTimeCode, for: serviceIdentifiers.map(\.identifier))
     }
@@ -27,8 +40,37 @@ final class CredentialProvider: ASCredentialProviderViewController {
 
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         let identity = credentialRequest.credentialIdentity
+        if let request = credentialRequest as? ASPasskeyCredentialRequest,
+            let passkey = identity as? ASPasskeyCredentialIdentity
+        {
+            let request = PasskeyRequest(
+                relyingParty: passkey.relyingPartyIdentifier,
+                clientDataHash: request.clientDataHash,
+                chosen: passkey.credentialID
+            )
+            model.start(.passkey(request), for: [passkey.relyingPartyIdentifier])
+            return
+        }
         let kind: FillModel.Kind = credentialRequest.type == .oneTimeCode ? .oneTimeCode : .password
         model.start(kind, for: [identity.serviceIdentifier.identifier], record: identity.recordIdentifier)
+    }
+
+    override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        guard let request = registrationRequest as? ASPasskeyCredentialRequest,
+            let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
+            request.supportedAlgorithms.contains(.ES256)
+        else {
+            cancel(.failed)
+            return
+        }
+        let registration = PasskeyRegistrationRequest(
+            relyingParty: identity.relyingPartyIdentifier,
+            userName: identity.userName,
+            userHandle: identity.userHandle,
+            clientDataHash: request.clientDataHash,
+            excluded: request.excludedCredentials?.map(\.credentialID) ?? []
+        )
+        model.start(.registration(registration), for: [identity.relyingPartyIdentifier])
     }
 
     private func finish(_ result: FillModel.Result) {
@@ -37,6 +79,28 @@ final class CredentialProvider: ASCredentialProviderViewController {
             extensionContext.completeRequest(withSelectedCredential: ASPasswordCredential(user: user, password: password))
         case .oneTimeCode(let code):
             extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
+        case .passkey(let request, let id, let assertion):
+            extensionContext.completeAssertionRequest(
+                using: ASPasskeyAssertionCredential(
+                    userHandle: assertion.userHandle,
+                    relyingParty: request.relyingParty,
+                    signature: assertion.signature,
+                    clientDataHash: request.clientDataHash,
+                    authenticatorData: assertion.authenticatorData,
+                    credentialID: id
+                )
+            )
+        case .registration(let request, let passkey):
+            extensionContext.completeRegistrationRequest(
+                using: ASPasskeyRegistrationCredential(
+                    relyingParty: request.relyingParty,
+                    clientDataHash: request.clientDataHash,
+                    credentialID: passkey.credentialId,
+                    attestationObject: passkey.attestationObject
+                )
+            )
+        case .alreadyRegistered:
+            cancel(.matchedExcludedCredential)
         case .cancelled:
             cancel(.userCanceled)
         }

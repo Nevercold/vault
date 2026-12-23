@@ -32,6 +32,7 @@ struct ItemEditor: View {
                         }
                     }
                 }
+                if !draft.passkeys.isEmpty { passkeys }
                 if draft.kind == .login { websites }
                 customFields
                 Section {
@@ -55,6 +56,22 @@ struct ItemEditor: View {
         }
         .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 560)
         .onAppear { isTitleFocused = draft.id == nil }
+    }
+
+    private var passkeys: some View {
+        Section {
+            ForEach(draft.passkeys, id: \.name) { field in
+                if let passkey = field.passkey {
+                    HStack {
+                        PasskeyRow(passkey: passkey)
+                        RemoveButton("Remove Passkey") { draft.passkeys.removeAll { $0.name == field.name } }
+                    }
+                }
+            }
+        } footer: {
+            Text("You can’t sign in with a passkey after you have removed it.")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var websites: some View {

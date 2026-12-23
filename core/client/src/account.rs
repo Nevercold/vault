@@ -475,6 +475,8 @@ impl Client {
 
     /// Takes over an `account_key` that another device has replaced.
     fn refresh_account(&mut self, password: &str, kek: &Kek) -> Result<(), Error> {
+        // They can't be read with the new key.
+        self.take_pending()?;
         let account = self.call(&api::GetAccount {})?;
         if self.server_is_behind(&account)? {
             return self.repair_account(&account);
@@ -708,6 +710,8 @@ impl Client {
             pushes,
         })?;
 
+        // Passkeys that were added since the sync need the old key.
+        let pending = self.read_pending()?;
         self.profile = profile;
         self.account_key = account_key;
         self.state.account.credentials = credentials;
@@ -718,6 +722,7 @@ impl Client {
             }
         }
         self.save()?;
+        self.take(pending)?;
         self.collect_garbage()
     }
 

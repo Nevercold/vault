@@ -96,6 +96,7 @@ final class AppModel {
         let exists = (try? accountExists(directory: directory)) ?? false
         phase = exists ? .locked : .welcome
         autoLock = AutoLock { [weak self] in self?.lock() }
+        PasskeyNotification.observe { [weak self] in self?.sync() }
     }
 
     var session: Session? {

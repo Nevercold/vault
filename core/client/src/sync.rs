@@ -59,8 +59,10 @@ fn fetch_blobs(
 }
 
 impl Client {
-    /// Exchanges all changes with the server.
+    /// Exchanges all changes with the server, including new passkeys from the
+    /// AutoFill extension.
     pub fn sync(&mut self) -> Result<Report, Error> {
+        self.take_pending()?;
         self.sync_account()?;
         let report = self.sync_vaults()?;
         self.collect_garbage()?;

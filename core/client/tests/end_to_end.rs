@@ -649,6 +649,72 @@ fn diverged_histories_are_merged() {
 }
 
 #[test]
+fn passkeys_get_from_the_extension_into_the_account() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, mut kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let mail = add_login(&mut a, &home, "Mail", "x");
+    sync(&mut a);
+    let directory = a.directory.path().to_owned();
+    let pending = || {
+        std::fs::read_dir(directory.join("pending"))
+            .unwrap()
+            .count()
+    };
+    let create = |target| {
+        let passkey = Client::new_passkey("example.org", "ada", b"1").unwrap();
+        let mut reader = Client::read(&directory, PASSWORD).unwrap();
+        reader.add_passkey(passkey.clone(), target).unwrap();
+        assert!(reader.passkey(&passkey.credential_id).is_some());
+        passkey
+    };
+
+    // The app is open meanwhile and holds the lock.
+    let first = create(None);
+    let second = create(Some((home, mail)));
+    assert_eq!(pending(), 2);
+    assert_eq!(a.passkeys().count(), 0);
+    let reader = Client::read(&directory, PASSWORD).unwrap();
+    assert_eq!(reader.passkeys().count(), 2);
+    assert_eq!(titles(&reader, &home), ["Mail", "example.org"]);
+
+    // A damaged file does no harm.
+    std::fs::write(directory.join("pending").join("0"), b"damaged").unwrap();
+    sync(&mut a);
+    assert_eq!(pending(), 1);
+    let item = a.item(&home, &mail).unwrap();
+    assert!(item.get(&second.field_name()).is_some());
+
+    // Removed passkeys do not come back.
+    a.edit_item(&home, &mail, |item| item.remove(&second.field_name()))
+        .unwrap();
+    sync(&mut a);
+    let b = sign_in(&server, "ada@example.org", &kit.secret_key);
+    let stored: Vec<_> = b.passkeys().collect();
+    assert_eq!(stored, [first]);
+
+    // A new account key must not make one unreadable.
+    let third = create(None);
+    kit.recovery_key = Kit::generate().unwrap().recovery_key;
+    a.change_password(PASSWORD, NEW_PASSWORD, &kit).unwrap();
+    assert!(a.passkey(&third.credential_id).is_some());
+
+    // Taken over when the app is unlocked.
+    let Device { directory, client } = a;
+    drop(client);
+    let passkey = Client::new_passkey("example.com", "ada", b"1").unwrap();
+    Client::read(directory.path(), NEW_PASSWORD)
+        .unwrap()
+        .add_passkey(passkey.clone(), None)
+        .unwrap();
+    drop(Client::unlock(directory.path(), NEW_PASSWORD).unwrap());
+    let files = std::fs::read_dir(directory.path().join("pending")).unwrap();
+    assert_eq!(files.count(), 1);
+    let client = Client::unlock(directory.path(), NEW_PASSWORD).unwrap();
+    assert!(client.passkey(&passkey.credential_id).is_some());
+}
+
+#[test]
 fn local_files_contain_no_plaintext() {
     let server = Server::new(RegistrationMode::Open);
     let (mut a, _) = register(&server, "ada@example.org");

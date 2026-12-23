@@ -2,8 +2,8 @@
 
 use vault_client::RegistrationMode;
 use vault_ffi::{
-    Account, Field, FieldValue, Session, UrlRule, VaultError, account_exists, new_emergency_kit,
-    one_time_code, read_account_quick,
+    Account, Field, FieldValue, Reader, Session, UrlRule, VaultError, account_exists,
+    new_emergency_kit, one_time_code,
 };
 use vault_server::{App, Config, Database};
 
@@ -80,11 +80,44 @@ fn items_survive_the_way_through_the_bindings() {
     let session = Session::unlock(&first, &account.password).unwrap();
     assert_eq!(session.snapshot().items.len(), 1);
     let key = session.create_quick_key().unwrap();
-    assert_eq!(read_account_quick(&first, key).unwrap().items.len(), 1);
+    let reader = Reader::unlock_quick(&first, key).unwrap();
+    assert_eq!(reader.snapshot().items.len(), 1);
     assert!(matches!(
-        read_account_quick(&first, vec![0; 32]),
+        Reader::unlock_quick(&first, vec![0; 32]),
         Err(VaultError::WrongPassword)
     ));
+
+    let created = reader
+        .create_passkey(
+            "example.org",
+            "ada",
+            vec![1],
+            Some(home.clone()),
+            Some(id.clone()),
+        )
+        .unwrap();
+    let sign = |rp_id: &str| reader.use_passkey(created.credential_id.clone(), rp_id, vec![0; 32]);
+    assert_eq!(sign("example.org").unwrap().user_handle, [1]);
+    assert!(matches!(sign("example.com"), Err(VaultError::NotFound)));
+    session.sync().unwrap();
+    let mut fields = session.snapshot().items.remove(0).fields;
+    let passkey = fields
+        .iter()
+        .find(|f| matches!(f.value, FieldValue::Passkey { .. }))
+        .unwrap()
+        .name
+        .clone();
+    // Apps send all fields back when they save an item.
+    fields.push(text("username", "ada"));
+    session
+        .save_item(&home, Some(id.clone()), fields.clone(), vec![])
+        .unwrap();
+    assert_eq!(session.snapshot().items[0].fields.len(), fields.len());
+    session
+        .save_item(&home, Some(id.clone()), vec![], vec![passkey])
+        .unwrap();
+    assert_eq!(session.snapshot().items[0].fields.len(), fields.len() - 1);
+
     assert!(matches!(
         session.delete_item("zz", &id),
         Err(VaultError::NotFound)

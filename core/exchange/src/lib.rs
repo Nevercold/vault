@@ -4,12 +4,13 @@
 //! can read it.
 
 mod bitwarden;
+mod fido;
 mod table;
 
 use std::io::{Read, Write};
 
 use age::secrecy::SecretString;
-use vault_model::Item;
+use vault_model::{Item, Passkey};
 use vault_state::cbor::{Value, record};
 use zeroize::Zeroizing;
 
@@ -47,6 +48,18 @@ fn random_name(prefix: &str) -> Result<String, Error> {
     Ok(format!("{prefix}.{id}"))
 }
 
+fn uuid(bytes: [u8; 16]) -> String {
+    let bytes = u128::from_be_bytes(bytes);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        bytes >> 96,
+        bytes >> 80 & 0xffff,
+        bytes >> 64 & 0xffff,
+        bytes >> 48 & 0xffff,
+        bytes & 0xffff_ffff_ffff
+    )
+}
+
 impl Draft {
     pub fn new(kind: &str, title: &str) -> Draft {
         let mut draft = Draft::default();
@@ -80,6 +93,10 @@ impl Draft {
             self.fields.push((random_name("custom")?, value));
         }
         Ok(())
+    }
+
+    pub fn passkey(&mut self, passkey: &Passkey) {
+        self.fields.push((passkey.field_name(), passkey.to_value()));
     }
 
     pub fn tag(&mut self, name: &str) {

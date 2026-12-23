@@ -10,6 +10,7 @@ use vault_protocol::{Account, Bytes, Fixed, Hash, Id};
 use crate::Error;
 
 const ACCOUNT: &str = "account.json";
+const PENDING: &str = "pending";
 const FORMAT: u32 = 1;
 
 /// The only file with state. It is always replaced as a whole.
@@ -121,10 +122,15 @@ impl Store {
         }
     }
 
+    pub fn is_writable(&self) -> bool {
+        self.lock.is_some()
+    }
+
     fn require_lock(&self) -> Result<(), Error> {
-        match self.lock {
-            Some(_) => Ok(()),
-            None => Err(Error::InUse),
+        if self.is_writable() {
+            Ok(())
+        } else {
+            Err(Error::InUse)
         }
     }
 
@@ -181,7 +187,56 @@ impl Store {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
+        for (path, _) in self.pending()? {
+            fs::remove_file(path)?;
+        }
         self.retain_blobs(&HashSet::new())
+    }
+
+    /// Leaves an encrypted item for the process that holds the lock. This is
+    /// the only thing that can be written without it.
+    pub fn put_pending(&self, contents: &[u8]) -> Result<(), Error> {
+        let directory = self.directory.join(PENDING);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.recursive(true).create(&directory)?;
+        let name = hex(&vault_crypto::random()?);
+        let temporary = directory.join(format!("{name}.tmp"));
+        let mut file = private(OpenOptions::new().write(true).create_new(true)).open(&temporary)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&temporary, directory.join(name))?;
+        #[cfg(unix)]
+        File::open(&directory)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Contents and paths of all files from [`Self::put_pending`].
+    pub fn pending(&self) -> Result<Vec<(PathBuf, Vec<u8>)>, Error> {
+        let entries = match fs::read_dir(self.directory.join(PENDING)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut files = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some() {
+                continue;
+            }
+            match fs::read(&path) {
+                Ok(contents) => files.push((path, contents)),
+                // The other process has just taken it.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(files)
+    }
+
+    pub fn remove_pending(&self, path: &Path) -> Result<(), Error> {
+        self.require_lock()?;
+        Ok(fs::remove_file(path)?)
     }
 
     fn blob_path(&self, hash: &vault_state::Hash) -> PathBuf {

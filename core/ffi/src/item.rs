@@ -1,4 +1,4 @@
-use vault_client::{Item, Value};
+use vault_client::{Item, Passkey, Value};
 use vault_state::cbor::record;
 
 /// How a URL is matched.
@@ -25,6 +25,16 @@ pub enum FieldValue {
     },
     Tag {
         name: String,
+    },
+    /// The private key stays in the library. These fields can be removed, but
+    /// not written.
+    Passkey {
+        credential_id: Vec<u8>,
+        rp_id: String,
+        user_name: String,
+        user_handle: Vec<u8>,
+        /// Milliseconds since 1970, or 0 if unknown.
+        created_at: u64,
     },
 }
 
@@ -100,14 +110,25 @@ impl FieldValue {
                 hidden,
             });
         }
+        if name.starts_with("passkey.") {
+            let passkey = Passkey::from_field(name, value)?;
+            return Some(FieldValue::Passkey {
+                credential_id: passkey.credential_id,
+                rp_id: passkey.rp_id,
+                user_name: passkey.user_name,
+                user_handle: passkey.user_handle,
+                created_at: passkey.created_at,
+            });
+        }
         match value {
             Value::Text(text) => Some(FieldValue::Text { text: text.clone() }),
             _ => None,
         }
     }
 
-    pub(crate) fn encode(&self) -> Value {
-        match self {
+    /// Returns `None` for fields that cannot be written.
+    pub(crate) fn encode(&self) -> Option<Value> {
+        Some(match self {
             FieldValue::Text { text } => Value::Text(text.clone()),
             FieldValue::Url { url, rule } => {
                 let rule = match rule {
@@ -127,6 +148,7 @@ impl FieldValue {
                 Value::Uint((*hidden).into()),
             ]),
             FieldValue::Tag { .. } => Value::Text(String::new()),
-        }
+            FieldValue::Passkey { .. } => return None,
+        })
     }
 }

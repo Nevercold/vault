@@ -50,7 +50,11 @@ pub struct ItemWriter<'a> {
     clock: &'a mut ClockSource,
 }
 
-impl ItemWriter<'_> {
+impl<'a> ItemWriter<'a> {
+    pub(crate) fn new(item: &'a mut Item, clock: &'a mut ClockSource) -> Self {
+        ItemWriter { item, clock }
+    }
+
     pub fn item(&self) -> &Item {
         self.item
     }
@@ -116,6 +120,8 @@ impl Client {
         store: Store,
         unwrap: impl FnOnce(&Profile) -> Result<AccountKey, Error>,
     ) -> Result<Client, Error> {
+        // Before the state: another process may be moving them there.
+        let pending = store.pending()?;
         let profile = store.load()?;
         let transport = Arc::new(Http::new(&profile.server)?);
         let user_id = profile.user_id.0;
@@ -142,6 +148,7 @@ impl Client {
             client.vaults.insert(id.0, vault);
         }
         client.observe_items();
+        client.take(client.decrypt(pending))?;
         Ok(client)
     }
 
@@ -371,17 +378,14 @@ impl Client {
         self.require_role(vault, Role::Write)?;
         let old = self.vault(vault)?.item(&id).cloned();
         let mut item = old.clone().unwrap_or_default();
-        edit(&mut ItemWriter {
-            item: &mut item,
-            clock: &mut self.clock,
-        })?;
+        edit(&mut ItemWriter::new(&mut item, &mut self.clock))?;
         if old.as_ref() == Some(&item) {
             return Ok(());
         }
         self.put(vault, id, item, None)
     }
 
-    fn put(
+    pub(crate) fn put(
         &mut self,
         vault: &Hash,
         id: Id,

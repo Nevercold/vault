@@ -12,7 +12,7 @@ open Vault.xcodeproj
 Touch ID and AutoFill need entitlements that Apple only grants to developer accounts. `Signing.xcconfig` describes how to sign with yours. Without one, the app works without them.
 
 - `App/` is the app. Views only read the snapshot in `AppModel`.
-- `AutoFill/` is the extension that fills in passwords and one-time codes. It has no network access and only reads the data of the app.
+- `AutoFill/` is the extension that fills in passwords, one-time codes and passkeys. It has no network access and only reads the data of the app. New passkeys are left in an encrypted file, which the app takes over.
 - `Shared/` is compiled into both. Calls into the library block, so they go through `inBackground`.
 
 The encrypted data is in the container of the app group, under `Library/Application Support/Vault`. Without a developer account it is in the sandbox container of the app, under `Application Support/Vault`.
