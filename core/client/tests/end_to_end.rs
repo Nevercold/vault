@@ -340,6 +340,42 @@ fn password_change_rotates_everything() {
 }
 
 #[test]
+fn quick_keys_unlock_until_the_password_changes() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let id = add_login(&mut a, &home, "Mail", "secret");
+    let replaced = a.create_quick_key().unwrap();
+    let key = a.create_quick_key().unwrap();
+    a.reconnect(PASSWORD, None).unwrap();
+
+    // Works while the account is in use, but only for reading.
+    let path = a.directory.path().to_owned();
+    let mut reader = Client::read_quick(&path, &key).unwrap();
+    assert_eq!(text(&reader, &home, &id, "password"), "secret");
+    assert!(matches!(
+        reader.edit_item(&home, &id, |item| item.set_text("password", "x")),
+        Err(Error::InUse)
+    ));
+    assert!(matches!(reader.clear(), Err(Error::InUse)));
+    assert!(Client::read(&path, PASSWORD).is_ok());
+    let wrong = |result: Result<Client, Error>| matches!(result, Err(Error::WrongPassword));
+    assert!(wrong(Client::read(&path, NEW_PASSWORD)));
+    assert!(wrong(Client::read_quick(&path, &replaced)));
+
+    let Device { directory, client } = a;
+    drop(client);
+    let client = Client::unlock_quick(&path, &key).unwrap();
+    let mut a = Device { directory, client };
+    a.change_password(PASSWORD, NEW_PASSWORD, &kit).unwrap();
+    assert!(wrong(Client::read_quick(&path, &key)));
+
+    let key = a.create_quick_key().unwrap();
+    a.delete_quick_key().unwrap();
+    assert!(wrong(Client::read_quick(&path, &key)));
+}
+
+#[test]
 fn recovery_replaces_all_credentials() {
     let server = Server::new(RegistrationMode::Open);
     let (mut a, kit) = register(&server, "ada@example.org");

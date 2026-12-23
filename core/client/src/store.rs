@@ -25,6 +25,9 @@ pub(crate) struct Profile {
     pub local_salt: Fixed<16>,
     /// The `account_key`, encrypted with the master password.
     pub local_wrap: Bytes,
+    /// The `account_key`, encrypted with a key from the system's key store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_wrap: Option<Bytes>,
     /// [`State`], encrypted with the `account_key`.
     pub state: Bytes,
 }
@@ -41,6 +44,7 @@ impl Profile {
             level: 0,
             local_salt: Fixed([0; 16]),
             local_wrap: Bytes::default(),
+            quick_wrap: None,
             state: Bytes::default(),
         }
     }
@@ -72,10 +76,11 @@ pub(crate) struct VaultData {
     pub available: bool,
 }
 
-/// Directory with the data of one account. Only one process can use it.
+/// Directory with the data of one account. Only one process can change it.
 pub(crate) struct Store {
     directory: PathBuf,
-    _lock: File,
+    /// Missing if the store was opened for reading.
+    lock: Option<File>,
 }
 
 fn private(options: &mut OpenOptions) -> &mut OpenOptions {
@@ -103,13 +108,30 @@ impl Store {
         }
         Ok(Store {
             directory: directory.to_owned(),
-            _lock: lock,
+            lock: Some(lock),
         })
+    }
+
+    /// Reads while another process may be changing the data. This can fail if a
+    /// file is replaced in between.
+    pub fn open_for_reading(directory: &Path) -> Store {
+        Store {
+            directory: directory.to_owned(),
+            lock: None,
+        }
+    }
+
+    fn require_lock(&self) -> Result<(), Error> {
+        match self.lock {
+            Some(_) => Ok(()),
+            None => Err(Error::InUse),
+        }
     }
 
     /// Writes to a temporary file first, so that a crash leaves either the old
     /// or the new contents.
     fn write(&self, path: &Path, contents: &[u8]) -> Result<(), Error> {
+        self.require_lock()?;
         let temporary = self.directory.join("new.tmp");
         let mut file =
             private(OpenOptions::new().write(true).create(true).truncate(true)).open(&temporary)?;
@@ -154,6 +176,7 @@ impl Store {
 
     /// Removes all data of the account.
     pub fn clear(&self) -> Result<(), Error> {
+        self.require_lock()?;
         match fs::remove_file(self.directory.join(ACCOUNT)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -187,6 +210,7 @@ impl Store {
     }
 
     pub fn retain_blobs(&self, keep: &HashSet<vault_state::Hash>) -> Result<(), Error> {
+        self.require_lock()?;
         let keep: HashSet<String> = keep.iter().map(hex).collect();
         for entry in fs::read_dir(self.directory.join("blobs"))? {
             let entry = entry?;

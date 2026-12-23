@@ -159,6 +159,7 @@ fn account_key_wraps_are_bound_to_user_and_kind() {
     assert_eq!(error(&USER, WrapKind::Local), None);
     assert_eq!(error(&OTHER_USER, WrapKind::Local), Some(Error::Decrypt));
     assert_eq!(error(&USER, WrapKind::Opaque), Some(Error::Decrypt));
+    assert_eq!(error(&USER, WrapKind::Quick), Some(Error::Decrypt));
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vault_crypto::{AccountKey, Identity, SecretKey};
+use vault_crypto::{AccountKey, Identity, QuickKey, SecretKey, WrapKind};
 use vault_model::{ClockSource, Item};
 use vault_protocol::Call;
 use vault_state::cbor::Value;
@@ -81,20 +81,45 @@ pub(crate) fn now() -> u64 {
 impl Client {
     /// Opens the account on this device without contacting the server.
     pub fn unlock(directory: &Path, password: &str) -> Result<Client, Error> {
-        let store = Store::open(directory)?;
-        let profile = store.load()?;
-        let transport = Arc::new(Http::new(&profile.server)?);
-        Self::unlock_with(store, profile, transport, password)
+        Self::open(Store::open(directory)?, |p| p.unwrap(password))
     }
 
-    pub(crate) fn unlock_with(
-        store: Store,
-        profile: Profile,
-        transport: Arc<dyn Transport>,
-        password: &str,
+    /// Like [`Client::unlock`], with a key from [`Client::create_quick_key`].
+    pub fn unlock_quick(directory: &Path, key: &QuickKey) -> Result<Client, Error> {
+        Self::open(Store::open(directory)?, |p| p.unwrap_quick(key))
+    }
+
+    /// Opens the account even if another process is using it. The client can
+    /// only be used for reading.
+    pub fn read(directory: &Path, password: &str) -> Result<Client, Error> {
+        Self::open_for_reading(directory, |p| p.unwrap(password))
+    }
+
+    /// Like [`Client::read`], with a key from [`Client::create_quick_key`].
+    pub fn read_quick(directory: &Path, key: &QuickKey) -> Result<Client, Error> {
+        Self::open_for_reading(directory, |p| p.unwrap_quick(key))
+    }
+
+    fn open_for_reading(
+        directory: &Path,
+        unwrap: impl Fn(&Profile) -> Result<AccountKey, Error>,
     ) -> Result<Client, Error> {
+        let open = || Self::open(Store::open_for_reading(directory), &unwrap);
+        match open() {
+            // The other process may just have replaced a file.
+            Err(Error::Storage(_) | Error::DamagedStorage) => open(),
+            result => result,
+        }
+    }
+
+    fn open(
+        store: Store,
+        unwrap: impl FnOnce(&Profile) -> Result<AccountKey, Error>,
+    ) -> Result<Client, Error> {
+        let profile = store.load()?;
+        let transport = Arc::new(Http::new(&profile.server)?);
         let user_id = profile.user_id.0;
-        let account_key = profile.unwrap(password)?;
+        let account_key = unwrap(&profile)?;
         let state = account_key
             .open_local(&user_id, &profile.state.0)
             .map_err(|_| Error::DamagedStorage)?;
@@ -141,6 +166,24 @@ impl Client {
 
     pub fn secret_key(&self) -> SecretKey {
         SecretKey::from_bytes(self.profile.secret_key.0)
+    }
+
+    /// Creates a key that unlocks the account on this device without the
+    /// password. It replaces the previous one, and stops working when the keys
+    /// of the account change.
+    pub fn create_quick_key(&mut self) -> Result<QuickKey, Error> {
+        let key = QuickKey::generate()?;
+        let wrap = self
+            .account_key
+            .wrap(&key.kek()?, &self.user_id(), WrapKind::Quick)?;
+        self.profile.quick_wrap = Some(wrap.into());
+        self.save()?;
+        Ok(key)
+    }
+
+    pub fn delete_quick_key(&mut self) -> Result<(), Error> {
+        self.profile.quick_wrap = None;
+        self.save()
     }
 
     /// Removes the account from this device. Changes that were not synced are

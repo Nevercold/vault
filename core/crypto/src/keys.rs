@@ -51,6 +51,18 @@ secret!(RecoveryKey, 32);
 secret!(AccountKey, 32);
 secret!(VaultKey, 32);
 secret!(ItemKey, 32);
+secret!(
+    /// Unlocks the account on one device. Apps keep it in the system's key
+    /// store, behind biometrics.
+    QuickKey,
+    32
+);
+
+impl QuickKey {
+    pub fn kek(&self) -> Result<Kek, Error> {
+        Kek::derive(&self.0, "vault/v1/kek/quick")
+    }
+}
 
 /// Key encryption key for one kind of `account_key` wrap.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]

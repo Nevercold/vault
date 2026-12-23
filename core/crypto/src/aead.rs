@@ -50,6 +50,7 @@ pub enum WrapKind {
     Opaque,
     Recovery,
     Local,
+    Quick,
 }
 
 fn account_key_context(user_id: &Id, kind: WrapKind) -> Value {
@@ -57,6 +58,7 @@ fn account_key_context(user_id: &Id, kind: WrapKind) -> Value {
         WrapKind::Opaque => "opaque",
         WrapKind::Recovery => "recovery",
         WrapKind::Local => "local",
+        WrapKind::Quick => "quick",
     };
     Value::Array(vec![
         Value::Text("vault/v1/account-key".into()),

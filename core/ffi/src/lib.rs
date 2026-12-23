@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub use error::VaultError;
 pub use item::{Field, FieldValue, UrlRule, VaultItem};
-use vault_client::{Client, Hash, Id, Kit, Person, RecoveryKey, SecretKey};
+use vault_client::{Client, Hash, Id, Kit, Person, QuickKey, RecoveryKey, SecretKey};
 use vault_model::Totp;
 
 uniffi::setup_scaffolding!();
@@ -235,6 +235,39 @@ pub fn account_exists(directory: &str) -> Result<bool> {
     Ok(Client::exists(Path::new(directory))?)
 }
 
+fn parse_quick_key(bytes: Vec<u8>) -> Result<QuickKey> {
+    let bytes = zeroize::Zeroizing::new(bytes);
+    let key = bytes.as_slice().try_into();
+    Ok(QuickKey::from_bytes(
+        key.map_err(|_| VaultError::WrongPassword)?,
+    ))
+}
+
+/// Reads the account, even while a session is open in another process.
+#[uniffi::export]
+pub fn read_account(directory: &str, password: &str) -> Result<Snapshot> {
+    Ok(snapshot(&Client::read(Path::new(directory), password)?))
+}
+
+/// Like [`read_account`], with a key from [`Session::create_quick_key`].
+#[uniffi::export]
+pub fn read_account_quick(directory: &str, key: Vec<u8>) -> Result<Snapshot> {
+    let key = parse_quick_key(key)?;
+    Ok(snapshot(&Client::read_quick(Path::new(directory), &key)?))
+}
+
+/// Whether an item with this URL may be filled in at `target`, which is a URL
+/// or a host name. Patterns are left to the browser extension.
+#[uniffi::export]
+pub fn url_matches(url: &str, rule: UrlRule, target: &str) -> bool {
+    let rule = match rule {
+        UrlRule::ExactHost => vault_client::UrlRule::ExactHost,
+        UrlRule::Domain => vault_client::UrlRule::Domain,
+        UrlRule::Regex => return false,
+    };
+    vault_client::url_matches(url, rule, target)
+}
+
 #[derive(uniffi::Object)]
 pub struct Watcher(vault_client::Watcher);
 
@@ -406,6 +439,26 @@ impl Session {
             Path::new(directory),
             password,
         )?))
+    }
+
+    #[uniffi::constructor]
+    pub fn unlock_quick(directory: &str, key: Vec<u8>) -> Result<Arc<Session>> {
+        let key = parse_quick_key(key)?;
+        Ok(Session::new(Client::unlock_quick(
+            Path::new(directory),
+            &key,
+        )?))
+    }
+
+    /// Creates a key that unlocks the account on this device without the
+    /// password. It belongs into the key store of the system. The previous one
+    /// stops working.
+    pub fn create_quick_key(&self) -> Result<Vec<u8>> {
+        self.update(|client| Ok(client.create_quick_key()?.expose().to_vec()))
+    }
+
+    pub fn delete_quick_key(&self) -> Result<()> {
+        self.update(Client::delete_quick_key)
     }
 
     pub fn email(&self) -> String {

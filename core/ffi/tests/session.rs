@@ -3,7 +3,7 @@
 use vault_client::RegistrationMode;
 use vault_ffi::{
     Account, Field, FieldValue, Session, UrlRule, VaultError, account_exists, new_emergency_kit,
-    one_time_code,
+    one_time_code, read_account_quick,
 };
 use vault_server::{App, Config, Database};
 
@@ -79,6 +79,12 @@ fn items_survive_the_way_through_the_bindings() {
     assert!(matches!(wrong, Err(VaultError::WrongPassword)));
     let session = Session::unlock(&first, &account.password).unwrap();
     assert_eq!(session.snapshot().items.len(), 1);
+    let key = session.create_quick_key().unwrap();
+    assert_eq!(read_account_quick(&first, key).unwrap().items.len(), 1);
+    assert!(matches!(
+        read_account_quick(&first, vec![0; 32]),
+        Err(VaultError::WrongPassword)
+    ));
     assert!(matches!(
         session.delete_item("zz", &id),
         Err(VaultError::NotFound)

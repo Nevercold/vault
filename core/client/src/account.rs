@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use vault_crypto::opaque::{Credential, Login, Registration, session_token};
 use vault_crypto::{
-    AccountKey, DeviceKey, Identity, Kek, KeyBundle, Level, PasswordInput, RecoveryKey, SecretKey,
-    WrapKind, blob_hash,
+    AccountKey, DeviceKey, Identity, Kek, KeyBundle, Level, PasswordInput, QuickKey, RecoveryKey,
+    SecretKey, WrapKind, blob_hash,
 };
 use vault_model::ClockSource;
 use vault_protocol as api;
@@ -160,8 +160,14 @@ impl Profile {
             .map_err(|_| Error::WrongPassword)
     }
 
+    pub(crate) fn unwrap_quick(&self, key: &QuickKey) -> Result<AccountKey, Error> {
+        let wrap = self.quick_wrap.as_ref().ok_or(Error::WrongPassword)?;
+        AccountKey::unwrap(&wrap.0, &key.kek()?, &self.user_id.0, WrapKind::Quick)
+            .map_err(|_| Error::WrongPassword)
+    }
+
     /// Protects the `account_key` with the master password for unlocking
-    /// without the server.
+    /// without the server. The quick key stops working.
     fn protect(
         &mut self,
         password: &str,
@@ -174,6 +180,7 @@ impl Profile {
         self.local_wrap = account_key
             .wrap(&kek, &self.user_id.0, WrapKind::Local)?
             .into();
+        self.quick_wrap = None;
         self.local_salt = salt.into();
         self.level = level as u64;
         self.secret_key = (*secret_key.expose()).into();
@@ -480,6 +487,9 @@ impl Client {
         }
         let mut profile = self.profile.clone();
         profile.protect(password, &self.secret_key(), &account_key)?;
+        if account_key.expose() == self.account_key.expose() {
+            profile.quick_wrap = self.profile.quick_wrap.take();
+        }
         self.profile = profile;
         self.account_key = account_key;
         self.identity = identity;

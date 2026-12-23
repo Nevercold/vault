@@ -42,6 +42,7 @@ The hashes of records in the account state are SHA-256 over the serialized regis
 | `kek_opaque` | `HKDF(export_key, "vault/v1/kek/opaque")` |
 | `kek_recovery` | `HKDF(export_key, "vault/v1/kek/recovery")`, from the recovery registration |
 | `kek_local` | `HKDF(Argon2id(pw_input, local_salt), "vault/v1/kek/local")` with a random 16-byte salt and 32 bytes of Argon2id output |
+| `kek_quick` | `HKDF(quick_key, "vault/v1/kek/quick")` |
 
 The bearer token of a session is `HKDF(session_key, "vault/v1/session")`, where `session_key` is the result of the OPAQUE login. The server stores only its SHA-256.
 
@@ -58,7 +59,7 @@ The associated data is a deterministic CBOR array. Its first element names the p
 | Item list | `vault_key` | `["vault/v1/item-list", vault_id, seq]` |
 | Own `vault_key` | `account_key` | `["vault/v1/vault-key", vault_id, key_epoch]` |
 | Local state of a device | `account_key` | `["vault/v1/local-state", user_id]` |
-| `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local"]` |
+| `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local" / "quick"]` |
 | Identity | `account_key` | `["vault/v1/identity", user_id, number]` |
 
 Every item revision has a new `item_key`. Items and item lists are padded before encryption as described in [items](items.md).
@@ -121,6 +122,8 @@ The recipient verifies the vault's member list first and then requires:
 ## 8. Devices
 
 The `account_key` is wrapped for a device with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. If the wrap goes through the server, it is part of a signed object. Its format is not specified yet.
+
+`quick_key` unlocks the account on one device without the master password. It is 32 random bytes in the key store of the system, which releases it only after biometrics and deletes it when the enrolled fingers or faces change. Clients remove the wrap made with it when the `account_key` changes.
 
 ## 9. Text forms
 

@@ -14,7 +14,7 @@ pub use aead::{ItemRef, SealedItem, WrapKind, blob_hash, open_list, seal_list};
 pub use device::DeviceKey;
 pub use error::Error;
 pub use identity::{Identity, KeyBundle};
-pub use keys::{AccountKey, Kek, RecoveryKey, SecretKey, VaultKey, random};
+pub use keys::{AccountKey, Kek, QuickKey, RecoveryKey, SecretKey, VaultKey, random};
 pub use password::{Level, PasswordInput};
 pub use share::Share;
 pub use text::word_list;
