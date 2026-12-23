@@ -27,7 +27,7 @@ struct ItemEditor: View {
                         }
                     } footer: {
                         if !draft.hasValidCode {
-                            Text("Enter the setup key or otpauth link that the website shows.")
+                            Text("Scan the QR code of the website, or enter its setup key.")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -177,11 +177,57 @@ private struct FieldEditor: View {
                 .lineLimit(2...6)
                 .fontDesign(.monospaced)
         } else if name == "totp" {
-            SecureField(label, text: $text, prompt: Text("Setup key"))
+            CodeSettingsEditor(label: label, settings: $text)
         } else if FieldName.secret.contains(name) {
             SecureField(label, text: $text)
         } else {
             TextField(label, text: $text)
+        }
+    }
+}
+
+private struct CodeSettingsEditor: View {
+    let label: String
+    @Binding var settings: String
+    @State private var message: String?
+    @State private var isScanning = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                SecureField(label, text: $settings, prompt: Text("Setup key"))
+                Menu("Scan QR Code", systemImage: "qrcode.viewfinder") {
+                    Button("Scan Window or Screen…", systemImage: "macwindow") {
+                        scan { try await CodeScanner.scanScreen() }
+                    }
+                    Button("Scan Picture on Clipboard", systemImage: "clipboard") {
+                        scan { try await CodeScanner.scanClipboard() }
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(isScanning)
+                .help("Scan the QR code a website shows")
+            }
+            if let message { ErrorLabel(message) }
+        }
+    }
+
+    private func scan(_ action: @escaping () async throws -> String) {
+        isScanning = true
+        message = nil
+        Task {
+            do {
+                settings = try await action()
+                AccessibilityNotification.Announcement(String(localized: "QR code scanned")).post()
+            } catch is CancellationError {
+                // Closed by the user.
+            } catch {
+                message = error.userMessage
+            }
+            isScanning = false
         }
     }
 }

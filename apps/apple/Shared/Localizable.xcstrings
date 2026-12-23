@@ -821,16 +821,6 @@
         }
       }
     },
-    "Enter the setup key or otpauth link that the website shows." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gib den Einrichtungsschlüssel oder den otpauth-Link ein, den die Website anzeigt."
-          }
-        }
-      }
-    },
     "Enter your master password to use Touch ID again." : {
       "localizations" : {
         "de" : {
@@ -1731,6 +1721,16 @@
         }
       }
     },
+    "QR code scanned" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "QR-Code gescannt"
+          }
+        }
+      }
+    },
     "Recovery Key" : {
       "localizations" : {
         "de" : {
@@ -1976,7 +1976,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Speichern in"
+            "value" : "Sichern in"
           }
         }
       }
@@ -2067,6 +2067,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Server"
+          }
+        }
+      }
+    },
+    "Scan Picture on Clipboard" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild aus der Zwischenablage scannen"
+          }
+        }
+      }
+    },
+    "Scan QR Code" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "QR-Code scannen"
+          }
+        }
+      }
+    },
+    "Scan Window or Screen…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fenster oder Bildschirm scannen …"
+          }
+        }
+      }
+    },
+    "Scan the QR code a website shows" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den QR-Code scannen, den eine Website anzeigt"
+          }
+        }
+      }
+    },
+    "Scan the QR code of the website, or enter its setup key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scanne den QR-Code der Website oder gib ihren Einrichtungsschlüssel ein."
           }
         }
       }
@@ -2317,6 +2367,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Person hat vielleicht eine Kopie behalten. Ändere danach die Passwörter in diesem Tresor."
+          }
+        }
+      }
+    },
+    "There is no QR code for one-time codes in this picture." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In diesem Bild ist kein QR-Code für Einmalcodes."
+          }
+        }
+      }
+    },
+    "There is no picture on the clipboard." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Zwischenablage ist kein Bild."
           }
         }
       }
