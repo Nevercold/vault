@@ -126,6 +126,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hybrid_key_exchange_is_offered_first() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let first = provider.kx_groups.first().map(|group| group.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
+    #[test]
     fn only_local_servers_may_be_unencrypted() {
         for server in [
             "https://vault.example.org",

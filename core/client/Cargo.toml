@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 psl = "2.1"
+# Only for the feature: ureq offers the hybrid key exchange first with it.
+rustls = { version = "0.23", default-features = false, features = ["prefer-post-quantum"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

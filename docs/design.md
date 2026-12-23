@@ -27,7 +27,7 @@ There is one exception to the first point. Organizations can run a key server fo
 | --- | --- |
 | Has a database dump | End-to-end encryption. The Secret Key is part of the OPAQUE input, so guessing the password offline is not feasible without it. |
 | Controls the server | Every public key must chain back to a key the client pinned itself. All ciphertexts and key wraps are bound to their context. Signed manifests cover rollback, omission and injection. Minimum parameters are compiled into the client. |
-| Controls the network | TLS 1.3, in addition to end-to-end encryption. |
+| Controls the network | TLS with a hybrid key exchange (X25519 and ML-KEM-768) if the proxy supports it, in addition to end-to-end encryption. |
 | Stole a device and may know its passcode | The local vault is encrypted. Biometric keys are bound to the currently enrolled biometrics and never fall back to the passcode. |
 | Runs a phishing page | Autofill matches the exact host by default. Passkeys are bound to their RP ID. |
 | Runs a page that attacks the browser extension | Selection and confirmation happen only in extension popups or windows, never in the page, not even in an iframe. |
@@ -53,7 +53,7 @@ A push relay operated by the project forwards a single "sync needed" signal to A
 | Key derivation | HKDF-SHA-256 with a separate context per purpose |
 | Encryption | XChaCha20-Poly1305 with random nonces and associated data everywhere |
 | Wrapping for users | HPKE base mode (RFC 9180) with X-Wing, which combines X25519 and ML-KEM-768 |
-| Wrapping for devices | HPKE base mode, DHKEM(P-256, HKDF-SHA256), because the Secure Enclave only supports P-256 |
+| Wrapping for devices | Not used yet. The key in secure hardware has to be combined with ML-KEM, P-256 alone is not enough |
 | Signatures | Ed25519 with domain separation and strict verification |
 | Passkeys | ECDSA P-256 |
 

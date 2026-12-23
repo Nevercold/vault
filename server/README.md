@@ -35,6 +35,8 @@ The Docker image sets its own paths and listens on all interfaces of the contain
 
 Set `VAULT_BEHIND_PROXY` only if the server cannot be reached without the proxy. Otherwise clients can choose their own address and avoid the rate limits. The proxy has to allow requests of 32 MiB that take 30 seconds.
 
+Clients offer the hybrid key exchange `X25519MLKEM768` first. Use a proxy that supports it, such as Caddy 2.10 or nginx with OpenSSL 3.5. Vaults are end-to-end encrypted either way, but email addresses and other metadata are only protected by TLS.
+
 ## Backups
 
 The server creates a backup when it starts and then every 24 hours. It keeps 7 daily, 4 weekly and 12 monthly ones, and reads all of them back once a day to find damaged files. Copy the directory to another machine.
