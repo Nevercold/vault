@@ -225,7 +225,7 @@ Restore mode protects against stale credentials after an honest restore. Only se
 
 ## 11. Required test cases
 
-The cases are implemented in `core/state/tests/state_model.rs`. JSON test vectors in `spec/vectors/` will follow once the format is stable.
+The cases are implemented in `core/state/tests/state_model.rs`. Encoded objects are in the [test vectors](vectors/README.md).
 
 1. Catching up from 10 to 50 with all headers, and again with one header missing.
 2. Restore with the server at 40, A at 48 and B at 50 on one line.

@@ -5,6 +5,7 @@ The specification defines formats and validation rules for the core, the server 
 - [State model](state-model.md): signatures, vault genesis, member list, manifest, account state, restore (draft)
 - [Keys and wraps](keys.md): password input, OPAQUE, key hierarchy, associated data, sharing (draft)
 - [Items](items.md): clocks, fields, merging, padding, item list (draft)
+- [Test vectors](vectors/README.md)
 - [Organizations](organizations.md): root key, state, vaults, recovery, invitations (draft)
 - [Server API](server-api.md): calls, errors, limits, restore
 
