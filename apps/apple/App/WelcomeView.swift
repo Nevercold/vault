@@ -5,6 +5,7 @@ struct WelcomeView: View {
         case create
         case signIn
         case recover
+        case pair
     }
 
     @State private var path: [Step] = []
@@ -32,6 +33,9 @@ struct WelcomeView: View {
                     Button { path.append(.signIn) } label: {
                         Text("Sign In").frame(width: 220)
                     }
+                    Button { path.append(.pair) } label: {
+                        Text("Set Up with Another Device").frame(width: 220)
+                    }
                 }
                 .controlSize(.extraLarge)
             }
@@ -40,7 +44,11 @@ struct WelcomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Welcome")
             .navigationDestination(for: Step.self) { step in
-                AccountForm(step: step) { path.append(.recover) }
+                if step == .pair {
+                    DeviceSetupView()
+                } else {
+                    AccountForm(step: step) { path.append(.recover) }
+                }
             }
         }
     }
@@ -70,6 +78,7 @@ struct AccountForm: View {
         case .create: "Create Account"
         case .signIn: "Sign In"
         case .recover: "Reset Password"
+        case .pair: "Set Up with Another Device"
         }
     }
 
@@ -79,6 +88,7 @@ struct AccountForm: View {
         case .create: passwordProblem == nil
         case .signIn: isValidSecretKey(text: key)
         case .recover: passwordProblem == nil && key.split(separator: " ").count == 24
+        case .pair: false
         }
     }
 

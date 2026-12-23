@@ -12,7 +12,7 @@ pub enum Error {
     Stretching,
     #[error("wrong credentials")]
     InvalidLogin,
-    #[error("malformed protocol message")]
+    #[error("malformed or forged protocol message")]
     Protocol,
     #[error("no supported cipher suite")]
     UnsupportedSuite,

@@ -7,6 +7,7 @@ mod db;
 mod error;
 mod http;
 mod limits;
+mod pairings;
 mod vaults;
 
 pub use app::{App, Config};

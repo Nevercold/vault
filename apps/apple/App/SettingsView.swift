@@ -158,10 +158,14 @@ private struct AccountSettings: View {
 private struct DeviceSettings: View {
     @Environment(AppModel.self) private var model
     @State private var deviceToRemove: DeviceInfo?
+    @State private var isAdding = false
 
     var body: some View {
         if model.isUnlocked {
             Form {
+                Section {
+                    Button("Add Device…") { isAdding = true }
+                }
                 Section {
                     ForEach(model.snapshot.devices, id: \.id) { device in
                         LabeledContent {
@@ -180,6 +184,7 @@ private struct DeviceSettings: View {
                 }
             }
             .sheet(item: $deviceToRemove) { NewKeysForm(removing: $0) }
+            .sheet(isPresented: $isAdding) { AddDeviceView() }
         } else {
             LockedNotice()
         }

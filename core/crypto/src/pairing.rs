@@ -1,0 +1,284 @@
+//! Sends a package from one device of a user to a new one. Implements section
+//! 8 of `spec/keys.md`.
+
+use std::fmt;
+
+use hmac::{Hmac, KeyInit, Mac};
+use hpke::aead::ChaCha20Poly1305;
+use hpke::kdf::HkdfSha256;
+use hpke::kem::DhP256HkdfSha256;
+use hpke::{
+    Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal,
+};
+use sha2::{Digest, Sha256};
+use vault_state::Id;
+use vault_state::cbor::{Value, record};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::keys::random;
+use crate::text::{decode, encode};
+use crate::{DeviceKey, Error, Level};
+
+const INFO: &[u8] = b"vault/v1/pairing";
+const TAG: usize = 32;
+
+/// 80 bits that the user carries from one device to the other.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct PairingCode([u8; 10]);
+
+impl PairingCode {
+    pub fn generate() -> Result<Self, Error> {
+        Ok(PairingCode(random()?))
+    }
+
+    /// Four groups of four characters.
+    pub fn to_text(&self) -> Zeroizing<String> {
+        encode(&self.0)
+    }
+
+    /// Accepts the same variations as [`crate::SecretKey::from_text`].
+    pub fn from_text(text: &str) -> Result<Self, Error> {
+        let bytes = decode(text)?;
+        let code = bytes.as_slice().try_into().map_err(|_| Error::KeyText)?;
+        Ok(PairingCode(code))
+    }
+}
+
+/// What both devices derive from the code, and the messages so far.
+struct Channel {
+    id: Id,
+    key: Zeroizing<[u8; 32]>,
+    transcript: Vec<Value>,
+}
+
+impl Channel {
+    fn new(code: &PairingCode) -> Result<Self, Error> {
+        let mut derived = Zeroizing::new([0; 48]);
+        // Codes are only valid for minutes, so the lower level is enough.
+        Level::One.stretch(&code.0, b"vault/v1/pairing", derived.as_mut_slice())?;
+        let (id, key) = derived.split_first_chunk().ok_or(Error::Stretching)?;
+        Ok(Channel {
+            id: *id,
+            key: Zeroizing::new(key.try_into().map_err(|_| Error::Stretching)?),
+            transcript: Vec::new(),
+        })
+    }
+
+    /// The tag covers all messages up to this one.
+    fn mac(&self) -> Result<Hmac<Sha256>, Error> {
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(self.key.as_slice()).map_err(|_| Error::Protocol)?;
+        mac.update(&Value::Array(self.transcript.clone()).encode());
+        Ok(mac)
+    }
+
+    fn send(&mut self, payload: Vec<u8>) -> Result<Vec<u8>, Error> {
+        self.transcript.push(Value::Bytes(payload.clone()));
+        let tag = self.mac()?.finalize().into_bytes();
+        Ok([payload.as_slice(), tag.as_slice()].concat())
+    }
+
+    fn receive(&mut self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        let length = message.len().checked_sub(TAG).ok_or(Error::Protocol)?;
+        let (payload, tag) = message.split_at(length);
+        self.transcript.push(Value::Bytes(payload.to_vec()));
+        self.mac()?.verify_slice(tag).map_err(|_| Error::Protocol)?;
+        Ok(payload.to_vec())
+    }
+
+    fn context(&self) -> Vec<u8> {
+        Value::Array(self.transcript.clone()).encode()
+    }
+
+    /// Six digits that depend on all messages.
+    fn check_number(&self) -> String {
+        let digest: [u8; 32] = Sha256::new()
+            .chain_update(b"vault/v1/pairing/number\0")
+            .chain_update(self.context())
+            .finalize()
+            .into();
+        let number = digest
+            .iter()
+            .take(8)
+            .fold(0u64, |n, b| n << 8 | u64::from(*b));
+        format!("{:06}", number % 1_000_000)
+    }
+}
+
+/// Without it, someone who knows the code could try keys until the check
+/// numbers of both devices are the same.
+fn commitment(nonce: &[u8]) -> Vec<u8> {
+    Sha256::new()
+        .chain_update(b"vault/v1/pairing/commitment\0")
+        .chain_update(nonce)
+        .finalize()
+        .to_vec()
+}
+
+/// The device that is signed in.
+pub struct PairingSender {
+    channel: Channel,
+    nonce: [u8; 32],
+    recipient: Option<Vec<u8>>,
+}
+
+impl PairingSender {
+    /// Returns the first message.
+    pub fn new(code: &PairingCode) -> Result<(Self, Vec<u8>), Error> {
+        let mut channel = Channel::new(code)?;
+        let nonce = random()?;
+        let message = channel.send(commitment(&nonce))?;
+        let sender = PairingSender {
+            channel,
+            nonce,
+            recipient: None,
+        };
+        Ok((sender, message))
+    }
+
+    /// Identifies the exchange on the server.
+    pub fn id(&self) -> &Id {
+        &self.channel.id
+    }
+
+    /// Takes the key of the new device. Returns the next message and the
+    /// check number the user has to compare.
+    pub fn receive_key(&mut self, message: &[u8]) -> Result<(Vec<u8>, String), Error> {
+        self.recipient = Some(self.channel.receive(message)?);
+        let message = self.channel.send(self.nonce.to_vec())?;
+        Ok((message, self.channel.check_number()))
+    }
+
+    /// Encrypts the package. Only call this after the user has confirmed the
+    /// check number.
+    pub fn seal(&mut self, package: &[u8]) -> Result<Vec<u8>, Error> {
+        let recipient = self.recipient.as_ref().ok_or(Error::Encrypt)?;
+        let recipient = <DhP256HkdfSha256 as Kem>::PublicKey::from_bytes(recipient)
+            .map_err(|_| Error::Encrypt)?;
+        let (encapsulated, ciphertext) =
+            single_shot_seal::<ChaCha20Poly1305, HkdfSha256, DhP256HkdfSha256>(
+                &OpModeS::Base,
+                &recipient,
+                INFO,
+                package,
+                &self.channel.context(),
+            )
+            .map_err(|_| Error::Encrypt)?;
+        let sealed = record([
+            Value::Bytes(encapsulated.to_bytes().to_vec()),
+            Value::Bytes(ciphertext),
+        ]);
+        self.channel.send(sealed.encode())
+    }
+}
+
+/// The device that is being set up.
+pub struct PairingReceiver {
+    channel: Channel,
+    commitment: Vec<u8>,
+    key: DeviceKey,
+}
+
+impl PairingReceiver {
+    pub fn new(code: &PairingCode) -> Result<Self, Error> {
+        Ok(PairingReceiver {
+            channel: Channel::new(code)?,
+            commitment: Vec::new(),
+            key: DeviceKey::generate()?,
+        })
+    }
+
+    pub fn id(&self) -> &Id {
+        &self.channel.id
+    }
+
+    /// Takes the first message and answers with a new public key.
+    pub fn start(&mut self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        self.commitment = self.channel.receive(message)?;
+        self.channel.send(self.key.public_key())
+    }
+
+    /// Returns the check number.
+    pub fn receive_nonce(&mut self, message: &[u8]) -> Result<String, Error> {
+        let nonce = self.channel.receive(message)?;
+        if commitment(&nonce) != self.commitment {
+            return Err(Error::Protocol);
+        }
+        Ok(self.channel.check_number())
+    }
+
+    pub fn open(&mut self, message: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let context = self.channel.context();
+        let [encapsulated, ciphertext] =
+            Value::decode(&self.channel.receive(message)?)?.fields()?;
+        let encapsulated =
+            <DhP256HkdfSha256 as Kem>::EncappedKey::from_bytes(&encapsulated.bytes()?)
+                .map_err(|_| Error::Decrypt)?;
+        single_shot_open::<ChaCha20Poly1305, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeR::Base,
+            self.key.private_key(),
+            &encapsulated,
+            INFO,
+            &ciphertext.bytes()?,
+            &context,
+        )
+        .map(Zeroizing::new)
+        .map_err(|_| Error::Decrypt)
+    }
+}
+
+impl fmt::Debug for PairingCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PairingCode(..)")
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_reach_the_new_device() {
+        let code = PairingCode::generate().unwrap();
+        let text = code.to_text();
+        assert_eq!(text.len(), 19);
+        let typed = PairingCode::from_text(&text.to_lowercase().replace('-', "")).unwrap();
+
+        let (mut sender, first) = PairingSender::new(&code).unwrap();
+        let mut receiver = PairingReceiver::new(&typed).unwrap();
+        assert_eq!(sender.id(), receiver.id());
+        assert!(sender.seal(b"too early").is_err());
+
+        let key = receiver.start(&first).unwrap();
+        let (nonce, number) = sender.receive_key(&key).unwrap();
+        assert_eq!(receiver.receive_nonce(&nonce).unwrap(), number);
+        assert_eq!(number.len(), 6);
+        let package = sender.seal(b"package").unwrap();
+        assert_eq!(receiver.open(&package).unwrap().as_slice(), b"package");
+    }
+
+    #[test]
+    fn changed_messages_are_rejected() {
+        let code = PairingCode::from_text("0000-0000-0000-0000").unwrap();
+        let (mut sender, first) = PairingSender::new(&code).unwrap();
+        let mut receiver = PairingReceiver::new(&code).unwrap();
+        let mut key = receiver.start(&first).unwrap();
+        key[5] ^= 1;
+        assert_eq!(sender.receive_key(&key).err(), Some(Error::Protocol));
+        assert_eq!(receiver.start(b"short").err(), Some(Error::Protocol));
+        assert!(PairingCode::from_text("0000-0000").is_err());
+    }
+
+    #[test]
+    fn someone_with_the_code_cannot_choose_the_nonce_later() {
+        let code = PairingCode::from_text("0000-0000-0000-0000").unwrap();
+        let mut receiver = PairingReceiver::new(&code).unwrap();
+        let mut attacker = Channel::new(&code).unwrap();
+        let first = attacker.send(commitment(&[1; 32])).unwrap();
+        let key = receiver.start(&first).unwrap();
+        attacker.receive(&key).unwrap();
+        let nonce = attacker.send(vec![2; 32]).unwrap();
+        assert_eq!(receiver.receive_nonce(&nonce).err(), Some(Error::Protocol));
+    }
+}

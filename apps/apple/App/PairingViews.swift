@@ -1,0 +1,252 @@
+import LocalAuthentication
+import SwiftUI
+
+/// Six digits that are the same on both devices.
+private struct CheckNumber: View {
+    let number: String
+
+    var body: some View {
+        Text("\(String(number.prefix(3))) \(String(number.suffix(3)))")
+            .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .accessibilityLabel(Text(verbatim: number.map(String.init).joined(separator: " ")))
+    }
+}
+
+/// Shown on the device that is signed in.
+struct AddDeviceView: View {
+    private enum Step {
+        case preparing
+        case code(String)
+        case compare(String)
+        case done
+        case failed(String)
+    }
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var step = Step.preparing
+    @State private var offer: DeviceOffer?
+    @State private var isWorking = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                switch step {
+                case .preparing:
+                    ProgressView().frame(maxWidth: .infinity)
+                case .code(let code):
+                    Section {
+                        LabeledContent("Server", value: model.session?.server() ?? "")
+                            .textSelection(.enabled)
+                        LabeledContent("Code") {
+                            Text(code).font(.title3.monospaced()).textSelection(.enabled)
+                        }
+                    } footer: {
+                        Text("On the new device, choose Set Up with Another Device and enter the server and this code. It works once and expires after five minutes.")
+                            .foregroundStyle(.secondary)
+                    }
+                case .compare(let number):
+                    Section {
+                        CheckNumber(number: number)
+                    } footer: {
+                        Text("Only continue if the new device shows the same number. Otherwise someone else has used your code.")
+                            .foregroundStyle(.secondary)
+                    }
+                case .done:
+                    Section {
+                        Label("Device Confirmed", systemImage: "checkmark.circle")
+                    } footer: {
+                        Text("Enter your master password on the new device to finish.")
+                            .foregroundStyle(.secondary)
+                    }
+                case .failed(let message):
+                    ErrorLabel(message)
+                }
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+            .navigationTitle("Add Device")
+            .toolbar {
+                if case .done = step {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                    }
+                }
+                if case .compare = step {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Numbers Match", action: approve).disabled(isWorking)
+                    }
+                }
+            }
+        }
+        .frame(width: 460)
+        .task { await start() }
+    }
+
+    private func start() async {
+        do {
+            // Someone at an unlocked Mac must not be able to add a device.
+            try await LAContext().evaluatePolicy(
+                .deviceOwnerAuthentication, localizedReason: String(localized: "add a device to your account"))
+            let offer = try await model.perform { try $0.offerDevice() }
+            self.offer = offer
+            step = .code(offer.code())
+            while !Task.isCancelled {
+                if let number = try await inBackground({ try offer.wait() }) {
+                    step = .compare(number)
+                    return
+                }
+            }
+        } catch is LAError {
+            dismiss()
+        } catch VaultError.NotFound {
+            step = .failed(String(localized: "The code has expired. Try again to get a new one."))
+        } catch {
+            step = .failed(error.userMessage)
+        }
+    }
+
+    private func approve() {
+        guard let offer else { return }
+        isWorking = true
+        Task {
+            do {
+                try await inBackground { try offer.approve() }
+                step = .done
+            } catch VaultError.NotFound {
+                step = .failed(String(localized: "The code has expired. Try again to get a new one."))
+            } catch {
+                step = .failed(error.userMessage)
+            }
+            isWorking = false
+        }
+    }
+}
+
+/// Shown on the new device.
+struct DeviceSetupView: View {
+    private enum Step {
+        case code
+        case compare(DeviceRequest)
+        case password(DeviceRequest, email: String)
+    }
+
+    @Environment(AppModel.self) private var model
+    @State private var step = Step.code
+    @State private var server = "https://"
+    @State private var code = ""
+    @State private var password = ""
+    @State private var message: String?
+    @State private var isWorking = false
+    @State private var width: CGFloat = 0
+    @State private var waiting: Task<Void, Never>?
+
+    private var isComplete: Bool {
+        switch step {
+        case .code: URL(string: server)?.host() != nil && code.filter { $0.isLetter || $0.isNumber }.count == 16
+        case .compare: false
+        case .password: !password.isEmpty
+        }
+    }
+
+    var body: some View {
+        Form {
+            switch step {
+            case .code:
+                Section {
+                    TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                    TextField("Code", text: $code, prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX"))
+                        .fontDesign(.monospaced)
+                } footer: {
+                    Text("On a device that is signed in, open Settings, choose Devices and then Add Device.")
+                        .foregroundStyle(.secondary)
+                }
+            case .compare(let request):
+                Section {
+                    CheckNumber(number: request.number())
+                } footer: {
+                    Text("Compare this number with the one on your other device and confirm it there.")
+                        .foregroundStyle(.secondary)
+                }
+            case .password(_, let email):
+                Section {
+                    LabeledContent("Email", value: email)
+                    SecureField("Master Password", text: $password)
+                }
+            }
+            if let message { ErrorLabel(message) }
+        }
+        .formStyle(.grouped)
+        .contentMargins(.horizontal, max(0, (width - 560) / 2), for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .disabled(isWorking)
+        .navigationTitle("Set Up This Mac")
+        .toolbar {
+            if isWorking {
+                ToolbarItem { ProgressView().controlSize(.small) }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Continue", action: submit)
+                    .disabled(!isComplete || isWorking)
+            }
+        }
+        .onDisappear { waiting?.cancel() }
+    }
+
+    private func submit() {
+        guard isComplete, !isWorking else { return }
+        message = nil
+        isWorking = true
+        let step = step
+        waiting = Task {
+            do {
+                switch step {
+                case .code: try await connect()
+                case .compare: break
+                case .password(let request, _): try await signIn(request)
+                }
+            } catch VaultError.NotFound {
+                fail(String(localized: "This code is wrong or has expired. Get a new one on your other device."))
+            } catch VaultError.InvalidKey {
+                fail(String(localized: "This code contains a typo."))
+            } catch {
+                fail(error.userMessage)
+            }
+            isWorking = false
+        }
+    }
+
+    private func fail(_ message: String) {
+        self.message = message
+        if case .compare = step { step = .code }
+    }
+
+    private func connect() async throws {
+        let (server, code) = (server.trimmingCharacters(in: .whitespaces), code)
+        let request = try await inBackground { try DeviceRequest(server: server, code: code) }
+        step = .compare(request)
+        while !Task.isCancelled {
+            if let email = try await inBackground({ try request.wait() }) {
+                step = .password(request, email: email)
+                return
+            }
+        }
+    }
+
+    private func signIn(_ request: DeviceRequest) async throws {
+        let (directory, password) = (model.directory, password)
+        let session = try await inBackground {
+            let session = try request.signIn(directory: directory, password: password)
+            QuickUnlock.passwordWasUsed(in: session)
+            return session
+        }
+        model.open(session)
+        model.sync()
+    }
+}

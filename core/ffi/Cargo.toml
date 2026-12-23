@@ -22,6 +22,7 @@ required-features = ["bindgen"]
 thiserror = "2.0"
 uniffi = "0.33"
 vault-client = { path = "../client" }
+vault-crypto = { path = "../crypto" }
 vault-exchange = { path = "../exchange" }
 vault-model = { path = "../model" }
 vault-state = { path = "../state" }

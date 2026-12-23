@@ -2870,6 +2870,166 @@
           }
         }
       }
+    },
+    "Add Device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät hinzufügen"
+          }
+        }
+      }
+    },
+    "Add Device…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät hinzufügen …"
+          }
+        }
+      }
+    },
+    "Code" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code"
+          }
+        }
+      }
+    },
+    "Compare this number with the one on your other device and confirm it there." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergleiche diese Zahl mit der auf deinem anderen Gerät und bestätige sie dort."
+          }
+        }
+      }
+    },
+    "Device Confirmed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät bestätigt"
+          }
+        }
+      }
+    },
+    "Enter your master password on the new device to finish." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib zum Abschluss dein Master-Passwort auf dem neuen Gerät ein."
+          }
+        }
+      }
+    },
+    "Numbers Match" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zahlen stimmen überein"
+          }
+        }
+      }
+    },
+    "On a device that is signed in, open Settings, choose Devices and then Add Device." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne auf einem angemeldeten Gerät die Einstellungen, wähle „Geräte“ und dann „Gerät hinzufügen“."
+          }
+        }
+      }
+    },
+    "On the new device, choose Set Up with Another Device and enter the server and this code. It works once and expires after five minutes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle auf dem neuen Gerät „Mit anderem Gerät einrichten“ und gib den Server und diesen Code ein. Er funktioniert einmal und läuft nach fünf Minuten ab."
+          }
+        }
+      }
+    },
+    "Only continue if the new device shows the same number. Otherwise someone else has used your code." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahre nur fort, wenn das neue Gerät dieselbe Zahl zeigt. Sonst hat jemand anderes deinen Code benutzt."
+          }
+        }
+      }
+    },
+    "Set Up This Mac" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diesen Mac einrichten"
+          }
+        }
+      }
+    },
+    "Set Up with Another Device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit anderem Gerät einrichten"
+          }
+        }
+      }
+    },
+    "The code has expired. Try again to get a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Code ist abgelaufen. Versuche es noch einmal, um einen neuen zu erhalten."
+          }
+        }
+      }
+    },
+    "This code contains a typo." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Code enthält einen Tippfehler."
+          }
+        }
+      }
+    },
+    "This code is wrong or has expired. Get a new one on your other device." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Code ist falsch oder abgelaufen. Erzeuge auf deinem anderen Gerät einen neuen."
+          }
+        }
+      }
+    },
+    "add a device to your account" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "deinem Account ein Gerät hinzufügen"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

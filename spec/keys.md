@@ -122,17 +122,62 @@ The recipient verifies the vault's member list first and then requires:
 
 ## 8. Devices
 
-The `account_key` is wrapped for a device with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. If the wrap goes through the server, it is part of a signed object. Its format is not specified yet.
+A device that is signed in can set up a new one. The user carries a code of 80 random bits from the first to the second. The devices then exchange four messages through the [server](server-api.md#4-setting-up-a-device), which does not learn the code.
+
+```
+derived = Argon2id(code, salt = "vault/v1/pairing", level 1, 48 bytes)
+pairing_id = derived[0..16]
+mac_key = derived[16..48]
+commitment = SHA-256("vault/v1/pairing/commitment" || 0x00 || nonce)
+```
+
+| Step | From | Payload |
+| --- | --- | --- |
+| 0 | first device | `commitment` for a nonce of 32 random bytes |
+| 1 | new device | An ephemeral P-256 public key, as an uncompressed point |
+| 2 | first device | `nonce` |
+| 3 | first device | `sealed` |
+
+A message is `payload || HMAC-SHA-256(mac_key, transcript)`. The transcript is the CBOR array of all payloads up to and including this one. A device stops at the first message that does not verify, and the new device also if the nonce does not match the commitment.
+
+After step 2 both devices show a check number. It consists of the first 8 bytes of `SHA-256("vault/v1/pairing/number" || 0x00 || transcript)` as a big-endian number modulo 1000000. The first device sends step 3 only after the user has confirmed that the numbers are the same. This protects users whose code was seen by someone else: the commitment leaves an attacker one guess in a million.
+
+```cddl
+sealed = {
+  1: bytes,                           ; HPKE encapsulated key
+  2: bytes,                           ; encrypted device-package
+}
+
+device-package = {
+  1: 1,
+  2: tstr,                            ; email address
+  3: bytes .size 16,                  ; secret_key
+  4: fingerprint,                     ; identity of the user
+  5: hash,                            ; newest account state
+  6: [* { 1: hash, 2: hash }],        ; vault_id and hash of its manifest
+}
+```
+
+The package is encrypted with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2.
+
+The package does not contain the `account_key`. The new device signs in with the Secret Key from the package and the master password, which the user enters there. It MUST then check that
+
+1. the identity has the fingerprint from the package,
+2. the account states from the server contain the one from the package, and
+3. every vault from the package is there, and its history contains the manifest from the package.
+
+Otherwise it discards everything. The server could otherwise show it an old state.
 
 `quick_key` unlocks the account on one device without the master password. It is 32 random bytes in the key store of the system, which releases it only after biometrics and deletes it when the enrolled fingers or faces change. Clients remove the wrap made with it when the `account_key` changes.
 
 ## 9. Text forms
 
 - Secret Key: the 16 bytes followed by the first 4 bytes of `SHA-256("vault/v1/secret-key" || 0x00 || secret_key)`, in Crockford's base32 as eight groups of four characters. Clients accept lower case, any grouping, `O` for `0`, and `I` and `L` for `1`.
+- Code for a new device: the 10 bytes in the same alphabet as four groups of four characters, without a checksum.
 - Recovery key: 24 words from the English BIP-39 list. Only the encoding is used, not the seed derivation.
 
 ## 10. Open questions
 
-- K1: Format of the device package for approval and rotation.
+- K1: Format of a package that gives the remaining devices new keys after one was lost.
 - K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.
 - K4: How identity changes are announced to contacts.

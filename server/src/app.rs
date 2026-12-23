@@ -10,6 +10,7 @@ use vault_protocol::{ErrorCode, RegistrationMode};
 use vault_state::{Hash, Id};
 
 use crate::limits::{Pending, RateLimit};
+use crate::pairings::Pairings;
 use crate::{Database, Error, backup, db};
 
 #[derive(Debug, Clone)]
@@ -33,6 +34,7 @@ pub struct App {
     pub(crate) enumeration_key: Vec<u8>,
     pub(crate) logins: Pending<Id, LoginAttempt>,
     pub(crate) challenges: Pending<Hash, Id>,
+    pub(crate) pairings: Pairings,
     pub(crate) attempts_by_email: RateLimit<String>,
     pub(crate) attempts_by_address: RateLimit<IpAddr>,
     database: Mutex<Database>,
@@ -52,6 +54,7 @@ impl App {
             enumeration_key: db::meta(&database.0, "enumeration_key")?,
             logins: Pending::new(minute, 10_000),
             challenges: Pending::new(minute, 10_000),
+            pairings: Pairings::new(),
             attempts_by_email: RateLimit::new(10, minute),
             attempts_by_address: RateLimit::new(60, minute),
             database: Mutex::new(database),

@@ -42,7 +42,8 @@ pub fn router(app: Arc<App>) -> Router {
     let mut r = Router::new()
         .route("/api/info", get(info))
         .route("/healthz", get(health))
-        .route(api::WaitForChanges::PATH, post(wait_for_changes));
+        .route(api::WaitForChanges::PATH, post(wait_for_changes))
+        .route(api::ReceivePairing::PATH, post(receive_pairing));
 
     r = public::<api::RegisterStart>(r, |app, _, c| app.register_start(c).map(Ok));
     r = public::<api::RegisterFinish>(r, |app, tx, c| app.register_finish(tx, c).map(Ok));
@@ -51,6 +52,15 @@ pub fn router(app: Arc<App>) -> Router {
     r = public::<api::ReconcileStart>(r, |app, tx, c| app.reconcile_start(tx, c).map(Ok));
     r = public::<api::ReconcileFinish>(r, |app, tx, c| app.reconcile_finish(tx, c));
 
+    r = public::<api::SendPairing>(r, |app, _, c| {
+        app.pairings.send(&c.pairing_id.0, c.step, c.message)?;
+        Ok(Ok(api::Empty {}))
+    });
+
+    r = private::<api::OpenPairing>(r, |app, _, s, c| {
+        app.pairings.open(s.user_id, c.pairing_id.0, c.message)?;
+        Ok(api::Empty {})
+    });
     r = private::<api::Logout>(r, |_, tx, s, _| accounts::logout(tx, s));
     r = private::<api::GetAccount>(r, |_, tx, s, _| accounts::get(tx, s));
     r = private::<api::AppendStates>(r, |_, tx, s, c| accounts::append(tx, s, c));
@@ -162,7 +172,7 @@ async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
     Json(api::Info {
         version: env!("CARGO_PKG_VERSION").into(),
         api: vec![1],
-        capabilities: vec!["sharing".into()],
+        capabilities: vec!["sharing".into(), "pairing".into()],
         registration: app.config.registration,
     })
 }
@@ -173,6 +183,34 @@ async fn health(State(app): State<Arc<App>>) -> Reply<api::Empty> {
         Ok(api::Empty {})
     })
     .await
+}
+
+/// Needs no session, because the new device has none.
+async fn receive_pairing(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Reply<api::PairingMessage> {
+    ensure(
+        app.attempts_by_address
+            .allow(client_address(&app, peer, &headers)),
+        ErrorCode::TooManyRequests,
+    )?;
+    let call = parse::<api::ReceivePairing>(&body)?;
+    let mut changes = app.pairings.subscribe();
+    let deadline = tokio::time::Instant::now() + POLL;
+    loop {
+        changes.borrow_and_update();
+        let message = app.pairings.message(&call.pairing_id.0, call.step)?;
+        if message.is_some()
+            || tokio::time::timeout_at(deadline, changes.changed())
+                .await
+                .is_err()
+        {
+            return Ok(Json(api::PairingMessage { message }));
+        }
+    }
 }
 
 async fn wait_for_changes(

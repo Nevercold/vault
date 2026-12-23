@@ -117,13 +117,13 @@ With the emergency kit, the client runs an OPAQUE login, unwraps the `account_ke
 
 With an existing device:
 
-1. The existing device asks for biometrics or the master password. It then shows a QR code with its identity fingerprint, a 128-bit one-time secret and a hash of its latest vault states.
-2. The new device scans the code and sends its public key through the server, authenticated with a MAC over the one-time secret.
-3. Both devices display a check number derived from the new public key. The user confirms it on the existing device. This catches someone else scanning the code first.
-4. The existing device sends the `account_key`, Secret Key and vault states, wrapped for the new device and signed.
-5. The new device verifies the signature against the fingerprint from the QR code. It only accepts vault states that are equal to or descend from the ones it received.
+1. The existing device asks for biometrics or the password of the computer. It then shows a code of 80 bits, which the user enters on the new device or scans as a QR code.
+2. Both devices derive a key from the code with Argon2id and use it to authenticate all messages that they exchange through the server. The new device sends a public key.
+3. Both devices display a check number that depends on all messages. The user confirms it on the existing device. This catches someone else using the code first.
+4. The existing device sends the Secret Key, its identity fingerprint, and the hashes of the latest account and vault states, encrypted for the new device.
+5. The user enters the master password on the new device, which then signs in like with the emergency kit. It only accepts states that are equal to or descend from the ones it received.
 
-Without a camera, the user types an 80-bit code instead. It is stretched with Argon2id and authenticates both directions. Codes work once and expire after two minutes.
+The `account_key` is not part of the exchange, so a stolen code never opens the account without the master password. Codes work once and expire after five minutes.
 
 ### Unlocking
 

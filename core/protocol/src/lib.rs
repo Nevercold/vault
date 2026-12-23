@@ -9,6 +9,9 @@ pub const MAX_BODY: usize = 32 << 20;
 pub const MAX_BLOB: usize = 2 << 20;
 /// Most blobs that can be requested at once.
 pub const MAX_FETCH: usize = 16;
+pub const MAX_PAIRING_MESSAGE: usize = 256 << 10;
+/// Messages in one exchange between two devices.
+pub const PAIRING_STEPS: usize = 4;
 
 /// One API call: its path and its messages.
 pub trait Call: Serialize + for<'de> Deserialize<'de> {
@@ -48,6 +51,9 @@ calls! {
     FindMissingBlobs => MissingBlobs, "vault/blobs/missing";
     UploadBlobs => Empty, "vault/blobs/put";
     WaitForChanges => Changed, "changes";
+    OpenPairing => Empty, "pairing/open";
+    SendPairing => Empty, "pairing/send";
+    ReceivePairing => PairingMessage, "pairing/receive";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,4 +384,34 @@ pub struct WaitForChanges {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Changed {
     pub changed: bool,
+}
+
+// Setting up a device from another one
+
+/// Starts an exchange and leaves its first message. It ends after five
+/// minutes, or when the user starts another one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenPairing {
+    pub pairing_id: Id,
+    pub message: Bytes,
+}
+
+/// Each message can only be written once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendPairing {
+    pub pairing_id: Id,
+    pub step: usize,
+    pub message: Bytes,
+}
+
+/// Returns as soon as the message is there, or after a timeout without one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReceivePairing {
+    pub pairing_id: Id,
+    pub step: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingMessage {
+    pub message: Option<Bytes>,
 }

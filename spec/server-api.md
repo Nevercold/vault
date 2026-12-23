@@ -19,7 +19,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `invalid` | 400 | A signature, hash or rule of the state model does not hold |
 | `unauthorized` | 401 | Wrong credentials, or the session has ended |
 | `fresh_login_required` | 403 | The session is older than 10 minutes |
-| `reconcile_required` | 403 | The server was restored, see section 5 |
+| `reconcile_required` | 403 | The server was restored, see section 6 |
 | `account_blocked` | 403 | The admin has to decide |
 | `forbidden` | 403 | The role does not allow this |
 | `registration_closed` | 403 | No registration without a valid invite |
@@ -39,7 +39,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `account/get` | S | Wraps, encrypted private keys, key bundle, OPAQUE records and all account states |
 | `account/states` | S | Appends signed account states |
 | `account/credentials/start`, `account/credentials/finish` | S | Replaces credentials and rotates vault keys |
-| `reconcile/start`, `reconcile/finish` | | After a restore, see section 5 |
+| `reconcile/start`, `reconcile/finish` | | After a restore, see section 6 |
 | `user/find` | S | Key bundle for an email address |
 
 - The client chooses `user_id` and `device_id` at random.
@@ -94,7 +94,17 @@ Blobs are uploaded before the push that refers to them. Without such a push they
 
 `changes` returns immediately if the vault list or the number of the newest account state differs from the one sent, and otherwise after 25 seconds at most. The client then syncs and calls it again.
 
-## 4. Limits
+## 4. Setting up a device
+
+| Path | S | Purpose |
+| --- | --- | --- |
+| `pairing/open` | S | Leaves the first message under a `pairing_id` that the device derived from its code |
+| `pairing/send` | | Adds the message for the next step |
+| `pairing/receive` | | Waits up to 25 seconds for the message of a step |
+
+The messages are defined in [keys](keys.md#8-devices). The server only passes them on and cannot verify them. It keeps them in memory for five minutes. A user has one exchange at a time, and opening another one ends it. Every step can be written once, so the second device that uses a code gets `conflict`. Unknown and expired ids get `not_found`.
+
+## 5. Limits
 
 | Limit | Value |
 | --- | --- |
@@ -103,7 +113,7 @@ Blobs are uploaded before the push that refers to them. Without such a push they
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 
-## 5. Restore
+## 6. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
 

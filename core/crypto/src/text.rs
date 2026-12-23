@@ -24,49 +24,64 @@ fn checksum(key: &SecretKey) -> [u8; 4] {
     [a, b, c, d]
 }
 
+/// Groups of four characters. The length has to be a multiple of five bytes.
+pub(crate) fn encode(bytes: &[u8]) -> Zeroizing<String> {
+    let mut text = Zeroizing::new(String::with_capacity(bytes.len() * 2));
+    for (i, group) in bytes.chunks(5).enumerate() {
+        let bits = group.iter().fold(0u64, |bits, b| bits << 8 | u64::from(*b));
+        for position in 0..8 {
+            if position % 4 == 0 && (i, position) != (0, 0) {
+                text.push('-');
+            }
+            let index = (bits >> (35 - 5 * position)) as usize % 32;
+            text.push(char::from(*ALPHABET.get(index).unwrap_or(&b'0')));
+        }
+    }
+    text
+}
+
+/// Accepts lower case, any grouping and letters that look like digits.
+pub(crate) fn decode(text: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(20));
+    let (mut bits, mut count) = (0u32, 0);
+    for c in text.chars().filter(|c| *c != '-' && !c.is_whitespace()) {
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        };
+        let value = ALPHABET
+            .iter()
+            .position(|a| char::from(*a) == c)
+            .ok_or(Error::KeyText)?;
+        bits = bits << 5 | value as u32;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    if count == 0 {
+        Ok(bytes)
+    } else {
+        Err(Error::KeyText)
+    }
+}
+
 impl SecretKey {
     /// Eight groups of four characters, including a checksum.
     pub fn to_text(&self) -> Zeroizing<String> {
-        let mut text = Zeroizing::new(String::with_capacity(39));
         let bytes = Zeroizing::new([self.expose().as_slice(), &checksum(self)].concat());
-        for (i, group) in bytes.chunks(5).enumerate() {
-            let bits = group.iter().fold(0u64, |bits, b| bits << 8 | u64::from(*b));
-            for position in 0..8 {
-                if position % 4 == 0 && (i, position) != (0, 0) {
-                    text.push('-');
-                }
-                let index = (bits >> (35 - 5 * position)) as usize % 32;
-                text.push(char::from(*ALPHABET.get(index).unwrap_or(&b'0')));
-            }
-        }
-        text
+        encode(&bytes)
     }
 
     /// Accepts lower case, any grouping and letters that look like digits.
     pub fn from_text(text: &str) -> Result<Self, Error> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(20));
-        let (mut bits, mut count) = (0u32, 0);
-        for c in text.chars().filter(|c| *c != '-' && !c.is_whitespace()) {
-            let c = match c.to_ascii_uppercase() {
-                'O' => '0',
-                'I' | 'L' => '1',
-                other => other,
-            };
-            let value = ALPHABET
-                .iter()
-                .position(|a| char::from(*a) == c)
-                .ok_or(Error::KeyText)?;
-            bits = bits << 5 | value as u32;
-            count += 5;
-            if count >= 8 {
-                count -= 8;
-                bytes.push((bits >> count) as u8);
-                bits &= (1 << count) - 1;
-            }
-        }
+        let bytes = decode(text)?;
         let (key, check) = bytes.split_first_chunk().ok_or(Error::KeyText)?;
         let key = SecretKey::from_bytes(*key);
-        if count == 0 && check == checksum(&key) {
+        if check == checksum(&key) {
             Ok(key)
         } else {
             Err(Error::KeyText)

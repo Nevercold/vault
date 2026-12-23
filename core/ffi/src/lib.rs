@@ -371,6 +371,81 @@ impl Watcher {
     }
 }
 
+/// Sets up another device that has a code from this one.
+#[derive(uniffi::Object)]
+pub struct DeviceOffer {
+    code: String,
+    offer: Mutex<vault_client::DeviceOffer>,
+}
+
+impl DeviceOffer {
+    fn offer(&self) -> MutexGuard<'_, vault_client::DeviceOffer> {
+        self.offer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl DeviceOffer {
+    pub fn code(&self) -> String {
+        self.code.clone()
+    }
+
+    /// Blocks until a device has entered the code, or for about 25 seconds.
+    /// Returns the number that both devices then show.
+    pub fn wait(&self) -> Result<Option<String>> {
+        Ok(self.offer().wait()?)
+    }
+
+    /// Only call this after the user has compared the numbers.
+    pub fn approve(&self) -> Result<()> {
+        Ok(self.offer().approve()?)
+    }
+}
+
+/// Sets up this device with a code from another one.
+#[derive(uniffi::Object)]
+pub struct DeviceRequest {
+    number: String,
+    request: Mutex<vault_client::DeviceRequest>,
+}
+
+impl DeviceRequest {
+    fn request(&self) -> MutexGuard<'_, vault_client::DeviceRequest> {
+        self.request.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl DeviceRequest {
+    /// Fails with [`VaultError::NotFound`] if the code is wrong, was used or
+    /// has expired.
+    #[uniffi::constructor]
+    pub fn new(server: &str, code: &str) -> Result<Arc<DeviceRequest>> {
+        let (request, number) = vault_client::DeviceRequest::new(server, code)?;
+        Ok(Arc::new(DeviceRequest {
+            number,
+            request: Mutex::new(request),
+        }))
+    }
+
+    /// The number to compare with the other device.
+    pub fn number(&self) -> String {
+        self.number.clone()
+    }
+
+    /// Blocks until the user has confirmed on the other device, or for about
+    /// 25 seconds. Returns the email address of the account.
+    pub fn wait(&self) -> Result<Option<String>> {
+        Ok(self.request().wait()?)
+    }
+
+    /// Can be repeated after a wrong password.
+    pub fn sign_in(&self, directory: &str, password: &str) -> Result<Arc<Session>> {
+        let client = self.request().sign_in(Path::new(directory), password)?;
+        Ok(Session::new(client))
+    }
+}
+
 /// An unlocked account. Dropping the last reference locks it.
 #[derive(uniffi::Object)]
 pub struct Session {
@@ -742,6 +817,15 @@ impl Session {
     }
 
     // Account
+
+    /// Starts to set up another device.
+    pub fn offer_device(&self) -> Result<Arc<DeviceOffer>> {
+        let offer = self.update(Client::offer_device)?;
+        Ok(Arc::new(DeviceOffer {
+            code: offer.code().to_string(),
+            offer: Mutex::new(offer),
+        }))
+    }
 
     /// Changes the master password. The Secret Key in `kit` may stay the same.
     pub fn change_password(&self, old: &str, new: &str, kit: EmergencyKit) -> Result<()> {

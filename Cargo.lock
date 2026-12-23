@@ -3847,6 +3847,7 @@ dependencies = [
  "tokio",
  "uniffi",
  "vault-client",
+ "vault-crypto",
  "vault-exchange",
  "vault-model",
  "vault-server",

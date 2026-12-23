@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
-    Client, Error, ErrorCode, Hash, Id, Invitation, Kit, RegistrationMode, Role, SecretKey,
+    Client, DeviceRequest, Error, ErrorCode, Hash, Id, Invitation, Kit, RegistrationMode, Role,
+    SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -194,6 +195,87 @@ fn items_reach_other_devices() {
     sync(&mut a);
     sync(&mut b);
     assert_eq!(titles(&b, &home), ["Mail"]);
+}
+
+/// Goes through the exchange until the new device can sign in.
+fn pair(server: &Server, client: &mut Client) -> DeviceRequest {
+    let mut offer = client.offer_device().unwrap();
+    let (url, code) = (server.url.clone(), offer.code());
+    let request = std::thread::spawn(move || DeviceRequest::new(&url, &code).unwrap());
+    let number = offer.wait().unwrap().unwrap();
+    let (mut request, same_number) = request.join().unwrap();
+    assert_eq!(number, same_number);
+    offer.approve().unwrap();
+    assert_eq!(request.wait().unwrap().unwrap(), client.email());
+
+    // The code works once.
+    assert!(matches!(
+        DeviceRequest::new(&server.url, &offer.code()),
+        Err(Error::NotFound)
+    ));
+    request
+}
+
+#[test]
+fn devices_are_set_up_by_another_one() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    for title in ["Bank", "Mail"] {
+        add_login(&mut a, &home, title, "x");
+        sync(&mut a);
+    }
+    let family = a.create_vault("Family").unwrap();
+
+    let request = pair(&server, &mut a);
+    // Changes in the meantime do not matter.
+    add_login(&mut a, &family, "Router", "x");
+    sync(&mut a);
+    let directory = TempDir::new().unwrap();
+    assert!(matches!(
+        request.sign_in(directory.path(), "wrong password"),
+        Err(Error::WrongPassword)
+    ));
+    let client = request.sign_in(directory.path(), PASSWORD).unwrap();
+    assert_eq!(titles(&client, &home), ["Bank", "Mail"]);
+    assert_eq!(titles(&client, &family), ["Router"]);
+    assert_eq!(client.devices().len(), 2);
+    drop(client);
+    Client::unlock(directory.path(), PASSWORD).unwrap();
+
+    assert!(matches!(
+        DeviceRequest::new(&server.url, "0000-0000-0000-0000"),
+        Err(Error::Refused(ErrorCode::NotFound))
+    ));
+}
+
+#[test]
+fn servers_cannot_show_old_states_to_a_new_device() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let old = server.directory.path().join("old.db");
+    std::fs::copy(&server.database, &old).unwrap();
+    let log = |path: &Path| PathBuf::from(format!("{}-wal", path.display()));
+    if log(&server.database).exists() {
+        std::fs::copy(log(&server.database), log(&old)).unwrap();
+    }
+
+    add_login(&mut a, &home, "Mail", "x");
+    let request = pair(&server, &mut a);
+    server.runtime.take().unwrap().shutdown_background();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let address = server.url.strip_prefix("http://").unwrap();
+    let (runtime, app, _) = Server::run(&old, RegistrationMode::Open, address);
+    server.runtime = Some(runtime);
+    server.app = app;
+
+    let directory = TempDir::new().unwrap();
+    assert!(matches!(
+        request.sign_in(directory.path(), PASSWORD),
+        Err(Error::VaultFork(vault)) if vault == home
+    ));
+    assert!(!Client::exists(directory.path()).unwrap());
 }
 
 #[test]

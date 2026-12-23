@@ -11,7 +11,7 @@ use vault_model::ClockSource;
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::{Value, record};
-use vault_state::{AccountChain, AccountState, Device, Id, Kind, Role, Signed};
+use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Role, Signed};
 
 use crate::client::now;
 use crate::kit::{Kit, check_password};
@@ -310,13 +310,17 @@ impl Client {
         secret_key: &SecretKey,
     ) -> Result<Client, Error> {
         let credential = Credential::Password(PasswordInput::new(secret_key, password)?);
-        let mut client = Self::add_device(directory, server, email, credential)?;
+        let mut client = Self::add_device(directory, server, email, credential, |_, _| Ok(()))?;
         client.sync()?;
-        client
-            .profile
-            .protect(password, secret_key, &client.account_key)?;
-        client.save()?;
+        client.protect(password, secret_key)?;
         Ok(client)
+    }
+
+    /// Stores a new client on this device.
+    pub(crate) fn protect(&mut self, password: &str, secret_key: &SecretKey) -> Result<(), Error> {
+        self.profile
+            .protect(password, secret_key, &self.account_key)?;
+        self.save()
     }
 
     /// Gets back into an account with the recovery key. Sets a new password
@@ -331,18 +335,20 @@ impl Client {
     ) -> Result<Client, Error> {
         check_password(new_password, email)?;
         let credential = Credential::Recovery(recovery_key.clone());
-        let mut client = Self::add_device(directory, server, email, credential)?;
+        let mut client = Self::add_device(directory, server, email, credential, |_, _| Ok(()))?;
         client.sync_all()?;
         client.replace_keys(new_password, kit, &[])?;
         Ok(client)
     }
 
     /// Logs in and adds this device to the account. Nothing is stored yet.
-    fn add_device(
+    /// `check` gets the fingerprint and the account before anything changes.
+    pub(crate) fn add_device(
         directory: &Path,
         server: &str,
         email: &str,
         credential: Credential,
+        check: impl FnOnce(&Hash, &api::Account) -> Result<(), Error>,
     ) -> Result<Client, Error> {
         let transport: Arc<dyn Transport> = Arc::new(Http::new(server)?);
         let store = empty_store(directory)?;
@@ -359,6 +365,7 @@ impl Client {
         };
         let account_key = AccountKey::unwrap(&wrap.0, &login.kek, &login.user_id, kind)?;
         let (identity, chain) = open(&account, &account_key)?;
+        check(&identity.fingerprint(), &account)?;
         let device_key = DeviceKey::generate()?;
         let mut client = Client {
             store,

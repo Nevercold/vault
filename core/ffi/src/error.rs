@@ -57,9 +57,13 @@ impl From<Error> for VaultError {
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,
             Error::DeviceRemoved => VaultError::DeviceRemoved,
-            Error::AccountFork | Error::VaultFork(_) | Error::State(_) => {
+            Error::AccountFork
+            | Error::VaultFork(_)
+            | Error::State(_)
+            | Error::Crypto(vault_crypto::Error::Protocol) => {
                 VaultError::Tampered(error.to_string())
             }
+            Error::Crypto(vault_crypto::Error::KeyText) => VaultError::InvalidKey,
             Error::Refused(code) => match code {
                 ErrorCode::Unauthorized
                 | ErrorCode::FreshLoginRequired
