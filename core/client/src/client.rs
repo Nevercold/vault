@@ -120,9 +120,10 @@ impl Client {
         Ok(client)
     }
 
-    /// Whether there is an account in this directory.
+    /// Whether there is an account in this directory. Works while another
+    /// client uses it.
     pub fn exists(directory: &Path) -> Result<bool, Error> {
-        Ok(directory.exists() && Store::open(directory)?.has_profile())
+        Ok(Store::profile_path(directory).try_exists()?)
     }
 
     pub fn email(&self) -> &str {

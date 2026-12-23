@@ -1,0 +1,42 @@
+[package]
+name = "vault-ffi"
+description = "Bindings of the client library for Swift and Kotlin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+thiserror = "2.0"
+uniffi = "0.33"
+vault-client = { path = "../client" }
+vault-exchange = { path = "../exchange" }
+vault-model = { path = "../model" }
+vault-state = { path = "../state" }
+zeroize = "1.9"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
+vault-server = { path = "../../server" }
+
+# The generated functions are exported under fixed names, which counts as
+# unsafe code. Hence no `workspace = true` here.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "warn"
+indexing_slicing = "warn"

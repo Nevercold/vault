@@ -1,0 +1,87 @@
+use vault_client::{Error, ErrorCode};
+
+/// Errors that apps handle differently. The message is for logs, apps show
+/// their own localized text.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum VaultError {
+    #[error("{0}")]
+    Offline(String),
+    #[error("the server address has to start with https://")]
+    InsecureServer,
+    #[error("wrong password")]
+    WrongPassword,
+    #[error("the password is too easy to guess")]
+    WeakPassword,
+    #[error("invalid Secret Key or recovery key")]
+    InvalidKey,
+    /// The session has ended. [`crate::Session::reconnect`] starts a new one.
+    #[error("signed out")]
+    SignedOut,
+    #[error("this device was removed from the account")]
+    DeviceRemoved,
+    #[error("the email address is already in use")]
+    EmailTaken,
+    #[error("the server does not accept new accounts without an invitation")]
+    RegistrationClosed,
+    #[error("too many requests")]
+    TooManyRequests,
+    #[error("not found")]
+    NotFound,
+    #[error("not permitted")]
+    NotPermitted,
+    #[error("the identity of this person has not been verified")]
+    UnverifiedContact,
+    #[error("the identity of this person has changed")]
+    ChangedIdentity,
+    /// The server shows a history that contradicts what this device knows.
+    #[error("{0}")]
+    Tampered(String),
+    #[error("{0}")]
+    UnreadableFile(String),
+    #[error("the file is encrypted")]
+    EncryptedFile,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<Error> for VaultError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Network(message) => VaultError::Offline(message),
+            Error::InsecureServer => VaultError::InsecureServer,
+            Error::WrongPassword => VaultError::WrongPassword,
+            Error::WeakPassword => VaultError::WeakPassword,
+            Error::NotFound => VaultError::NotFound,
+            Error::NotPermitted | Error::HomeVault => VaultError::NotPermitted,
+            Error::UnverifiedContact => VaultError::UnverifiedContact,
+            Error::ChangedIdentity => VaultError::ChangedIdentity,
+            Error::DeviceRemoved => VaultError::DeviceRemoved,
+            Error::AccountFork | Error::VaultFork(_) | Error::State(_) => {
+                VaultError::Tampered(error.to_string())
+            }
+            Error::Refused(code) => match code {
+                ErrorCode::Unauthorized
+                | ErrorCode::FreshLoginRequired
+                | ErrorCode::ReconcileRequired => VaultError::SignedOut,
+                ErrorCode::Taken => VaultError::EmailTaken,
+                ErrorCode::RegistrationClosed => VaultError::RegistrationClosed,
+                ErrorCode::TooManyRequests => VaultError::TooManyRequests,
+                ErrorCode::NotFound => VaultError::NotFound,
+                ErrorCode::Forbidden => VaultError::NotPermitted,
+                _ => VaultError::Other(error.to_string()),
+            },
+            other => VaultError::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<vault_exchange::Error> for VaultError {
+    fn from(error: vault_exchange::Error) -> Self {
+        match error {
+            vault_exchange::Error::Encrypted => VaultError::EncryptedFile,
+            vault_exchange::Error::WrongPassword => VaultError::WrongPassword,
+            other => VaultError::UnreadableFile(other.to_string()),
+        }
+    }
+}

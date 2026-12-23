@@ -1,0 +1,605 @@
+//! Bindings of the client library for Swift and Kotlin.
+//!
+//! Functions that change something or contact the server block, so apps call
+//! them on a background thread. Reading is always fast: it uses a copy that is
+//! replaced after each change and does not wait for a running sync.
+
+mod error;
+mod item;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+
+pub use error::VaultError;
+pub use item::{Field, FieldValue, UrlRule, VaultItem};
+use vault_client::{Client, Hash, Id, Kit, Person, RecoveryKey, SecretKey};
+use vault_model::Totp;
+
+uniffi::setup_scaffolding!();
+
+type Result<T, E = VaultError> = std::result::Result<T, E>;
+
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex<const N: usize>(text: &str) -> Result<[u8; N]> {
+    let mut bytes = [0; N];
+    if text.len() != 2 * N || !text.is_ascii() {
+        return Err(VaultError::NotFound);
+    }
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        let digits = text.get(2 * i..2 * i + 2).ok_or(VaultError::NotFound)?;
+        *byte = u8::from_str_radix(digits, 16).map_err(|_| VaultError::NotFound)?;
+    }
+    Ok(bytes)
+}
+
+/// Groups of four digits are easier to compare.
+fn fingerprint(hash: &Hash) -> String {
+    let groups: Vec<String> = hash.chunks(2).map(to_hex).collect();
+    groups.join(" ")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Role {
+    Read,
+    Write,
+    Manage,
+    Owner,
+}
+
+impl From<vault_client::Role> for Role {
+    fn from(role: vault_client::Role) -> Self {
+        match role {
+            vault_client::Role::Read => Role::Read,
+            vault_client::Role::Write => Role::Write,
+            vault_client::Role::Manage => Role::Manage,
+            vault_client::Role::Owner => Role::Owner,
+        }
+    }
+}
+
+impl From<Role> for vault_client::Role {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Read => vault_client::Role::Read,
+            Role::Write => vault_client::Role::Write,
+            Role::Manage => vault_client::Role::Manage,
+            Role::Owner => vault_client::Role::Owner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultMember {
+    pub user_id: String,
+    /// Empty if the member is not a contact.
+    pub email: String,
+    pub role: Role,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Vault {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    /// The private vault. It cannot be shared or deleted.
+    pub is_home: bool,
+    pub is_available: bool,
+    pub has_changes: bool,
+    pub members: Vec<VaultMember>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Contact {
+    pub email: String,
+    pub user_id: String,
+    pub fingerprint: String,
+}
+
+impl From<Person> for Contact {
+    fn from(person: Person) -> Self {
+        Contact {
+            email: person.email,
+            user_id: to_hex(&person.user_id),
+            fingerprint: fingerprint(&person.fingerprint),
+        }
+    }
+}
+
+/// Everything there is to show.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct Snapshot {
+    pub vaults: Vec<Vault>,
+    /// Including deleted items.
+    pub items: Vec<VaultItem>,
+    pub contacts: Vec<Contact>,
+    pub devices: Vec<DeviceInfo>,
+}
+
+/// A shared vault whose owner is not a contact yet.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Invitation {
+    pub vault_id: String,
+    pub owner_fingerprint: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultProblem {
+    pub vault_id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncReport {
+    pub invitations: Vec<Invitation>,
+    pub problems: Vec<VaultProblem>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Account {
+    pub server: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// The keys a user has to keep. The app lets the user save them before it
+/// passes them on.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmergencyKit {
+    pub secret_key: String,
+    pub recovery_key: String,
+}
+
+impl EmergencyKit {
+    fn parse(&self) -> Result<Kit> {
+        Ok(Kit {
+            secret_key: parse_secret_key(&self.secret_key)?,
+            recovery_key: parse_recovery_key(&self.recovery_key)?,
+        })
+    }
+}
+
+fn parse_secret_key(text: &str) -> Result<SecretKey> {
+    SecretKey::from_text(text).map_err(|_| VaultError::InvalidKey)
+}
+
+fn parse_recovery_key(text: &str) -> Result<RecoveryKey> {
+    RecoveryKey::from_words(text).map_err(|_| VaultError::InvalidKey)
+}
+
+#[uniffi::export]
+pub fn new_emergency_kit() -> Result<EmergencyKit> {
+    let kit = Kit::generate()?;
+    Ok(EmergencyKit {
+        secret_key: kit.secret_key.to_text().to_string(),
+        recovery_key: kit
+            .recovery_key
+            .to_words()
+            .map_err(|e| VaultError::Other(e.to_string()))?
+            .to_string(),
+    })
+}
+
+#[uniffi::export]
+pub fn is_valid_secret_key(text: &str) -> bool {
+    SecretKey::from_text(text).is_ok()
+}
+
+#[uniffi::export]
+pub fn is_strong_password(password: &str, email: &str) -> bool {
+    vault_client::check_password(password, email).is_ok()
+}
+
+#[uniffi::export]
+pub fn generate_password(length: u32, symbols: bool) -> Result<String> {
+    Ok(vault_client::generate_password(length as usize, symbols)?.to_string())
+}
+
+#[uniffi::export]
+pub fn generate_passphrase(words: u32) -> Result<String> {
+    Ok(vault_client::generate_passphrase(words as usize)?.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OneTimeCode {
+    pub code: String,
+    pub remaining_seconds: u64,
+    pub period: u64,
+}
+
+/// Fails if `settings` is neither an `otpauth` URI nor a base32 secret.
+#[uniffi::export]
+pub fn one_time_code(settings: &str, unix_seconds: u64) -> Result<OneTimeCode> {
+    let invalid = |e: vault_model::Error| VaultError::Other(e.to_string());
+    let totp = Totp::parse(settings).map_err(invalid)?;
+    let (code, remaining_seconds) = totp.code(unix_seconds).map_err(invalid)?;
+    Ok(OneTimeCode {
+        code,
+        remaining_seconds,
+        period: totp.period(),
+    })
+}
+
+/// Whether there is an account in this directory.
+#[uniffi::export]
+pub fn account_exists(directory: &str) -> Result<bool> {
+    Ok(Client::exists(Path::new(directory))?)
+}
+
+/// An unlocked account. Dropping the last reference locks it.
+#[derive(uniffi::Object)]
+pub struct Session {
+    client: Mutex<Client>,
+    snapshot: RwLock<Snapshot>,
+    email: String,
+    server: String,
+    fingerprint: String,
+}
+
+impl Session {
+    fn new(client: Client) -> Arc<Session> {
+        Arc::new(Session {
+            snapshot: RwLock::new(snapshot(&client)),
+            email: client.email().to_owned(),
+            server: client.server().to_owned(),
+            fingerprint: fingerprint(&client.fingerprint()),
+            client: Mutex::new(client),
+        })
+    }
+
+    fn client(&self) -> MutexGuard<'_, Client> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `action` and publishes the new state, even after an error: a
+    /// failed sync may have changed some of the vaults.
+    fn update<T>(
+        &self,
+        action: impl FnOnce(&mut Client) -> Result<T, vault_client::Error>,
+    ) -> Result<T> {
+        let mut client = self.client();
+        let result = action(&mut client);
+        let new = snapshot(&client);
+        *self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = new;
+        Ok(result?)
+    }
+}
+
+fn snapshot(client: &Client) -> Snapshot {
+    let contacts: Vec<Contact> = client
+        .contacts()
+        .into_iter()
+        .map(|c| c.person.into())
+        .collect();
+    let own = client.fingerprint();
+    let mut items = Vec::new();
+    let mut vaults = Vec::new();
+    for vault in client.vaults() {
+        if let Ok(current) = client.items(&vault.id) {
+            items.extend(current.map(|(id, item)| VaultItem::new(&vault.id, id, item, None)));
+        }
+        if let Ok(deleted) = client.deleted_items(&vault.id) {
+            items.extend(
+                deleted
+                    .filter(|(_, item, _)| !matches!(item.text("type"), Some("vault" | "contact")))
+                    .map(|(id, item, at)| VaultItem::new(&vault.id, id, item, Some(at))),
+            );
+        }
+        let members = vault.members.members.iter().map(|member| {
+            let user_id = to_hex(&member.user_id);
+            let contact = contacts.iter().find(|c| c.user_id == user_id);
+            let is_self = member.fingerprint == own;
+            VaultMember {
+                email: match contact {
+                    Some(contact) => contact.email.clone(),
+                    None if is_self => client.email().to_owned(),
+                    None => String::new(),
+                },
+                user_id,
+                role: member.role.into(),
+                is_self,
+            }
+        });
+        vaults.push(Vault {
+            id: to_hex(&vault.id),
+            members: members.collect(),
+            name: vault.name,
+            role: vault.role.into(),
+            is_home: vault.home,
+            is_available: vault.available,
+            has_changes: vault.has_changes,
+        });
+    }
+    Snapshot {
+        vaults,
+        items,
+        contacts,
+        devices: client
+            .devices()
+            .iter()
+            .map(|(id, own)| DeviceInfo {
+                id: to_hex(id),
+                is_current: *own,
+            })
+            .collect(),
+    }
+}
+
+#[uniffi::export]
+impl Session {
+    #[uniffi::constructor]
+    pub fn register(
+        directory: &str,
+        account: Account,
+        kit: EmergencyKit,
+        invite: Option<String>,
+    ) -> Result<Arc<Session>> {
+        let client = Client::register(
+            Path::new(directory),
+            &account.server,
+            &account.email,
+            &account.password,
+            &kit.parse()?,
+            invite.as_deref(),
+        )?;
+        Ok(Session::new(client))
+    }
+
+    #[uniffi::constructor]
+    pub fn sign_in(directory: &str, account: Account, secret_key: &str) -> Result<Arc<Session>> {
+        let client = Client::sign_in(
+            Path::new(directory),
+            &account.server,
+            &account.email,
+            &account.password,
+            &parse_secret_key(secret_key)?,
+        )?;
+        Ok(Session::new(client))
+    }
+
+    /// The password in `account` is the new one.
+    #[uniffi::constructor]
+    pub fn recover(
+        directory: &str,
+        account: Account,
+        recovery_key: &str,
+        kit: EmergencyKit,
+    ) -> Result<Arc<Session>> {
+        let client = Client::recover(
+            Path::new(directory),
+            &account.server,
+            &account.email,
+            &parse_recovery_key(recovery_key)?,
+            &account.password,
+            &kit.parse()?,
+        )?;
+        Ok(Session::new(client))
+    }
+
+    #[uniffi::constructor]
+    pub fn unlock(directory: &str, password: &str) -> Result<Arc<Session>> {
+        Ok(Session::new(Client::unlock(
+            Path::new(directory),
+            password,
+        )?))
+    }
+
+    pub fn email(&self) -> String {
+        self.email.clone()
+    }
+
+    pub fn server(&self) -> String {
+        self.server.clone()
+    }
+
+    pub fn fingerprint(&self) -> String {
+        self.fingerprint.clone()
+    }
+
+    pub fn secret_key(&self) -> String {
+        self.client().secret_key().to_text().to_string()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    // Server
+
+    pub fn sync(&self) -> Result<SyncReport> {
+        let report = self.update(Client::sync)?;
+        Ok(SyncReport {
+            invitations: report
+                .invitations
+                .iter()
+                .map(|invitation| Invitation {
+                    vault_id: to_hex(&invitation.vault_id),
+                    owner_fingerprint: fingerprint(&invitation.owner),
+                })
+                .collect(),
+            problems: report
+                .problems
+                .iter()
+                .map(|(vault, error)| VaultProblem {
+                    vault_id: to_hex(vault),
+                    message: error.to_string(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Blocks until the server has something new, or for about 25 seconds.
+    /// Returns whether a sync is needed.
+    pub fn wait_for_changes(&self) -> Result<bool> {
+        let watcher = self.client().watcher();
+        Ok(watcher.wait()?)
+    }
+
+    /// Starts a new session with the server. `secret_key` is only needed if it
+    /// was replaced on another device.
+    pub fn reconnect(&self, password: &str, secret_key: Option<String>) -> Result<()> {
+        let secret_key = secret_key.map(|k| parse_secret_key(&k)).transpose()?;
+        self.update(|client| client.reconnect(password, secret_key.as_ref()))
+    }
+
+    // Items
+
+    /// Creates an item, or changes the one with the given id. Fields that are
+    /// not mentioned stay as they are. Returns the id.
+    pub fn save_item(
+        &self,
+        vault_id: &str,
+        id: Option<String>,
+        fields: Vec<Field>,
+        removed: Vec<String>,
+    ) -> Result<String> {
+        let vault: Hash = from_hex(vault_id)?;
+        let id: Option<Id> = id.map(|id| from_hex(&id)).transpose()?;
+        self.update(|client| {
+            let edit = |item: &mut vault_client::ItemWriter| {
+                for field in &fields {
+                    item.set(&field.name, field.value.encode())?;
+                }
+                for name in &removed {
+                    if item.item().get(name).is_some() {
+                        item.remove(name)?;
+                    }
+                }
+                Ok(())
+            };
+            match id {
+                Some(id) => client.edit_item(&vault, &id, edit).map(|()| id),
+                None => client.create_item(&vault, edit),
+            }
+        })
+        .map(|id| to_hex(&id))
+    }
+
+    pub fn delete_item(&self, vault_id: &str, id: &str) -> Result<()> {
+        let (vault, id) = (from_hex(vault_id)?, from_hex(id)?);
+        self.update(|client| client.delete_item(&vault, &id))
+    }
+
+    pub fn restore_item(&self, vault_id: &str, id: &str) -> Result<()> {
+        let (vault, id) = (from_hex(vault_id)?, from_hex(id)?);
+        self.update(|client| client.restore_item(&vault, &id))
+    }
+
+    /// Returns how many items were imported. `password` is needed for files
+    /// that fail with [`VaultError::EncryptedFile`].
+    pub fn import_items(
+        &self,
+        vault_id: &str,
+        contents: Vec<u8>,
+        password: Option<String>,
+    ) -> Result<u32> {
+        let contents = zeroize::Zeroizing::new(contents);
+        let vault: Hash = from_hex(vault_id)?;
+        let import = match password {
+            Some(password) => vault_exchange::import_encrypted(&contents, &password)?,
+            None => vault_exchange::import(&contents)?,
+        };
+        self.update(|client| {
+            for draft in &import.drafts {
+                client.create_item(&vault, |item| {
+                    draft
+                        .fields
+                        .iter()
+                        .try_for_each(|(name, value)| item.set(name, value.clone()))
+                })?;
+            }
+            Ok(import.drafts.len() as u32)
+        })
+    }
+
+    /// Without a password the file is not encrypted.
+    pub fn export_items(&self, password: Option<String>) -> Result<Vec<u8>> {
+        let client = self.client();
+        let mut items = Vec::new();
+        for vault in client.vaults() {
+            items.extend(client.items(&vault.id)?.map(|(_, item)| item));
+        }
+        let items = items.into_iter();
+        Ok(match password {
+            Some(password) => vault_exchange::export_encrypted(items, &password)?,
+            None => vault_exchange::export_plain(items)?.to_vec(),
+        })
+    }
+
+    // Vaults and people
+
+    pub fn create_vault(&self, name: &str) -> Result<String> {
+        self.update(|client| client.create_vault(name))
+            .map(|id| to_hex(&id))
+    }
+
+    pub fn rename_vault(&self, id: &str, name: &str) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.rename_vault(&id, name))
+    }
+
+    /// Deletes a vault for all its members.
+    pub fn delete_vault(&self, id: &str) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.delete_vault(&id))
+    }
+
+    pub fn share_vault(&self, id: &str, email: &str, role: Role) -> Result<()> {
+        let id = from_hex(id)?;
+        self.update(|client| client.share_vault(&id, email, role.into()))
+    }
+
+    pub fn remove_member(&self, vault_id: &str, user_id: &str) -> Result<()> {
+        let (vault, user) = (from_hex(vault_id)?, from_hex(user_id)?);
+        self.update(|client| client.remove_member(&vault, &user))
+    }
+
+    /// Looks a person up. They are not trusted until [`Self::add_contact`].
+    pub fn find_person(&self, email: &str) -> Result<Contact> {
+        Ok(self.client().find_person(email)?.into())
+    }
+
+    /// Trusts a person after the user has compared the fingerprint.
+    pub fn add_contact(&self, contact: Contact) -> Result<()> {
+        let person = Person {
+            email: contact.email,
+            user_id: from_hex(&contact.user_id)?,
+            fingerprint: from_hex(&contact.fingerprint.replace(' ', ""))?,
+        };
+        self.update(|client| client.add_contact(&person))
+    }
+
+    // Account
+
+    /// Changes the master password. The Secret Key in `kit` may stay the same.
+    pub fn change_password(&self, old: &str, new: &str, kit: EmergencyKit) -> Result<()> {
+        let kit = kit.parse()?;
+        self.update(|client| client.change_password(old, new, &kit))
+    }
+
+    /// Removes a lost device. `kit` needs a new Secret Key.
+    pub fn remove_device(&self, id: &str, password: &str, kit: EmergencyKit) -> Result<()> {
+        let (id, kit) = (from_hex(id)?, kit.parse()?);
+        self.update(|client| client.remove_devices(&[id], password, &kit))
+    }
+
+    /// Deletes the local copy. The session must not be used afterwards.
+    pub fn remove_from_device(&self) -> Result<()> {
+        self.update(Client::clear)
+    }
+}

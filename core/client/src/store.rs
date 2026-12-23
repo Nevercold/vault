@@ -119,8 +119,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn profile_path(directory: &Path) -> PathBuf {
+        directory.join(ACCOUNT)
+    }
+
     pub fn has_profile(&self) -> bool {
-        self.directory.join(ACCOUNT).exists()
+        Self::profile_path(&self.directory).exists()
     }
 
     pub fn load(&self) -> Result<Profile, Error> {
