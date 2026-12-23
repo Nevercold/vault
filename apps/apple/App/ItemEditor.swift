@@ -156,7 +156,7 @@ private struct FieldEditor: View {
                     }
             }
         } else if FieldName.multiline.contains(name) {
-            TextField(label, text: $text, axis: .vertical)
+            TextField(text: $text, axis: .vertical) { Text(label).fontDesign(.default) }
                 .lineLimit(2...6)
                 .fontDesign(.monospaced)
         } else if name == "totp" {
