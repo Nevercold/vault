@@ -26,7 +26,7 @@ u           = uint .size 8
 signed = {
   1: tstr,                            ; type, e.g. "manifest"
   2: bytes,                           ; payload, the encoded object
-  3: fingerprint,                     ; signer
+  3: bytes .size 32,                  ; Ed25519 public key of the signer
   4: bytes .size 64,                  ; Ed25519 signature
 }
 ```
@@ -41,6 +41,7 @@ The signature covers this byte string, where `||` is concatenation:
 - The verifier supplies the expected type and rejects anything else in field 1.
 - Verification uses the received `payload` bytes, never a re-encoding.
 - Ed25519 verification is strict. Non-canonical values and small-order public keys are rejected.
+- The key in field 3 proves nothing by itself. Callers compare its fingerprint with the genesis record, member list or account state.
 - `H(x)` is SHA-256 over `"vault/v1/hash/" || type || 0x00 || payload`. It does not cover the signature.
 
 ## 3. Vault genesis (`vault-genesis`)
@@ -81,7 +82,8 @@ Rules for private vaults:
 1. List 1 is signed by the key from the genesis record and names it as the only owner.
 2. List n+1 references list n in field 4. Its signer has role 2 or 3 in list n.
 3. Only the owner may grant role 2 or 3, or change entries that have one of them. Managers may remove themselves.
-4. There is always exactly one owner. A transfer needs both signatures (see O1).
+4. There is always exactly one owner. A transfer needs both signatures (see O1). Until that is specified, clients reject any change to the owner's entry.
+5. Fingerprints are unique within a list.
 
 The server keeps all lists, because a new device verifies the chain from list 1. For organization vaults, a certificate chain to the root key replaces rules 1 to 3. That document does not exist yet.
 
@@ -108,7 +110,7 @@ For a manifest M with parents P:
 | M2 | `seq` = max(P.seq) + 1 |
 | M3 | `key_epoch` ≥ max(P.key_epoch) |
 | M4 | member list number ≥ max(P.number) |
-| M5 | more than one parent only in a merge (section 7) |
+| M5 | more than one parent only in a merge (section 7). Binds writers; readers cannot check it. |
 
 The server accepts a new member list only together with the manifest that references it, in one transaction.
 
@@ -116,26 +118,27 @@ The item list holds the `item_id`, `revision`, ciphertext hash and status (activ
 
 ## 6. Accepting a manifest
 
-For each vault the client stores the last accepted manifest `known` with its signature and ciphertexts, and the newest verified member list `known_list`.
+For each vault the client stores the last accepted manifest `known` with its signature and ciphertexts, the headers it has verified so far (`history`, which includes `known`), and the newest verified member list `known_list`.
 
 ```
 accept(new, headers, lists):
-  1. verify lists from known_list onwards as in section 4, giving L
-  2. verify signature and format of new; new.vault_id is the expected one
-  3. require new.number = L.number and new.list_hash = H(L)
-  4. require that the signer of new has role >= 1 (write) in L
-  5. new = known               -> done
-     known is an ancestor      -> continue
-     new is an ancestor        -> server is behind, section 7
-     otherwise                 -> fork, section 7
-  6. check M1 to M5 for new and every header on the way to known
-  7. check the item list against its root and each ciphertext against the list
-  8. replace known and known_list atomically
+  1. verify signature and format of new; new.vault_id is the expected one
+  2. new = known               -> done
+     new is in history         -> server is behind, section 7
+  3. verify lists from known_list onwards as in section 4, giving L
+  4. follow parents from new until every branch ends in history or at seq 1,
+     checking M1 to M4 for new and each header on the way
+  5. known was not reached     -> fork, section 7
+  6. require new.number = L.number and new.list_hash = H(L)
+  7. require that the signer of new has role >= 1 (write) in L
+  8. check the item list against its root and each ciphertext against the list
+  9. replace known and known_list and extend history, atomically
 ```
 
+- Step 2 comes before any check of the member list. A restored server also has an old list, and that must not look like an error.
 - The ancestor search follows `parents` by hash. Intermediate headers need no permission check of their own, since the signer of `new` commits to them through the hashes.
 - If a header or list is missing, the client accepts nothing and reports it.
-- Step 5 compares hashes. `seq` alone never decides anything.
+- Ancestry is decided by hashes. `seq` alone never decides anything.
 - A device without `known` verifies the lists from genesis and accepts `new` without an ancestor check. If it was set up from another device, it received a state from there and uses that as `known`.
 
 ## 7. Server behind, forks and merges
@@ -211,7 +214,7 @@ Restore mode protects against stale credentials after an honest restore. Only se
 
 ## 11. Required test cases
 
-Each case becomes a JSON test vector in `spec/vectors/`.
+The cases are implemented in `core/state/tests/state_model.rs`. JSON test vectors in `spec/vectors/` will follow once the format is stable.
 
 1. Catching up from 10 to 50 with all headers, and again with one header missing.
 2. Restore with the server at 40, A at 48 and B at 50 on one line.
