@@ -101,7 +101,6 @@ struct MainView: View {
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
-    @State private var vaultToDelete: Vault?
 
     var body: some View {
         @Bindable var model = model
@@ -119,7 +118,7 @@ struct SidebarView: View {
                 ForEach(model.snapshot.vaults, id: \.id) { vault in
                     VaultRow(vault: vault)
                         .tag(Place.vault(vault.id))
-                        .contextMenu { menu(for: vault) }
+                        .contextMenu { VaultActions(vault: vault, model: model) }
                 }
             }
             if !model.tags.isEmpty {
@@ -142,26 +141,31 @@ struct SidebarView: View {
         .onChange(of: model.place) { model.selection = nil }
         .safeAreaInset(edge: .top) { SyncStatus() }
         .alert(
-            "Delete “\(vaultToDelete?.name ?? "")” and all its items?",
-            isPresented: Binding { vaultToDelete != nil } set: { if !$0 { vaultToDelete = nil } }
+            "Delete “\(model.vaultToDelete?.name ?? "")” and all its items?",
+            isPresented: Binding { model.vaultToDelete != nil } set: { if !$0 { model.vaultToDelete = nil } }
         ) {
             Button("Cancel", role: .cancel) {}
             Button("Delete") {
-                if let vault = vaultToDelete { model.delete(vault) }
+                if let vault = model.vaultToDelete { model.delete(vault) }
             }
         } message: {
             Text("The vault is deleted for all its members. This can’t be undone.")
         }
     }
+}
 
-    @ViewBuilder
-    private func menu(for vault: Vault) -> some View {
+/// Used by the context menu and the menu bar.
+struct VaultActions: View {
+    let vault: Vault
+    let model: AppModel
+
+    var body: some View {
         Button("Rename…", systemImage: "pencil") { model.sheet = .renameVault(vault) }
             .disabled(vault.role == .read)
         if !vault.isHome {
             Button("Members…", systemImage: "person.2") { model.sheet = .members(vault) }
             Divider()
-            Button("Delete…", systemImage: "trash") { vaultToDelete = vault }
+            Button("Delete…", systemImage: "trash") { model.vaultToDelete = vault }
                 .disabled(vault.role != .owner)
         }
     }
@@ -241,6 +245,7 @@ struct ItemList: View {
             ItemRow(item: item)
                 .contextMenu { menu(for: item) }
         }
+        .onDeleteCommand { model.deleteSelectedItem() }
         .overlay {
             if items.isEmpty { emptyView }
         }
@@ -316,8 +321,8 @@ private struct ItemRow: View {
             }
             .lineLimit(1)
         } icon: {
+            // Without a style the list tints the symbol and keeps it legible in a selected row.
             Image(systemName: item.itemKind.symbol)
-                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)

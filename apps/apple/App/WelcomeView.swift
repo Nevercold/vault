@@ -61,6 +61,7 @@ struct AccountForm: View {
     @State private var kit: EmergencyKit?
     @State private var isWorking = false
     @State private var message: String?
+    @State private var width: CGFloat = 0
 
     private var needsNewPassword: Bool { step != .signIn }
 
@@ -98,8 +99,8 @@ struct AccountForm: View {
     var body: some View {
         Form {
             Section {
-                TextField("Server", text: $server, prompt: Text("https://vault.example.org"))
-                TextField("Email", text: $email, prompt: Text("name@example.org"))
+                TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
                     .textContentType(.username)
             }
             if step != .create {
@@ -141,9 +142,11 @@ struct AccountForm: View {
             if let message { ErrorLabel(message) }
         }
         .formStyle(.grouped)
+        // Margins instead of a narrow frame, so that the toolbar background
+        // is as wide as the window.
+        .contentMargins(.horizontal, max(0, (width - 560) / 2), for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .disabled(isWorking)
-        .frame(maxWidth: 560)
-        .frame(maxWidth: .infinity)
         .navigationTitle(title)
         .toolbar {
             if isWorking {

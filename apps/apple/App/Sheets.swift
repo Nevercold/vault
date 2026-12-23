@@ -69,6 +69,7 @@ struct VaultNameView: View {
                 }
                 return try session.createVault(name: name)
             }
+            model.search = ""
             model.place = .vault(new)
             model.sync()
         } content: {
@@ -248,7 +249,7 @@ private struct FindPersonForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Email", text: $email, prompt: Text("name@example.org"))
+                TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)

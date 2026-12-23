@@ -67,6 +67,7 @@ final class AppModel {
     var search = ""
     var sheet: Sheet?
     var isImporting = false
+    var vaultToDelete: Vault?
     var errorMessage: String?
 
     @ObservationIgnored var undoManager: UndoManager?
@@ -116,6 +117,7 @@ final class AppModel {
         selection = nil
         search = ""
         sheet = nil
+        vaultToDelete = nil
         errorMessage = nil
         undoManager?.removeAllActions()
     }
@@ -215,8 +217,9 @@ final class AppModel {
 
     // MARK: Items
 
+    /// Nothing is selected when the item is not in the list, for example after deleting it.
     var selectedItem: VaultItem? {
-        snapshot.items.first { $0.id == selection }
+        visibleItems.first { $0.id == selection }
     }
 
     var visibleItems: [VaultItem] {
@@ -233,6 +236,11 @@ final class AppModel {
 
     func vault(_ id: String) -> Vault? {
         snapshot.vaults.first { $0.id == id }
+    }
+
+    /// The vault that is selected in the sidebar.
+    var openVault: Vault? {
+        if case .vault(let id) = place { vault(id) } else { nil }
     }
 
     var writableVaults: [Vault] {

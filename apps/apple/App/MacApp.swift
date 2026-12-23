@@ -56,6 +56,10 @@ struct AppCommands: Commands {
             .disabled(!model.canCreate)
             Button("New Vault…", systemImage: "folder.badge.plus") { model.sheet = .newVault }
                 .disabled(!model.isUnlocked)
+            Menu("Vault") {
+                if let vault = model.openVault { VaultActions(vault: vault, model: model) }
+            }
+            .disabled(model.openVault == nil)
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down") { model.isImporting = true }
                 .disabled(!model.canCreate)
@@ -83,8 +87,8 @@ struct AppCommands: Commands {
                 .disabled(!model.canEditSelection)
             Button("Restore", systemImage: "arrow.uturn.backward") { model.restoreSelectedItem() }
                 .disabled(item?.deletedAt == nil)
+            // No shortcut: Command-Delete also deletes text. The list handles the Delete key.
             Button("Delete", systemImage: "trash") { model.deleteSelectedItem() }
-                .keyboardShortcut(.delete)
                 .disabled(!model.canEditSelection)
         }
     }

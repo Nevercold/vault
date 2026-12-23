@@ -61,7 +61,7 @@ struct ItemEditor: View {
         Section("Websites") {
             ForEach($draft.urls) { $url in
                 HStack {
-                    TextField("Address", text: $url.url, prompt: Text("https://example.org"))
+                    TextField("Address", text: $url.url, prompt: Text(verbatim: "https://example.org"))
                     Picker("Fill On", selection: $url.rule) {
                         Text("This Host").tag(UrlRule.exactHost)
                         Text("Whole Domain").tag(UrlRule.domain)
@@ -190,9 +190,13 @@ struct GeneratorView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if usesWords {
-                Slider(value: $wordCount, in: 4...10, step: 1) { Text("\(Int(wordCount)) words") }
+                Slider(value: $wordCount, in: 4...10, step: 1) {
+                    Text("\(Int(wordCount)) words").padding(.trailing, 8)
+                }
             } else {
-                Slider(value: $length, in: 12...64, step: 1) { Text("\(Int(length)) characters") }
+                Slider(value: $length, in: 12...64, step: 1) {
+                    Text("\(Int(length)) characters").padding(.trailing, 8)
+                }
                 Toggle("Symbols", isOn: $symbols)
             }
             HStack {
