@@ -17,7 +17,7 @@ mod vault;
 
 pub use client::{Client, ItemWriter, VaultInfo};
 pub use error::Error;
-pub use generate::{generate_passphrase, generate_password};
+pub use generate::{Characters, generate_passphrase, generate_password};
 pub use kit::{Kit, check_password};
 pub use matching::{UrlRule, url_matches};
 pub use sharing::{Contact, Person};

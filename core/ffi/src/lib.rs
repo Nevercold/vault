@@ -200,8 +200,18 @@ pub fn is_strong_password(password: &str, email: &str) -> bool {
 }
 
 #[uniffi::export]
-pub fn generate_password(length: u32, symbols: bool) -> Result<String> {
-    Ok(vault_client::generate_password(length as usize, symbols)?.to_string())
+pub fn generate_password(
+    length: u32,
+    letters: bool,
+    digits: bool,
+    symbols: bool,
+) -> Result<String> {
+    let characters = vault_client::Characters {
+        letters,
+        digits,
+        symbols,
+    };
+    Ok(vault_client::generate_password(length as usize, characters)?.to_string())
 }
 
 #[uniffi::export]

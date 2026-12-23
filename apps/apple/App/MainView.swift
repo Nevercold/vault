@@ -177,7 +177,7 @@ private struct VaultRow: View {
     var body: some View {
         Label {
             VStack(alignment: .leading) {
-                Text(vault.name)
+                Text(vault.title)
                 if !vault.isAvailable {
                     Text("Not on the server")
                         .font(.caption)
@@ -232,7 +232,7 @@ struct ItemList: View {
         switch model.place ?? .all {
         case .all: String(localized: "All Items")
         case .kind(let kind): String(localized: kind.pluralTitle)
-        case .vault(let id): model.vault(id)?.name ?? ""
+        case .vault(let id): model.vault(id)?.title ?? ""
         case .tag(let tag): tag
         case .deleted: String(localized: "Recently Deleted")
         }

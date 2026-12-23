@@ -16,7 +16,7 @@ struct ItemEditor: View {
                         .focused($isTitleFocused)
                     if draft.id == nil, model.writableVaults.count > 1 {
                         Picker("Vault", selection: $draft.vaultId) {
-                            ForEach(model.writableVaults, id: \.id) { Text($0.name).tag($0.id) }
+                            ForEach(model.writableVaults, id: \.id) { Text($0.title).tag($0.id) }
                         }
                     }
                 }
@@ -42,7 +42,7 @@ struct ItemEditor: View {
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
-            .navigationTitle(draft.id == nil ? "New \(String(localized: draft.kind.title))" : draft.title)
+            .navigationTitle(draft.id == nil ? String(localized: draft.kind.newTitle) : draft.title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -175,6 +175,8 @@ struct GeneratorView: View {
     @AppStorage("generatorWords") private var usesWords = false
     @AppStorage("generatorLength") private var length = 20.0
     @AppStorage("generatorWordCount") private var wordCount = 6.0
+    @AppStorage("generatorLetters") private var letters = true
+    @AppStorage("generatorDigits") private var digits = true
     @AppStorage("generatorSymbols") private var symbols = true
     @State private var password = ""
 
@@ -199,8 +201,16 @@ struct GeneratorView: View {
                 }
             }
             // Stays in place, because the popover closes when it shrinks away from the pointer.
-            Toggle("Symbols", isOn: $symbols)
-                .disabled(usesWords)
+            HStack(spacing: 16) {
+                // The last kind can't be switched off.
+                Toggle("Letters", isOn: $letters)
+                    .disabled(letters && !digits && !symbols)
+                Toggle("Digits", isOn: $digits)
+                    .disabled(digits && !letters && !symbols)
+                Toggle("Symbols", isOn: $symbols)
+                    .disabled(symbols && !letters && !digits)
+            }
+            .disabled(usesWords)
             HStack {
                 Button("Try Another", systemImage: "arrow.clockwise", action: generate)
                 Spacer()
@@ -216,13 +226,14 @@ struct GeneratorView: View {
         .padding(16)
         .frame(width: 340)
         .onAppear(perform: generate)
-        .onChange(of: [length, wordCount, usesWords ? 1 : 0, symbols ? 1 : 0]) { generate() }
+        .onChange(of: [length, wordCount]) { generate() }
+        .onChange(of: [usesWords, letters, digits, symbols]) { generate() }
     }
 
     private func generate() {
         let result = usesWords
             ? try? generatePassphrase(words: UInt32(wordCount))
-            : try? generatePassword(length: UInt32(length), symbols: symbols)
+            : try? generatePassword(length: UInt32(length), letters: letters, digits: digits, symbols: symbols)
         password = result ?? ""
     }
 }

@@ -1281,6 +1281,46 @@
         }
       }
     },
+    "New Card" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Karte"
+          }
+        }
+      }
+    },
+    "New Identity" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Identität"
+          }
+        }
+      }
+    },
+    "New Note" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Notiz"
+          }
+        }
+      }
+    },
+    "New SSH Key" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer SSH-Schlüssel"
+          }
+        }
+      }
+    },
     "New Contact" : {
       "localizations" : {
         "de" : {
@@ -1577,6 +1617,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Muster"
+          }
+        }
+      }
+    },
+    "Personal" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persönlich"
           }
         }
       }
@@ -2061,6 +2111,26 @@
         }
       }
     },
+    "Digits" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zahlen"
+          }
+        }
+      }
+    },
+    "Letters" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buchstaben"
+          }
+        }
+      }
+    },
     "Symbols" : {
       "localizations" : {
         "de" : {
@@ -2286,7 +2356,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Anderes vorschlagen"
+            "value" : "Neu erzeugen"
           }
         }
       }

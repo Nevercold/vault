@@ -23,10 +23,37 @@ fn below(limit: usize) -> Result<usize, Error> {
     }
 }
 
-/// Creates a random password with at least one character of each kind.
-pub fn generate_password(length: usize, symbols: bool) -> Result<Zeroizing<String>, Error> {
-    let mut kinds = vec![LOWER, UPPER, DIGITS];
-    if symbols {
+/// Kinds of characters in a generated password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Characters {
+    /// Both upper and lower case.
+    pub letters: bool,
+    pub digits: bool,
+    pub symbols: bool,
+}
+
+impl Characters {
+    pub const ALL: Characters = Characters {
+        letters: true,
+        digits: true,
+        symbols: true,
+    };
+}
+
+/// Creates a random password with at least one character of each kind. Fails if
+/// no kind is selected.
+pub fn generate_password(
+    length: usize,
+    characters: Characters,
+) -> Result<Zeroizing<String>, Error> {
+    let mut kinds = Vec::new();
+    if characters.letters {
+        kinds.extend([LOWER, UPPER]);
+    }
+    if characters.digits {
+        kinds.push(DIGITS);
+    }
+    if characters.symbols {
         kinds.push(SYMBOLS);
     }
     let alphabet: Vec<char> = kinds.iter().flat_map(|kind| kind.chars()).collect();
@@ -68,14 +95,43 @@ mod tests {
     #[test]
     fn passwords_contain_every_kind_of_character() {
         for _ in 0..200 {
-            let password = generate_password(8, true).unwrap();
+            let password = generate_password(8, Characters::ALL).unwrap();
             assert_eq!(password.len(), 8);
             for kind in [LOWER, UPPER, DIGITS, SYMBOLS] {
                 assert!(password.contains(|c| kind.contains(c)));
             }
         }
-        let plain = generate_password(40, false).unwrap();
-        assert!(plain.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn passwords_only_contain_selected_kinds() {
+        let none = Characters {
+            letters: false,
+            digits: false,
+            symbols: false,
+        };
+        let only = |characters, kinds: &[&str]| {
+            let password = generate_password(40, characters).unwrap();
+            password
+                .chars()
+                .all(|c| kinds.iter().any(|kind| kind.contains(c)))
+        };
+        let letters = Characters {
+            letters: true,
+            ..none
+        };
+        let digits = Characters {
+            digits: true,
+            ..none
+        };
+        let symbols = Characters {
+            symbols: true,
+            ..none
+        };
+        assert!(only(letters, &[LOWER, UPPER]));
+        assert!(only(digits, &[DIGITS]));
+        assert!(only(symbols, &[SYMBOLS]));
+        assert!(generate_password(40, none).is_err());
     }
 
     #[test]

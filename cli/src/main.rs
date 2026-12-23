@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use prompt::Prompt;
 use vault_client::{
-    Client, Error, ErrorCode, Hash, Id, Item, Kit, RecoveryKey, Report, Role, SecretKey, Value,
-    VaultInfo,
+    Characters, Client, Error, ErrorCode, Hash, Id, Item, Kit, RecoveryKey, Report, Role,
+    SecretKey, Value, VaultInfo,
 };
 use vault_exchange::{Draft, UrlRule};
 use vault_model::Totp;
@@ -102,6 +102,10 @@ enum Command {
     Generate {
         #[arg(long, default_value_t = 20)]
         length: usize,
+        #[arg(long)]
+        no_letters: bool,
+        #[arg(long)]
+        no_digits: bool,
         #[arg(long)]
         no_symbols: bool,
         /// Generate a passphrase with this many words.
@@ -239,12 +243,24 @@ fn run(arguments: Arguments) -> Result<()> {
     match arguments.command {
         Command::Generate {
             length,
+            no_letters,
+            no_digits,
             no_symbols,
             words,
         } => {
             let password = match words {
                 Some(words) => vault_client::generate_passphrase(words)?,
-                None => vault_client::generate_password(length, !no_symbols)?,
+                None if no_letters && no_digits && no_symbols => {
+                    return Err("a password needs letters, digits or symbols".into());
+                }
+                None => {
+                    let characters = Characters {
+                        letters: !no_letters,
+                        digits: !no_digits,
+                        symbols: !no_symbols,
+                    };
+                    vault_client::generate_password(length, characters)?
+                }
             };
             println!("{}", *password);
             Ok(())
@@ -354,7 +370,7 @@ impl Session {
                     draft.url(&url, UrlRule::ExactHost)?;
                 }
                 let password = if generate {
-                    vault_client::generate_password(20, true)?
+                    vault_client::generate_password(20, Characters::ALL)?
                 } else {
                     self.prompt.secret("Password for the item")?
                 };

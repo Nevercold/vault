@@ -23,6 +23,17 @@ enum ItemKind: String, CaseIterable, Identifiable {
         }
     }
 
+    var newTitle: LocalizedStringResource {
+        switch self {
+        case .login: "New Login"
+        case .card: "New Card"
+        case .identity: "New Identity"
+        case .note: "New Note"
+        case .sshKey: "New SSH Key"
+        case .other: "New Item"
+        }
+    }
+
     var pluralTitle: LocalizedStringResource {
         switch self {
         case .login: "Logins"
