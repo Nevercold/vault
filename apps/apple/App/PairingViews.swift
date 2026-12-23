@@ -38,13 +38,14 @@ struct AddDeviceView: View {
                     ProgressView().frame(maxWidth: .infinity)
                 case .code(let code):
                     Section {
+                        PairingCodeView(code: PairingCode(server: model.session?.server() ?? "", code: code))
                         LabeledContent("Server", value: model.session?.server() ?? "")
                             .textSelection(.enabled)
                         LabeledContent("Code") {
                             Text(code).font(.title3.monospaced()).textSelection(.enabled)
                         }
                     } footer: {
-                        Text("On the new device, choose Set Up with Another Device and enter the server and this code. It works once and expires after five minutes.")
+                        Text("On the new device, choose Set Up with Another Device. Scan the QR code, or enter the server and this code. It works once and expires after five minutes.")
                             .foregroundStyle(.secondary)
                     }
                 case .compare(let number):
@@ -66,8 +67,9 @@ struct AddDeviceView: View {
                 }
             }
             .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+            .fitsContents()
             .navigationTitle("Add Device")
+            .inlineTitle()
             .toolbar {
                 if case .done = step {
                     ToolbarItem(placement: .confirmationAction) {
@@ -85,13 +87,13 @@ struct AddDeviceView: View {
                 }
             }
         }
-        .frame(width: 460)
+        .sheetSize(width: 460)
         .task { await start() }
     }
 
     private func start() async {
         do {
-            // Someone at an unlocked Mac must not be able to add a device.
+            // Someone at an unlocked device must not be able to add a device.
             try await LAContext().evaluatePolicy(
                 .deviceOwnerAuthentication, localizedReason: String(localized: "add a device to your account"))
             let offer = try await model.perform { try $0.offerDevice() }
@@ -146,6 +148,9 @@ struct DeviceSetupView: View {
     @State private var isWorking = false
     @State private var width: CGFloat = 0
     @State private var waiting: Task<Void, Never>?
+    #if os(iOS)
+        @State private var showsCamera = false
+    #endif
 
     private var isComplete: Bool {
         switch step {
@@ -159,10 +164,19 @@ struct DeviceSetupView: View {
         Form {
             switch step {
             case .code:
+                #if os(iOS)
+                    Section {
+                        Button("Scan QR Code", systemImage: "qrcode.viewfinder") { showsCamera = true }
+                    }
+                #endif
                 Section {
                     TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                        .literalInput(.address)
+                        .fieldLabel("Server")
                     TextField("Code", text: $code, prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX"))
                         .fontDesign(.monospaced)
+                        .literalInput(.key)
+                        .fieldLabel("Code")
                 } footer: {
                     Text("On a device that is signed in, open Settings, choose Devices and then Add Device.")
                         .foregroundStyle(.secondary)
@@ -183,8 +197,9 @@ struct DeviceSetupView: View {
             if let message { ErrorLabel(message) }
         }
         .formStyle(.grouped)
-        .contentMargins(.horizontal, max(0, (width - 560) / 2), for: .scrollContent)
+        .contentMargins(.horizontal, width > 600 ? (width - 560) / 2 : nil, for: .scrollContent)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .inlineTitle()
         .disabled(isWorking)
         .navigationTitle("Set Up This Mac")
         .toolbar {
@@ -197,6 +212,16 @@ struct DeviceSetupView: View {
             }
         }
         .onDisappear { waiting?.cancel() }
+        #if os(iOS)
+            .sheet(isPresented: $showsCamera) {
+                CameraScanner(title: "Scan QR Code") { text in
+                    guard let scanned = PairingCode(text) else { return false }
+                    (server, code) = (scanned.server, scanned.code)
+                    submit()
+                    return true
+                }
+            }
+        #endif
     }
 
     private func submit() {

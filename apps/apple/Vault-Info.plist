@@ -16,6 +16,6 @@
 		</dict>
 	</array>
 	<key>VaultGroup</key>
-	<string>$(DEVELOPMENT_TEAM).digital.wltr.vault</string>
+	<string>$(VAULT_GROUP)</string>
 </dict>
 </plist>

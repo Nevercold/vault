@@ -10,6 +10,12 @@ struct WelcomeView: View {
 
     @State private var path: [Step] = []
 
+    #if os(macOS)
+        private let buttonWidth: CGFloat = 220
+    #else
+        private let buttonWidth: CGFloat = 320
+    #endif
+
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 24) {
@@ -26,23 +32,27 @@ struct WelcomeView: View {
                 }
                 VStack(spacing: 12) {
                     Button { path.append(.create) } label: {
-                        Text("Create Account").frame(width: 220)
+                        Text("Create Account").frame(maxWidth: buttonWidth)
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     Button { path.append(.signIn) } label: {
-                        Text("Sign In").frame(width: 220)
+                        Text("Sign In").frame(maxWidth: buttonWidth)
                     }
                     Button { path.append(.pair) } label: {
-                        Text("Set Up with Another Device").frame(width: 220)
+                        Text("Set Up with Another Device").frame(maxWidth: buttonWidth)
                     }
                 }
                 .controlSize(.extraLarge)
             }
             .multilineTextAlignment(.center)
-            .padding(40)
+            .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Welcome")
+            #if os(iOS)
+                // Only for the back button.
+                .toolbar(.hidden, for: .navigationBar)
+            #endif
             .navigationDestination(for: Step.self) { step in
                 if step == .pair {
                     DeviceSetupView()
@@ -110,24 +120,35 @@ struct AccountForm: View {
         Form {
             Section {
                 TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                    .literalInput(.address)
+                    .fieldLabel("Server")
                 TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
                     .textContentType(.username)
+                    .literalInput(.email)
+                    .fieldLabel("Email")
             }
             if step != .create {
                 Section {
                     if step == .signIn {
                         TextField("Secret Key", text: $key, prompt: Text("From your emergency kit"))
                             .fontDesign(.monospaced)
+                            .literalInput(.key)
+                            .fieldLabel("Secret Key")
                     } else {
                         TextField(
                             "Recovery Key", text: $key, prompt: Text("24 words from your emergency kit"), axis: .vertical
                         )
                         .lineLimit(3...5)
+                        .literalInput(.key)
                     }
                 } footer: {
                     if step == .signIn {
                         Button("Forgot Password?", action: recover)
-                            .buttonStyle(.link)
+                            #if os(macOS)
+                                .buttonStyle(.link)
+                            #else
+                                .font(.footnote)
+                            #endif
                     }
                 }
             }
@@ -147,6 +168,8 @@ struct AccountForm: View {
             if step == .create {
                 Section {
                     TextField("Invitation Code", text: $invite, prompt: Text("If the server requires one"))
+                        .literalInput(.key)
+                        .fieldLabel("Invitation Code")
                 }
             }
             if let message { ErrorLabel(message) }
@@ -154,8 +177,9 @@ struct AccountForm: View {
         .formStyle(.grouped)
         // Margins instead of a narrow frame, so that the toolbar background
         // is as wide as the window.
-        .contentMargins(.horizontal, max(0, (width - 560) / 2), for: .scrollContent)
+        .contentMargins(.horizontal, width > 600 ? (width - 560) / 2 : nil, for: .scrollContent)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .inlineTitle()
         .disabled(isWorking)
         .navigationTitle(title)
         .toolbar {

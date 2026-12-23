@@ -2,12 +2,12 @@
 
 A self-hosted password manager with end-to-end encryption. `vault` is only the package name; the app does not have a name yet.
 
-This is an early draft. There is a design, a specification of the formats, a server, a command line client and an early Mac app. Nothing has been reviewed externally. Do not use it for real passwords.
+This is an early draft. There is a design, a specification of the formats, a server, a command line client and an early app for Mac, iPhone and iPad. Nothing has been reviewed externally. Do not use it for real passwords.
 
 - [Design](docs/design.md)
 - [Specification](spec/README.md)
 - [Running a server](server/README.md)
-- [Mac app](apps/apple/README.md)
+- [Mac, iPhone and iPad app](apps/apple/README.md)
 - [Reporting a vulnerability](SECURITY.md)
 
 ## Layout

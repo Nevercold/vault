@@ -26,18 +26,23 @@ extension VaultItem {
 }
 
 /// Tells the app that the AutoFill extension has saved a passkey. It contains
-/// no data. Without it the app would notice with its next sync.
+/// no data. Without it the app would notice with its next sync. On iPhone and
+/// iPad it syncs anyway when the user comes back to it.
 enum PasskeyNotification {
     private static let name = Notification.Name("digital.wltr.vault.passkey-created")
 
     static func post() {
-        DistributedNotificationCenter.default()
-            .postNotificationName(name, object: nil, deliverImmediately: true)
+        #if os(macOS)
+            DistributedNotificationCenter.default()
+                .postNotificationName(name, object: nil, deliverImmediately: true)
+        #endif
     }
 
     static func observe(_ action: @escaping @MainActor () -> Void) {
-        DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated(action)
-        }
+        #if os(macOS)
+            DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated(action)
+            }
+        #endif
     }
 }

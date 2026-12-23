@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 enum Place: Hashable {
@@ -48,10 +47,12 @@ enum Sheet: Identifiable {
     case export
     case reconnect
     case codeSetup(CodeSetup)
+    case settings(SettingsTab?)
 
     var id: String {
         switch self {
         case .codeSetup: "codeSetup"
+        case .settings: "settings"
         case .editor: "editor"
         case .newVault: "newVault"
         case .renameVault: "renameVault"
@@ -103,7 +104,8 @@ final class AppModel {
     @ObservationIgnored private var autoLock: AutoLock?
 
     /// Touch ID is only asked for without a click when the app starts, and not
-    /// right after the user has locked it.
+    /// right after the user has locked it. On iPhone and iPad it is also asked
+    /// for when the app has locked itself.
     @ObservationIgnored private(set) var wasLocked = false
 
     let directory = Storage.directory
@@ -113,6 +115,14 @@ final class AppModel {
         phase = exists ? .locked : .welcome
         autoLock = AutoLock { [weak self] in self?.lock() }
         PasskeyNotification.observe { [weak self] in self?.sync() }
+        #if os(iOS)
+            Self.removePreviews()
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sync() }
+            }
+        #endif
     }
 
     var session: Session? {
@@ -176,9 +186,13 @@ final class AppModel {
         Task { await AutoFillIdentity.update(with: items) }
     }
 
-    func lock() {
+    func lock(byUser: Bool = false) {
         guard isUnlocked else { return }
-        wasLocked = true
+        #if os(macOS)
+            wasLocked = true
+        #else
+            wasLocked = byUser
+        #endif
         watchTask?.cancel()
         phase = .locked
         snapshot = .empty
@@ -190,6 +204,9 @@ final class AppModel {
         vaultToDelete = nil
         vaultToForget = nil
         errorMessage = nil
+        #if os(iOS)
+            Self.removePreviews()
+        #endif
         undoManager?.removeAllActions()
     }
 
@@ -231,6 +248,12 @@ final class AppModel {
     }
 
     // MARK: Sync
+
+    /// For lists that are pulled down.
+    func syncAndWait() async {
+        sync()
+        await syncTask?.value
+    }
 
     /// With a password, an expired session is renewed.
     func sync(password: String? = nil) {

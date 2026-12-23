@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if os(iOS)
+    import PhotosUI
+#endif
+
 struct ItemEditor: View {
     @State var draft: ItemDraft
     @Environment(AppModel.self) private var model
@@ -12,8 +16,9 @@ struct ItemEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Title", text: $draft.title)
+                    TextField("Title", text: $draft.title, prompt: Text(verbatim: ""))
                         .focused($isTitleFocused)
+                        .fieldLabel("Title")
                     if draft.id == nil, model.writableVaults.count > 1 {
                         Picker("Vault", selection: $draft.vaultId) {
                             ForEach(model.writableVaults, id: \.id) { Text($0.title).tag($0.id) }
@@ -37,6 +42,7 @@ struct ItemEditor: View {
                 customFields
                 Section {
                     TextField("Tags", text: $draft.tags, prompt: Text("Separated by commas"))
+                        .fieldLabel("Tags")
                     TextField("Notes", text: text("notes"), axis: .vertical)
                         .lineLimit(3...10)
                 }
@@ -44,6 +50,7 @@ struct ItemEditor: View {
             }
             .formStyle(.grouped)
             .navigationTitle(draft.id == nil ? String(localized: draft.kind.newTitle) : draft.title)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -54,7 +61,11 @@ struct ItemEditor: View {
                 }
             }
         }
-        .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 560)
+        #if os(macOS)
+            .frame(minWidth: 480, idealWidth: 520, minHeight: 420, idealHeight: 560)
+        #else
+            .interactiveDismissDisabled()
+        #endif
         .onAppear { isTitleFocused = draft.id == nil }
     }
 
@@ -77,20 +88,33 @@ struct ItemEditor: View {
     private var websites: some View {
         Section("Websites") {
             ForEach($draft.urls) { $url in
-                HStack {
-                    TextField("Address", text: $url.url, prompt: Text(verbatim: "https://example.org"))
-                    Picker("Fill On", selection: $url.rule) {
-                        Text("This Host").tag(UrlRule.exactHost)
-                        Text("Whole Domain").tag(UrlRule.domain)
-                        if url.rule == .regex { Text("Pattern").tag(UrlRule.regex) }
+                #if os(macOS)
+                    HStack {
+                        TextField("Address", text: $url.url, prompt: Text(verbatim: "https://example.org"))
+                        rulePicker($url.rule)
+                            .labelsHidden()
+                            .fixedSize()
+                        RemoveButton("Remove Website") { draft.urls.removeAll { $0.id == url.id } }
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    RemoveButton("Remove Website") { draft.urls.removeAll { $0.id == url.id } }
-                }
+                #else
+                    HStack {
+                        TextField("Address", text: $url.url, prompt: Text(verbatim: "https://example.org"))
+                            .literalInput(.address)
+                        RemoveButton("Remove Website") { draft.urls.removeAll { $0.id == url.id } }
+                    }
+                    rulePicker($url.rule)
+                #endif
             }
             Button("Add Website", systemImage: "plus") { draft.urls.append(.init()) }
                 .buttonStyle(.borderless)
+        }
+    }
+
+    private func rulePicker(_ rule: Binding<UrlRule>) -> some View {
+        Picker("Fill On", selection: rule) {
+            Text("This Host").tag(UrlRule.exactHost)
+            Text("Whole Domain").tag(UrlRule.domain)
+            if rule.wrappedValue == .regex { Text("Pattern").tag(UrlRule.regex) }
         }
     }
 
@@ -100,7 +124,7 @@ struct ItemEditor: View {
                 HStack {
                     TextField("Label", text: $custom.label, prompt: Text("Label"))
                         .labelsHidden()
-                        .frame(width: 120)
+                        .containerRelativeFrame(.horizontal) { width, _ in min(120, width / 4) }
                     if custom.hidden {
                         SecureField("Value", text: $custom.text, prompt: Text("Value")).labelsHidden()
                     } else {
@@ -150,6 +174,7 @@ private struct RemoveButton: View {
         Button(title, systemImage: "minus.circle", action: action)
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
+            .iconTarget()
             .help(title)
     }
 }
@@ -163,10 +188,12 @@ private struct FieldEditor: View {
         let label = FieldName.label(name)
         if name == "password" {
             HStack {
-                SecureField(label, text: $text)
+                SecureField(label, text: $text, prompt: Text(verbatim: ""))
+                    .fieldLabel(verbatim: label)
                 Button("Generate Password", systemImage: "dice") { isGenerating = true }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .iconTarget()
                     .help("Generate a password")
                     .popover(isPresented: $isGenerating) {
                         GeneratorView { text = $0 }
@@ -179,9 +206,12 @@ private struct FieldEditor: View {
         } else if name == "totp" {
             CodeSettingsEditor(label: label, settings: $text)
         } else if FieldName.secret.contains(name) {
-            SecureField(label, text: $text)
+            SecureField(label, text: $text, prompt: Text(verbatim: ""))
+                .fieldLabel(verbatim: label)
         } else {
-            TextField(label, text: $text)
+            TextField(label, text: $text, prompt: Text(verbatim: ""))
+                .literalInput(name == "username" ? .email : .text)
+                .fieldLabel(verbatim: label)
         }
     }
 }
@@ -191,15 +221,26 @@ private struct CodeSettingsEditor: View {
     @Binding var settings: String
     @State private var message: String?
     @State private var isScanning = false
+    #if os(iOS)
+        @State private var showsCamera = false
+        @State private var showsPhotos = false
+        @State private var photo: PhotosPickerItem?
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 SecureField(label, text: $settings, prompt: Text("Setup key"))
+                    .fieldLabel(verbatim: label)
                 Menu("Scan QR Code", systemImage: "qrcode.viewfinder") {
-                    Button("Scan Window or Screen…", systemImage: "macwindow") {
-                        scan { try await CodeScanner.scanScreen() }
-                    }
+                    #if os(macOS)
+                        Button("Scan Window or Screen…", systemImage: "macwindow") {
+                            scan { try await CodeScanner.scanScreen() }
+                        }
+                    #else
+                        Button("Scan with Camera", systemImage: "camera") { showsCamera = true }
+                        Button("Choose Photo…", systemImage: "photo") { showsPhotos = true }
+                    #endif
                     Button("Scan Picture on Clipboard", systemImage: "clipboard") {
                         scan { try await CodeScanner.scanClipboard() }
                     }
@@ -207,12 +248,27 @@ private struct CodeSettingsEditor: View {
                 .labelStyle(.iconOnly)
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .iconTarget()
                 .disabled(isScanning)
                 .help("Scan the QR code a website shows")
             }
             if let message { ErrorLabel(message) }
         }
+        #if os(iOS)
+            .sheet(isPresented: $showsCamera) {
+                CameraScanner(title: "Scan QR Code") { code in
+                    guard CodeScanner.isSettings(code) else { return false }
+                    settings = code
+                    return true
+                }
+            }
+            .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
+            .onChange(of: photo) {
+                guard let photo else { return }
+                scan { try await CodeScanner.scan(photo.loadTransferable(type: Data.self)) }
+                self.photo = nil
+            }
+        #endif
     }
 
     private func scan(_ action: @escaping () async throws -> String) {
@@ -244,6 +300,17 @@ struct GeneratorView: View {
     @State private var password = ""
 
     var body: some View {
+        #if os(macOS)
+            content.frame(width: 340)
+        #else
+            ScrollView { content.padding(.top, 16) }
+                .scrollBounceBehavior(.basedOnSize)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             SecretText(text: password)
                 .fixedSize(horizontal: false, vertical: true)
@@ -255,16 +322,12 @@ struct GeneratorView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if usesWords {
-                Slider(value: $wordCount, in: 4...10, step: 1) {
-                    Text("\(Int(wordCount)) words").padding(.trailing, 8)
-                }
+                LengthSlider(value: $wordCount, range: 4...10, label: "\(Int(wordCount)) words")
             } else {
-                Slider(value: $length, in: 12...64, step: 1) {
-                    Text("\(Int(length)) characters").padding(.trailing, 8)
-                }
+                LengthSlider(value: $length, range: 12...64, label: "\(Int(length)) characters")
             }
             // Stays in place, because the popover closes when it shrinks away from the pointer.
-            HStack(spacing: 16) {
+            kinds {
                 // The last kind can't be switched off.
                 Toggle("Letters", isOn: $letters)
                     .disabled(letters && !digits && !symbols)
@@ -274,23 +337,44 @@ struct GeneratorView: View {
                     .disabled(symbols && !letters && !digits)
             }
             .disabled(usesWords)
-            HStack {
-                Button("Try Another", systemImage: "arrow.clockwise", action: generate)
-                Spacer()
-                Button("Use Password") {
-                    use(password)
-                    dismiss()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    anotherButton
+                    Spacer()
+                    useButton
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(password.isEmpty)
+                VStack(alignment: .leading, spacing: 14) {
+                    anotherButton
+                    useButton
+                }
             }
         }
         .monospacedDigit()
         .padding(16)
-        .frame(width: 340)
         .onAppear(perform: generate)
         .onChange(of: [length, wordCount]) { generate() }
         .onChange(of: [usesWords, letters, digits, symbols]) { generate() }
+    }
+
+    private var anotherButton: some View {
+        Button("Try Another", systemImage: "arrow.clockwise", action: generate)
+    }
+
+    private var useButton: some View {
+        Button("Use Password") {
+            use(password)
+            dismiss()
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(password.isEmpty)
+    }
+
+    private func kinds(@ViewBuilder content: () -> some View) -> some View {
+        #if os(macOS)
+            HStack(spacing: 16, content: content)
+        #else
+            VStack(spacing: 10, content: content)
+        #endif
     }
 
     private func generate() {
@@ -298,5 +382,24 @@ struct GeneratorView: View {
             ? try? generatePassphrase(words: UInt32(wordCount))
             : try? generatePassword(length: UInt32(length), letters: letters, digits: digits, symbols: symbols)
         password = result ?? ""
+    }
+}
+
+private struct LengthSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let label: LocalizedStringKey
+
+    var body: some View {
+        #if os(macOS)
+            Slider(value: $value, in: range, step: 1) { Text(label).padding(.trailing, 8) }
+        #else
+            // iOS does not show the label of a slider.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).accessibilityHidden(true)
+                Slider(value: $value, in: range) { Text(label) }
+                    .onChange(of: value) { value.round() }
+            }
+        #endif
     }
 }

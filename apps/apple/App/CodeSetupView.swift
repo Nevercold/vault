@@ -66,6 +66,7 @@ struct CodeSetupView: View {
                 }
             }
             .navigationTitle("Add One-Time Code")
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -76,8 +77,10 @@ struct CodeSetupView: View {
                 }
             }
         }
-        .frame(width: 440, height: 460)
-        .onAppear { isSearching = true }
+        .sheetSize(width: 440, height: 460)
+        #if os(macOS)
+            .onAppear { isSearching = true }
+        #endif
     }
 
     private func rows(_ logins: [VaultItem]) -> some View {

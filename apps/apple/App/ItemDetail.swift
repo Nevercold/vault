@@ -58,6 +58,7 @@ struct ItemDetail: View {
                 .id(item.id)
         }
         .formStyle(.grouped)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if item.deletedAt != nil {
@@ -91,7 +92,7 @@ struct CopyButton: View {
         } label: {
             Label("Copy \(label)", systemImage: isConfirmed ? "checkmark" : "document.on.document")
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 20, height: 20)
+                .iconTarget()
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
@@ -133,7 +134,7 @@ private struct ValueRow: View {
                         Label(
                             isVisible ? "Hide \(label)" : "Show \(label)", systemImage: isVisible ? "eye.slash" : "eye"
                         )
-                        .frame(width: 20, height: 20)
+                        .iconTarget()
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -153,6 +154,7 @@ struct SecretText: View {
     var body: some View {
         Text(styled)
             .font(.body.monospaced())
+            .withoutHyphens()
             .textSelection(.enabled)
             .speechSpellsOutCharacters()
     }

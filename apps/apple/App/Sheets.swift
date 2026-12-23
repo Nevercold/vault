@@ -19,9 +19,10 @@ struct ActionForm<Content: View>: View {
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+            .fitsContents()
             .disabled(isWorking)
             .navigationTitle(title)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -32,7 +33,7 @@ struct ActionForm<Content: View>: View {
                 }
             }
         }
-        .frame(width: 440)
+        .sheetSize(width: 440)
     }
 
     private func submit() {
@@ -74,6 +75,7 @@ struct VaultNameView: View {
             model.sync()
         } content: {
             TextField("Name", text: $name, prompt: Text("Family"))
+                .fieldLabel("Name")
         }
         .onAppear { name = vault?.name ?? "" }
     }
@@ -135,13 +137,14 @@ struct MembersView: View {
             .formStyle(.grouped)
             .disabled(isWorking)
             .navigationTitle(vault?.name ?? "")
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-        .frame(width: 480, height: 420)
+        .sheetSize(width: 480, height: 420)
         .alert(
             "Remove \(memberToRemove?.email ?? "") from this vault?",
             isPresented: Binding { memberToRemove != nil } set: { if !$0 { memberToRemove = nil } }
@@ -243,6 +246,7 @@ struct AddContactView: View {
             Text(name).foregroundStyle(.secondary)
             Text(text)
                 .font(.body.monospaced())
+                .withoutHyphens()
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -261,11 +265,14 @@ private struct FindPersonForm: View {
         NavigationStack {
             Form {
                 TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
+                    .literalInput(.email)
+                    .fieldLabel("Email")
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+            .fitsContents()
             .navigationTitle("New Contact")
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -276,7 +283,7 @@ private struct FindPersonForm: View {
                 }
             }
         }
-        .frame(width: 440)
+        .sheetSize(width: 440)
     }
 
     private func find() {
@@ -313,6 +320,8 @@ struct ReconnectView: View {
             Section {
                 SecureField("Master Password", text: $password)
                 TextField("New Secret Key", text: $secretKey, prompt: Text("Only if it was replaced"))
+                    .literalInput(.key)
+                    .fieldLabel("New Secret Key")
             } footer: {
                 Text("If you changed the password on another device, enter the new one.")
                     .foregroundStyle(.secondary)
@@ -357,8 +366,9 @@ struct ExportView: View {
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+            .fitsContents()
             .navigationTitle("Export Items")
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -369,7 +379,7 @@ struct ExportView: View {
                 }
             }
         }
-        .frame(width: 440)
+        .sheetSize(width: 440)
         .fileExporter(
             isPresented: Binding { file != nil } set: { if !$0 { file = nil } },
             document: file,

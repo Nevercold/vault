@@ -334,9 +334,51 @@
     "Allow Vault there to fill in passwords and codes. macOS then stores the websites and user names of your logins to suggest them, even while Vault is locked." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erlaube Vault dort, Passwörter und Codes auszufüllen. macOS speichert dann die Websites und Benutzernamen deiner Logins, um sie vorzuschlagen, auch wenn Vault gesperrt ist."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Erlaube Vault dort, Passwörter und Codes auszufüllen. Dein iPad speichert dann die Websites und Benutzernamen deiner Logins, um sie vorzuschlagen, auch wenn Vault gesperrt ist."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Erlaube Vault dort, Passwörter und Codes auszufüllen. Dein iPhone speichert dann die Websites und Benutzernamen deiner Logins, um sie vorzuschlagen, auch wenn Vault gesperrt ist."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Erlaube Vault dort, Passwörter und Codes auszufüllen. macOS speichert dann die Websites und Benutzernamen deiner Logins, um sie vorzuschlagen, auch wenn Vault gesperrt ist."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Allow Vault there to fill in passwords and codes. Your iPad then stores the websites and user names of your logins to suggest them, even while Vault is locked."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Allow Vault there to fill in passwords and codes. Your iPhone then stores the websites and user names of your logins to suggest them, even while Vault is locked."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Allow Vault there to fill in passwords and codes. macOS then stores the websites and user names of your logins to suggest them, even while Vault is locked."
+                }
+              }
+            }
           }
         }
       }
@@ -504,9 +546,51 @@
     "Changes are kept on this Mac and synced later" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Änderungen bleiben auf diesem Mac und werden später synchronisiert"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Änderungen bleiben auf diesem iPad und werden später synchronisiert"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Änderungen bleiben auf diesem iPhone und werden später synchronisiert"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Änderungen bleiben auf diesem Mac und werden später synchronisiert"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Changes are kept on this iPad and synced later"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Changes are kept on this iPhone and synced later"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Changes are kept on this Mac and synced later"
+                }
+              }
+            }
           }
         }
       }
@@ -831,22 +915,54 @@
         }
       }
     },
-    "Enter your master password to use Touch ID again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gib dein Master-Passwort ein, um Touch ID wieder zu verwenden."
-          }
-        }
-      }
-    },
     "Everything is encrypted on this Mac before it leaves it." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alles wird auf diesem Mac verschlüsselt, bevor es ihn verlässt."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Alles wird auf diesem iPad verschlüsselt, bevor es das Gerät verlässt."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Alles wird auf diesem iPhone verschlüsselt, bevor es das Gerät verlässt."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Alles wird auf diesem Mac verschlüsselt, bevor es ihn verlässt."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Everything is encrypted on this iPad before it leaves it."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Everything is encrypted on this iPhone before it leaves it."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Everything is encrypted on this Mac before it leaves it."
+                }
+              }
+            }
           }
         }
       }
@@ -1584,9 +1700,51 @@
     "Open System Settings…" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Systemeinstellungen öffnen …"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Einstellungen öffnen …"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Einstellungen öffnen …"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Systemeinstellungen öffnen …"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Open Settings…"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Open Settings…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Open System Settings…"
+                }
+              }
+            }
           }
         }
       }
@@ -1784,9 +1942,51 @@
     "Remove Account from This Mac…" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Account von diesem Mac entfernen …"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem iPad entfernen …"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem iPhone entfernen …"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem Mac entfernen …"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove Account from This iPad…"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove Account from This iPhone…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove Account from This Mac…"
+                }
+              }
+            }
           }
         }
       }
@@ -1844,9 +2044,51 @@
     "Remove the account from this Mac?" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Account von diesem Mac entfernen?"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem iPad entfernen?"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem iPhone entfernen?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Account von diesem Mac entfernen?"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove the account from this iPad?"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove the account from this iPhone?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove the account from this Mac?"
+                }
+              }
+            }
           }
         }
       }
@@ -2334,9 +2576,51 @@
     "The server shows a different history than this Mac knows. Contact the person who runs the server." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Server zeigt einen anderen Verlauf, als dieser Mac kennt. Wende dich an die Person, die den Server betreibt."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Der Server zeigt einen anderen Verlauf, als dieses iPad kennt. Wende dich an die Person, die den Server betreibt."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Der Server zeigt einen anderen Verlauf, als dieses iPhone kennt. Wende dich an die Person, die den Server betreibt."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Der Server zeigt einen anderen Verlauf, als dieser Mac kennt. Wende dich an die Person, die den Server betreibt."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The server shows a different history than this iPad knows. Contact the person who runs the server."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The server shows a different history than this iPhone knows. Contact the person who runs the server."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "The server shows a different history than this Mac knows. Contact the person who runs the server."
+                }
+              }
+            }
           }
         }
       }
@@ -2424,9 +2708,51 @@
     "This Mac" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Mac"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPad"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPhone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieser Mac"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPhone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This Mac"
+                }
+              }
+            }
           }
         }
       }
@@ -2434,9 +2760,51 @@
     "This Mac was removed from the account." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Mac wurde aus dem Account entfernt."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPad wurde aus dem Account entfernt."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPhone wurde aus dem Account entfernt."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieser Mac wurde aus dem Account entfernt."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPad was removed from the account."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This iPhone was removed from the account."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This Mac was removed from the account."
+                }
+              }
+            }
           }
         }
       }
@@ -2561,32 +2929,12 @@
         }
       }
     },
-    "Unlock with Touch ID" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mit Touch ID entsperren"
-          }
-        }
-      }
-    },
     "Use Password" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Passwort verwenden"
-          }
-        }
-      }
-    },
-    "Use Touch ID" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Touch ID verwenden"
           }
         }
       }
@@ -2714,9 +3062,51 @@
     "Vault also locks when the Mac is locked or goes to sleep. Copied passwords are cleared after 90 seconds." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vault sperrt sich auch, wenn der Mac gesperrt wird oder in den Ruhezustand wechselt. Kopierte Passwörter werden nach 90 Sekunden aus der Zwischenablage gelöscht."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Gemeint ist die Zeit im Hintergrund. Vault sperrt sich auch, wenn das iPad gesperrt wird. Kopierte Passwörter werden nach 90 Sekunden aus der Zwischenablage entfernt."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Gemeint ist die Zeit im Hintergrund. Vault sperrt sich auch, wenn das iPhone gesperrt wird. Kopierte Passwörter werden nach 90 Sekunden aus der Zwischenablage entfernt."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Vault sperrt sich auch, wenn der Mac gesperrt wird oder in den Ruhezustand wechselt. Kopierte Passwörter werden nach 90 Sekunden aus der Zwischenablage gelöscht."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This is the time in the background. Vault also locks when the iPad is locked. Copied passwords are cleared after 90 seconds."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This is the time in the background. Vault also locks when the iPhone is locked. Copied passwords are cleared after 90 seconds."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Vault also locks when the Mac is locked or goes to sleep. Copied passwords are cleared after 90 seconds."
+                }
+              }
+            }
           }
         }
       }
@@ -2834,9 +3224,51 @@
     "Your master password is also needed after a restart and when fingerprints are added." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken gebraucht."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken gebraucht."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your master password is also needed after a restart and when fingerprints or faces are added."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your master password is also needed after a restart and when fingerprints or faces are added."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your master password is also needed after a restart and when fingerprints are added."
+                }
+              }
+            }
           }
         }
       }
@@ -2951,16 +3383,6 @@
         }
       }
     },
-    "On the new device, choose Set Up with Another Device and enter the server and this code. It works once and expires after five minutes." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wähle auf dem neuen Gerät „Mit anderem Gerät einrichten“ und gib den Server und diesen Code ein. Er funktioniert einmal und läuft nach fünf Minuten ab."
-          }
-        }
-      }
-    },
     "Only continue if the new device shows the same number. Otherwise someone else has used your code." : {
       "localizations" : {
         "de" : {
@@ -2974,9 +3396,51 @@
     "Set Up This Mac" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diesen Mac einrichten"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPad einrichten"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses iPhone einrichten"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Diesen Mac einrichten"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set Up This iPad"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set Up This iPhone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set Up This Mac"
+                }
+              }
+            }
           }
         }
       }
@@ -3084,9 +3548,51 @@
     "Add the person as a contact first. You find this in the File menu." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Ablage“."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Mehr“ bei den Tresoren."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Mehr“ bei den Tresoren."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Ablage“."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add the person as a contact first. You find this in the More menu next to the vaults."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add the person as a contact first. You find this in the More menu next to the vaults."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add the person as a contact first. You find this in the File menu."
+                }
+              }
+            }
           }
         }
       }
@@ -3434,9 +3940,51 @@
     "Your keys were replaced on another device. Remove the account from this Mac in the settings, then sign in again." : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem Mac und melde dich dann neu an."
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem iPad und melde dich dann neu an."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem iPhone und melde dich dann neu an."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem Mac und melde dich dann neu an."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this iPad in the settings, then sign in again."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this iPhone in the settings, then sign in again."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this Mac in the settings, then sign in again."
+                }
+              }
+            }
           }
         }
       }
@@ -3444,9 +3992,51 @@
     "Remove “%@” from this Mac?" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "„%@“ von diesem Mac entfernen?"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "„%@“ von diesem iPad entfernen?"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "„%@“ von diesem iPhone entfernen?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "„%@“ von diesem Mac entfernen?"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove “%@” from this iPad?"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove “%@” from this iPhone?"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove “%@” from this Mac?"
+                }
+              }
+            }
           }
         }
       }
@@ -3464,9 +4054,51 @@
     "Remove from This Mac…" : {
       "localizations" : {
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Von diesem Mac entfernen …"
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Von diesem iPad entfernen …"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Von diesem iPhone entfernen …"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Von diesem Mac entfernen …"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove from This iPad…"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove from This iPhone…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove from This Mac…"
+                }
+              }
+            }
           }
         }
       }
@@ -3577,6 +4209,228 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Jemand anderes könnte deine gespeicherten Passwörter kennen. Ändere danach die wichtigen."
+          }
+        }
+      }
+    },
+    "Settings" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einstellungen"
+          }
+        }
+      }
+    },
+    "More" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mehr"
+          }
+        }
+      }
+    },
+    "Immediately" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sofort"
+          }
+        }
+      }
+    },
+    "Open" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnen"
+          }
+        }
+      }
+    },
+    "Open “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ öffnen"
+          }
+        }
+      }
+    },
+    "Open Settings" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einstellungen öffnen"
+          }
+        }
+      }
+    },
+    "No Camera" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Kamera"
+          }
+        }
+      }
+    },
+    "Vault Can’t Use the Camera" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault darf die Kamera nicht verwenden"
+          }
+        }
+      }
+    },
+    "Allow access to the camera in Settings to scan QR codes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaube den Zugriff auf die Kamera in den Einstellungen, um QR-Codes zu scannen."
+          }
+        }
+      }
+    },
+    "Scan with Camera" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Kamera scannen"
+          }
+        }
+      }
+    },
+    "Choose Photo…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto auswählen …"
+          }
+        }
+      }
+    },
+    "QR code for the new device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "QR-Code für das neue Gerät"
+          }
+        }
+      }
+    },
+    "Enter your master password to use %@ again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib dein Master-Passwort ein, um %@ wieder zu verwenden."
+          }
+        }
+      }
+    },
+    "Unlock with %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit %@ entsperren"
+          }
+        }
+      }
+    },
+    "Use %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ verwenden"
+          }
+        }
+      }
+    },
+    "Open Vault and unlock it with your master password. To fill in passwords here, turn on %@ in its settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne Vault und entsperre es mit deinem Master-Passwort. Schalte dort in den Einstellungen %@ ein, um hier Passwörter auszufüllen."
+          }
+        }
+      }
+    },
+    "On the new device, choose Set Up with Another Device. Scan the QR code, or enter the server and this code. It works once and expires after five minutes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle auf dem neuen Gerät „Mit anderem Gerät einrichten“. Scanne den QR-Code oder gib den Server und diesen Code ein. Er funktioniert einmal und läuft nach fünf Minuten ab."
+          }
+        }
+      }
+    },
+    "Set up %@ on this Mac first and allow Vault to use it." : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Richte %@ zuerst in den Einstellungen dieses iPads ein und erlaube Vault, es zu verwenden."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Richte %@ zuerst in den Einstellungen dieses iPhones ein und erlaube Vault, es zu verwenden."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Richte %@ zuerst auf diesem Mac ein und erlaube Vault, es zu verwenden."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set up %@ in the settings of this iPad first and allow Vault to use it."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set up %@ in the settings of this iPhone first and allow Vault to use it."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Set up %@ on this Mac first and allow Vault to use it."
+                }
+              }
+            }
           }
         }
       }

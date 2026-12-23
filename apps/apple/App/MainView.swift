@@ -7,10 +7,11 @@ struct MainView: View {
     @State private var encryptedFile: Data?
     @State private var filePassword = ""
     @State private var importedCount: Int?
+    @State private var column = NavigationSplitViewColumn.content
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
+        NavigationSplitView(preferredCompactColumn: $column) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
         } content: {
@@ -36,6 +37,12 @@ struct MainView: View {
             case .export: ExportView()
             case .reconnect: ReconnectView()
             case .codeSetup(let setup): CodeSetupView(setup: setup)
+            case .settings(let tab):
+                #if os(iOS)
+                    SettingsView(path: tab.map { [$0] } ?? [])
+                #else
+                    EmptyView()
+                #endif
             }
         }
         .onChange(of: model.sheet?.id) { model.showCodeSetup() }
@@ -102,6 +109,35 @@ struct MainView: View {
     }
 }
 
+/// What the menu bar has on the Mac.
+private struct MoreMenu: View {
+    let model: AppModel
+
+    var body: some View {
+        Menu("More", systemImage: "ellipsis") {
+            Button("New Vault…", systemImage: "folder.badge.plus") { model.sheet = .newVault }
+            Button("New Contact…", systemImage: "person.badge.plus") { model.sheet = .addContact }
+            Divider()
+            Button("Import…", systemImage: "square.and.arrow.down") { model.isImporting = true }
+                .disabled(!model.canCreate)
+            Button("Export…", systemImage: "square.and.arrow.up") { model.sheet = .export }
+            Divider()
+            Button("Lock", systemImage: "lock") { model.lock(byUser: true) }
+        }
+    }
+}
+
+/// Everything the user should notice right away.
+private struct Notices: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            EmergencyNotice()
+            ChangedContactNotice()
+            SyncStatus()
+        }
+    }
+}
+
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
 
@@ -142,13 +178,16 @@ struct SidebarView: View {
             }
         }
         .onChange(of: model.place) { model.selection = nil }
-        .safeAreaInset(edge: .top) {
-            VStack(spacing: 0) {
-                EmergencyNotice()
-                ChangedContactNotice()
-                SyncStatus()
+        .safeAreaInset(edge: .top) { Notices() }
+        #if os(iOS)
+            .navigationTitle(Text(verbatim: "Vault"))
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gear") { model.sheet = .settings(nil) }
+                }
+                ToolbarItem(placement: .primaryAction) { MoreMenu(model: model) }
             }
-        }
+        #endif
         .alert(
             "Delete “\(model.vaultToDelete?.name ?? "")” and all its items?",
             isPresented: Binding { model.vaultToDelete != nil } set: { if !$0 { model.vaultToDelete = nil } }
@@ -217,14 +256,20 @@ private struct VaultRow: View {
 /// Tells the user in time to refuse.
 private struct EmergencyNotice: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage("settingsTab") private var tab = "security"
+    #if os(macOS)
+        @Environment(\.openSettings) private var openSettings
+        @AppStorage("settingsTab") private var tab = SettingsTab.security
+    #endif
 
     var body: some View {
         if let contact = model.snapshot.emergencyContacts.first(where: { $0.availableAt != nil }) {
             Button {
-                tab = "emergency"
-                openSettings()
+                #if os(macOS)
+                    tab = .emergency
+                    openSettings()
+                #else
+                    model.sheet = .settings(.emergency)
+                #endif
             } label: {
                 Label("\(contact.email) asks for emergency access", systemImage: "staroflife")
                     .font(.callout)
@@ -297,6 +342,9 @@ private struct SyncStatus: View {
 
 struct ItemList: View {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     private var title: String {
         switch model.place ?? .all {
@@ -314,8 +362,23 @@ struct ItemList: View {
         List(items, id: \.id, selection: $model.selection) { item in
             ItemRow(item: item)
                 .contextMenu { menu(for: item) }
+                .swipeActions {
+                    if item.deletedAt != nil {
+                        Button("Restore", systemImage: "arrow.uturn.backward") { model.restore(item) }
+                    } else if model.canEdit(item) {
+                        Button("Delete", systemImage: "trash", role: .destructive) { model.delete(item) }
+                    }
+                }
         }
-        .onDeleteCommand { model.deleteSelectedItem() }
+        #if os(macOS)
+            .onDeleteCommand { model.deleteSelectedItem() }
+        #else
+            .refreshable { await model.syncAndWait() }
+            // The sidebar with the notices is hidden behind the list.
+            .safeAreaInset(edge: .top) {
+                if sizeClass == .compact { Notices() }
+            }
+        #endif
         .overlay {
             if items.isEmpty { emptyView }
         }

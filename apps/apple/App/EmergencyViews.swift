@@ -71,9 +71,18 @@ struct EmergencySettingsView: View {
         LabeledContent {
             if contact.availableAt != nil {
                 Button("Refuse") { run { try $0.refuseEmergencyAccess(userId: contact.userId) } }
+                    .buttonsInRow()
             }
-            Button("Edit…") { edited = contact }
-            Button("Remove…") { removed = contact }
+            #if os(macOS)
+                Button("Edit…") { edited = contact }
+                Button("Remove…") { removed = contact }
+            #else
+                Menu("More", systemImage: "ellipsis.circle") {
+                    Button("Edit…", systemImage: "pencil") { edited = contact }
+                    Button("Remove…", systemImage: "trash", role: .destructive) { removed = contact }
+                }
+                .labelStyle(.iconOnly)
+            #endif
         } label: {
             Text(contact.email)
             if let date = contact.availableAt.map(Date.init(seconds:)) {

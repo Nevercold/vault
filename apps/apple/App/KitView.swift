@@ -17,6 +17,29 @@ struct KitView: View {
     @State private var document: DataFile?
 
     var body: some View {
+        #if os(macOS)
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 520)
+        #else
+            NavigationStack {
+                ScrollView { content }
+                    .navigationTitle("Emergency Kit")
+                    .inlineTitle()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel", role: .cancel) { dismiss() }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Continue", action: finish).disabled(!isSaved)
+                        }
+                    }
+            }
+            .interactiveDismissDisabled()
+        #endif
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Save Your Emergency Kit")
@@ -35,27 +58,29 @@ struct KitView: View {
                 isExporting = document != nil
             }
             Toggle("I saved the kit in a safe place", isOn: $isSaved)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Continue") {
-                    dismiss()
-                    onSaved()
+            #if os(macOS)
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Continue", action: finish)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!isSaved)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!isSaved)
-            }
+            #endif
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(24)
-        .frame(width: 520)
         .fileExporter(
             isPresented: $isExporting,
             document: document,
             contentType: .pdf,
             defaultFilename: String(localized: "Emergency Kit")
         ) { _ in document = nil }
+    }
+
+    private func finish() {
+        dismiss()
+        onSaved()
     }
 }
 
@@ -80,6 +105,7 @@ private struct KitContents: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(isKey ? .body.monospaced() : .body)
+                .withoutHyphens()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

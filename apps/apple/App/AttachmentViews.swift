@@ -1,4 +1,4 @@
-import AppKit
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,9 +21,17 @@ struct Attachment: Identifiable, Hashable {
         return ["", "/", ".", ".."].contains(name) ? String(localized: "Attachment") : name
     }
 
-    var icon: NSImage {
-        let type = UTType(filenameExtension: (safeName as NSString).pathExtension)
-        return NSWorkspace.shared.icon(for: type ?? .data)
+    private var type: UTType {
+        UTType(filenameExtension: (safeName as NSString).pathExtension) ?? .data
+    }
+
+    @MainActor
+    var icon: Image {
+        #if os(macOS)
+            Image(nsImage: NSWorkspace.shared.icon(for: type)).resizable()
+        #else
+            Image(systemName: type.conforms(to: .image) ? "photo" : "doc")
+        #endif
     }
 }
 
@@ -40,6 +48,10 @@ struct AttachmentSection: View {
     @State private var isChoosing = false
     @State private var isWorking = false
     @State private var removed: Attachment?
+    #if os(iOS)
+        /// Decrypted copy that is open in the preview.
+        @State private var preview: URL?
+    #endif
 
     var body: some View {
         if canEdit || !item.attachments.isEmpty {
@@ -49,12 +61,18 @@ struct AttachmentSection: View {
                     HStack {
                         Button("Add File…", systemImage: "paperclip") { isChoosing = true }
                             .buttonStyle(.borderless)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if isWorking { ProgressView().controlSize(.small) }
                     }
                 }
             }
             .disabled(isWorking)
+            #if os(iOS)
+                .quickLookPreview($preview)
+                .onChange(of: preview) { old, _ in
+                    if let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+                }
+            #endif
             .fileImporter(
                 isPresented: $isChoosing, allowedContentTypes: [.data], allowsMultipleSelection: true
             ) { result in
@@ -86,8 +104,7 @@ struct AttachmentSection: View {
 
     private func row(for attachment: Attachment) -> some View {
         HStack(spacing: 8) {
-            Image(nsImage: attachment.icon)
-                .resizable()
+            attachment.icon
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -99,13 +116,23 @@ struct AttachmentSection: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Save “\(attachment.fileName)”", systemImage: "square.and.arrow.down") { save(attachment) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Save this file on your Mac")
+            #if os(macOS)
+                Button("Save “\(attachment.fileName)”", systemImage: "square.and.arrow.down") { save(attachment) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Save this file on your Mac")
+            #else
+                Button("Open “\(attachment.fileName)”", systemImage: "eye") { open(attachment) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+            #endif
         }
         .contextMenu {
-            Button("Save As…") { save(attachment) }
+            #if os(macOS)
+                Button("Save As…") { save(attachment) }
+            #else
+                Button("Open", systemImage: "eye") { open(attachment) }
+            #endif
             if canEdit {
                 Button("Remove…", role: .destructive) { removed = attachment }
             }
@@ -114,21 +141,36 @@ struct AttachmentSection: View {
         .accessibilityAction(named: "Remove…") { if canEdit { removed = attachment } }
     }
 
-    private func save(_ attachment: Attachment) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = attachment.safeName
-        Task {
-            let response: NSApplication.ModalResponse
-            if let window = NSApp.keyWindow {
-                response = await panel.beginSheetModal(for: window)
-            } else {
-                response = await panel.begin()
-            }
-            if response == .OK, let url = panel.url {
-                run { try await model.save(attachment, of: item, to: url) }
+    #if os(macOS)
+        private func save(_ attachment: Attachment) {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = attachment.safeName
+            Task {
+                let response: NSApplication.ModalResponse
+                if let window = NSApp.keyWindow {
+                    response = await panel.beginSheetModal(for: window)
+                } else {
+                    response = await panel.begin()
+                }
+                if response == .OK, let url = panel.url {
+                    run { try await model.save(attachment, of: item, to: url) }
+                }
             }
         }
-    }
+    #else
+        /// The preview can also share the file or save it somewhere else.
+        private func open(_ attachment: Attachment) {
+            run {
+                let directory = AppModel.previews.appending(path: UUID().uuidString)
+                try FileManager.default.createDirectory(
+                    at: directory, withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.complete])
+                let url = directory.appending(path: attachment.safeName)
+                try await model.save(attachment, of: item, to: url)
+                preview = url
+            }
+        }
+    #endif
 
     private func run(_ work: @escaping () async throws -> Void) {
         isWorking = true
@@ -149,6 +191,15 @@ struct AttachmentSection: View {
 }
 
 extension AppModel {
+    #if os(iOS)
+        /// Emptied when the app starts and when it locks.
+        nonisolated static let previews = URL.temporaryDirectory.appending(path: "Previews")
+
+        nonisolated static func removePreviews() {
+            try? FileManager.default.removeItem(at: previews)
+        }
+    #endif
+
     func attach(_ urls: [URL], to item: VaultItem) async throws {
         defer { sync() }
         try await perform { session in

@@ -7,6 +7,10 @@ struct UnlockView: View {
     @State private var isWorking = false
     @State private var usesTouchID = false
     @FocusState private var isFocused: Bool
+    #if os(iOS)
+        @Environment(\.scenePhase) private var scenePhase
+        @State private var hasAsked = false
+    #endif
 
     var body: some View {
         VStack(spacing: 20) {
@@ -29,7 +33,7 @@ struct UnlockView: View {
             .controlSize(.large)
             .disabled(password.isEmpty || isWorking)
             if usesTouchID {
-                Button("Use Touch ID", systemImage: "touchid", action: unlockWithTouchID)
+                Button("Use \(QuickUnlock.name)", systemImage: QuickUnlock.symbol, action: unlockWithTouchID)
                     .controlSize(.large)
                     .disabled(isWorking)
             }
@@ -45,11 +49,25 @@ struct UnlockView: View {
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Locked")
-        .onAppear {
-            isFocused = true
-            usesTouchID = QuickUnlock.isAvailable()
-            if usesTouchID, !model.wasLocked { unlockWithTouchID() }
-        }
+        #if os(macOS)
+            .onAppear {
+                isFocused = true
+                usesTouchID = QuickUnlock.isAvailable()
+                if usesTouchID, !model.wasLocked { unlockWithTouchID() }
+            }
+        #else
+            // The app may lock itself in the background, where it can't ask.
+            .onChange(of: scenePhase, initial: true) {
+                guard scenePhase == .active, !isWorking else { return }
+                usesTouchID = QuickUnlock.isAvailable()
+                if usesTouchID, !model.wasLocked, !hasAsked {
+                    hasAsked = true
+                    unlockWithTouchID()
+                } else if !usesTouchID {
+                    isFocused = true
+                }
+            }
+        #endif
     }
 
     private func unlock() {

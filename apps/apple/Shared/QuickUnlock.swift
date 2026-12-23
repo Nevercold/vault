@@ -2,8 +2,9 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Unlocking with Touch ID. The key is in the keychain, which releases it only
-/// for the fingers that were enrolled when it was saved.
+/// Unlocking with Touch ID or Face ID. The key is in the keychain, which
+/// releases it only for the fingers or faces that were enrolled when it was
+/// saved.
 ///
 /// The master password is needed again after a restart and after some days.
 enum QuickUnlock {
@@ -19,12 +20,26 @@ enum QuickUnlock {
 
         var errorDescription: String? {
             if status == errSecItemNotFound {
-                String(localized: "Enter your master password to use Touch ID again.")
+                String(localized: "Enter your master password to use \(QuickUnlock.name) again.")
             } else {
                 SecCopyErrorMessageString(status, nil) as String?
             }
         }
     }
+
+    private static var biometry: LABiometryType {
+        let context = LAContext()
+        // Fills in the type.
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType
+    }
+
+    static var name: String { biometry == .faceID ? "Face ID" : "Touch ID" }
+
+    static var symbol: String { biometry == .faceID ? "faceid" : "touchid" }
+
+    /// The device could do it, but it is not set up or not allowed for the app.
+    static var needsSetup: Bool { Storage.group != nil && biometry != .none && !isSupported }
 
     static var isSupported: Bool {
         Storage.group != nil
@@ -77,7 +92,7 @@ enum QuickUnlock {
         return false
     }
 
-    /// Changes with every restart of the Mac.
+    /// Changes with every restart of the device.
     private static var currentBoot: String? {
         var size = 0
         guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return nil }
@@ -140,7 +155,7 @@ enum QuickUnlock {
     private static func loadKey() throws -> Data {
         let context = LAContext()
         context.localizedReason = String(localized: "unlock your passwords")
-        // The master password is the alternative, not the password of the Mac.
+        // The master password is the alternative, not the one of the device.
         context.localizedFallbackTitle = ""
         var attributes = query
         attributes[kSecUseAuthenticationContext] = context

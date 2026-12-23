@@ -123,7 +123,7 @@ The recipient verifies the vault's member list first and then requires:
 
 ## 8. Devices
 
-A device that is signed in can set up a new one. The user carries a code of 80 random bits from the first to the second. The devices then exchange four messages through the [server](server-api.md#4-setting-up-a-device), which does not learn the code.
+A device that is signed in can set up a new one. The user carries a code of 80 random bits from the first to the second. Instead of typing it, they can scan a QR code with the text `vault-device:<code>@<server address>`. The devices then exchange four messages through the [server](server-api.md#4-setting-up-a-device), which does not learn the code.
 
 ```
 derived = Argon2id(code, salt = "vault/v1/pairing", level 1, 48 bytes)

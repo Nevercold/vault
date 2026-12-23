@@ -1,19 +1,79 @@
 import AuthenticationServices
 import SwiftUI
 
-struct SettingsView: View {
-    @AppStorage("settingsTab") private var tab = "security"
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case security
+    case account
+    case devices
+    case emergency
 
-    var body: some View {
-        TabView(selection: $tab) {
-            Tab("Security", systemImage: "lock", value: "security") { SecuritySettings() }
-            Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
-            Tab("Devices", systemImage: "laptopcomputer", value: "devices") { DeviceSettings() }
-            Tab("Emergency", systemImage: "staroflife", value: "emergency") { EmergencySettings() }
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .security: "Security"
+        case .account: "Account"
+        case .devices: "Devices"
+        case .emergency: "Emergency"
         }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 460)
     }
+
+    var symbol: String {
+        switch self {
+        case .security: "lock"
+        case .account: "person.crop.circle"
+        case .devices: "laptopcomputer.and.iphone"
+        case .emergency: "staroflife"
+        }
+    }
+
+    @MainActor @ViewBuilder
+    fileprivate var content: some View {
+        switch self {
+        case .security: SecuritySettings()
+        case .account: AccountSettings()
+        case .devices: DeviceSettings()
+        case .emergency: EmergencySettings()
+        }
+    }
+}
+
+struct SettingsView: View {
+    #if os(macOS)
+        @AppStorage("settingsTab") private var tab = SettingsTab.security
+
+        var body: some View {
+            TabView(selection: $tab) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Tab(tab.title, systemImage: tab.symbol, value: tab) { tab.content }
+                }
+            }
+            .formStyle(.grouped)
+            .frame(width: 520, height: 460)
+        }
+    #else
+        @Environment(\.dismiss) private var dismiss
+        @State var path: [SettingsTab] = []
+
+        var body: some View {
+            NavigationStack(path: $path) {
+                List(SettingsTab.allCases) { tab in
+                    NavigationLink(value: tab) { Label(tab.title, systemImage: tab.symbol) }
+                }
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: SettingsTab.self) { tab in
+                    tab.content.navigationTitle(tab.title)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        }
+    #endif
 }
 
 private struct SecuritySettings: View {
@@ -21,13 +81,14 @@ private struct SecuritySettings: View {
     @AppStorage(AutoLock.minutesKey) private var minutes = AutoLock.defaultMinutes
     @State private var usesTouchID = QuickUnlock.isEnabled
     @State private var days = QuickUnlock.days
+    @State private var isSupported = QuickUnlock.isSupported
     @State private var message: String?
 
     var body: some View {
         Form {
-            if QuickUnlock.isSupported {
+            if isSupported {
                 Section {
-                    Toggle("Unlock with Touch ID", isOn: $usesTouchID)
+                    Toggle("Unlock with \(QuickUnlock.name)", isOn: $usesTouchID)
                         .disabled(!model.isUnlocked)
                     if usesTouchID {
                         Picker("Ask for Master Password After", selection: $days) {
@@ -44,6 +105,14 @@ private struct SecuritySettings: View {
                 }
                 .onChange(of: usesTouchID, changeTouchID)
                 .onChange(of: days) { QuickUnlock.days = days }
+            } else if QuickUnlock.needsSetup {
+                Section {
+                    Toggle("Unlock with \(QuickUnlock.name)", isOn: .constant(false))
+                        .disabled(true)
+                } footer: {
+                    Text("Set up \(QuickUnlock.name) on this Mac first and allow Vault to use it.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if Storage.group != nil {
                 Section {
@@ -56,12 +125,12 @@ private struct SecuritySettings: View {
                     Text("Allow Vault there to fill in passwords and codes. macOS then stores the websites and user names of your logins to suggest them, even while Vault is locked.")
                         .foregroundStyle(.secondary)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    if model.isUnlocked { model.updateSuggestions() }
-                }
             }
             Section {
                 Picker("Lock When Unused For", selection: $minutes) {
+                    #if os(iOS)
+                        Text("Immediately").tag(0)
+                    #endif
                     Text("1 Minute").tag(1)
                     Text("5 Minutes").tag(5)
                     Text("15 Minutes").tag(15)
@@ -71,6 +140,11 @@ private struct SecuritySettings: View {
                 Text("Vault also locks when the Mac is locked or goes to sleep. Copied passwords are cleared after 90 seconds.")
                     .foregroundStyle(.secondary)
             }
+        }
+        // The user may come back from the settings of the system.
+        .onReceive(NotificationCenter.default.publisher(for: SystemApplication.didBecomeActiveNotification)) { _ in
+            isSupported = QuickUnlock.isSupported
+            if Storage.group != nil, model.isUnlocked { model.updateSuggestions() }
         }
     }
 
@@ -126,6 +200,7 @@ private struct AccountSettings: View {
                         if isKeyVisible {
                             Text(session.secretKey())
                                 .font(.body.monospaced())
+                                .withoutHyphens()
                                 .textSelection(.enabled)
                         } else {
                             Button("Show") { isKeyVisible = true }
@@ -136,6 +211,7 @@ private struct AccountSettings: View {
                 Section("Fingerprint") {
                     Text(model.snapshot.fingerprint)
                         .font(.body.monospaced())
+                        .withoutHyphens()
                         .textSelection(.enabled)
                 }
                 Section {
@@ -290,9 +366,10 @@ private struct NewKeysForm: View {
                 if let message { ErrorLabel(message) }
             }
             .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+            .fitsContents()
             .disabled(isWorking)
             .navigationTitle(reason.title)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) { dismiss() }
@@ -303,7 +380,7 @@ private struct NewKeysForm: View {
                 }
             }
         }
-        .frame(width: 440)
+        .sheetSize(width: 440)
         .sheet(item: $kit) { kit in
             KitView(kit: kit, account: account) { submit(kit) }
         }

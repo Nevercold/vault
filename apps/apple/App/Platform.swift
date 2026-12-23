@@ -1,0 +1,103 @@
+import SwiftUI
+
+#if os(macOS)
+    typealias SystemApplication = NSApplication
+#else
+    typealias SystemApplication = UIApplication
+#endif
+
+/// What people type into a field that is not normal text.
+enum LiteralInput {
+    case address
+    case email
+    case key
+    case text
+}
+
+extension View {
+    /// Sheets have a fixed size on the Mac and fill the width everywhere else.
+    func sheetSize(width: CGFloat, height: CGFloat? = nil) -> some View {
+        #if os(macOS)
+            frame(width: width, height: height)
+        #else
+            self
+        #endif
+    }
+
+    /// Makes a form as high as its contents. On other devices than the Mac it
+    /// has to scroll above the keyboard.
+    func fitsContents() -> some View {
+        #if os(macOS)
+            fixedSize(horizontal: false, vertical: true)
+        #else
+            self
+        #endif
+    }
+
+    /// Text fields only show their label on the Mac.
+    @ViewBuilder
+    func fieldLabel(_ title: LocalizedStringKey) -> some View {
+        #if os(macOS)
+            self
+        #else
+            LabeledContent(title) { multilineTextAlignment(.trailing) }
+        #endif
+    }
+
+    func fieldLabel(verbatim title: String) -> some View {
+        #if os(macOS)
+            self
+        #else
+            LabeledContent(title) { multilineTextAlignment(.trailing) }
+        #endif
+    }
+
+    @ViewBuilder
+    func literalInput(_ kind: LiteralInput) -> some View {
+        #if os(macOS)
+            self
+        #else
+            let field = autocorrectionDisabled().textInputAutocapitalization(.never)
+            switch kind {
+            case .address: field.keyboardType(.URL)
+            case .email: field.keyboardType(.emailAddress)
+            case .key: field.keyboardType(.asciiCapable)
+            case .text: self
+            }
+        #endif
+    }
+
+    /// For keys and passwords. In a language with hyphenation, a line break
+    /// would add a hyphen that does not belong to the text.
+    func withoutHyphens() -> some View {
+        typesettingLanguage(.init(identifier: "zxx"))
+    }
+
+    /// For sheets and forms, where a large title takes too much room.
+    func inlineTitle() -> some View {
+        #if os(macOS)
+            self
+        #else
+            navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    /// Icons next to a value need more room for a finger than for a pointer.
+    func iconTarget() -> some View {
+        #if os(macOS)
+            frame(width: 20, height: 20)
+        #else
+            frame(width: 36, height: 36).contentShape(.rect)
+        #endif
+    }
+
+    /// Without a style, a tap on a row of a list presses all its buttons.
+    @ViewBuilder
+    func buttonsInRow() -> some View {
+        #if os(macOS)
+            self
+        #else
+            buttonStyle(.borderless)
+        #endif
+    }
+}

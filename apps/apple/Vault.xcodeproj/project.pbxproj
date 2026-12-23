@@ -43,6 +43,8 @@
 		A10000000000000000000006 /* AutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoFill.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000007 /* AutoFill-Team.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AutoFill-Team.entitlements"; sourceTree = "<group>"; };
 		A10000000000000000000008 /* Vault-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Vault-Info.plist"; sourceTree = "<group>"; };
+		A1000000000000000000000A /* Vault-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Vault-iOS.entitlements"; sourceTree = "<group>"; };
+		A1000000000000000000000B /* AutoFill-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AutoFill-iOS.entitlements"; sourceTree = "<group>"; };
 		A10000000000000000000009 /* AutoFill-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AutoFill-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -81,9 +83,11 @@
 				A10000000000000000000008 /* Vault-Info.plist */,
 				A10000000000000000000002 /* Vault.entitlements */,
 				A10000000000000000000005 /* Vault-Team.entitlements */,
+				A1000000000000000000000A /* Vault-iOS.entitlements */,
 				A10000000000000000000009 /* AutoFill-Info.plist */,
 				A10000000000000000000006 /* AutoFill.entitlements */,
 				A10000000000000000000007 /* AutoFill-Team.entitlements */,
+				A1000000000000000000000B /* AutoFill-iOS.entitlements */,
 				A10000000000000000000003 /* Signing.xcconfig */,
 				A40000000000000000000002 /* Products */,
 			);
@@ -234,18 +238,26 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.0.0;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = "-lvault_ffi";
-				SDKROOT = macosx;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VAULT_GROUP = "$(DEVELOPMENT_TEAM).digital.wltr.vault";
+				"VAULT_GROUP[sdk=iphone*]" = group.digital.wltr.vault;
 			};
 			name = Debug;
 		};
@@ -262,16 +274,24 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core/lib/$(PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.0.0;
 				OTHER_LDFLAGS = "-lvault_ffi";
-				SDKROOT = macosx;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VAULT_GROUP = "$(DEVELOPMENT_TEAM).digital.wltr.vault";
+				"VAULT_GROUP[sdk=iphone*]" = group.digital.wltr.vault;
 			};
 			name = Release;
 		};
@@ -279,8 +299,16 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Vault$(ENTITLEMENTS_SUFFIX).entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "Vault-iOS.entitlements";
 				INFOPLIST_FILE = "Vault-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Vault reads QR codes for one-time codes and for setting up devices.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Vault unlocks your passwords with Face ID.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Vault connects to your server, which may be in your home network.";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault;
 				PRODUCT_MODULE_NAME = VaultApp;
 				PRODUCT_NAME = Vault;
@@ -291,8 +319,16 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Vault$(ENTITLEMENTS_SUFFIX).entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "Vault-iOS.entitlements";
 				INFOPLIST_FILE = "Vault-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Vault reads QR codes for one-time codes and for setting up devices.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Vault unlocks your passwords with Face ID.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Vault connects to your server, which may be in your home network.";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault;
 				PRODUCT_MODULE_NAME = VaultApp;
 				PRODUCT_NAME = Vault;
@@ -303,8 +339,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "AutoFill$(ENTITLEMENTS_SUFFIX).entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "AutoFill-iOS.entitlements";
 				INFOPLIST_FILE = "AutoFill-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Vault;
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Vault unlocks your passwords with Face ID.";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.autofill;
 				PRODUCT_MODULE_NAME = VaultAutoFill;
 				PRODUCT_NAME = AutoFill;
@@ -316,8 +354,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "AutoFill$(ENTITLEMENTS_SUFFIX).entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "AutoFill-iOS.entitlements";
 				INFOPLIST_FILE = "AutoFill-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Vault;
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Vault unlocks your passwords with Face ID.";
 				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.autofill;
 				PRODUCT_MODULE_NAME = VaultAutoFill;
 				PRODUCT_NAME = AutoFill;

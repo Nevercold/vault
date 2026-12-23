@@ -22,6 +22,6 @@
 		<string>$(PRODUCT_MODULE_NAME).CredentialProvider</string>
 	</dict>
 	<key>VaultGroup</key>
-	<string>$(DEVELOPMENT_TEAM).digital.wltr.vault</string>
+	<string>$(VAULT_GROUP)</string>
 </dict>
 </plist>

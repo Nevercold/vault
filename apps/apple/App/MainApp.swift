@@ -1,10 +1,11 @@
 import SwiftUI
 
 @main
-struct MacApp: App {
+struct MainApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
+        #if os(macOS)
         // The name of the app. The translated "Vault" is the kind that holds items.
         Window(Text(verbatim: "Vault"), id: "main") {
             RootView()
@@ -19,6 +20,14 @@ struct MacApp: App {
             SettingsView()
                 .environment(model)
         }
+        #else
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .onOpenURL { model.open($0) }
+        }
+        .commands { AppCommands(model: model) }
+        #endif
     }
 }
 
@@ -42,7 +51,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appSettings) {
-            Button("Lock", systemImage: "lock") { model.lock() }
+            Button("Lock", systemImage: "lock") { model.lock(byUser: true) }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!model.isUnlocked)
         }

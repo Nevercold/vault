@@ -7,11 +7,24 @@ import SwiftUI
 final class CredentialProvider: ASCredentialProviderViewController {
     private let model = FillModel()
 
-    override func loadView() {
-        model.finish = { [weak self] in self?.finish($0) }
-        view = NSHostingView(rootView: FillView().environment(model))
-        preferredContentSize = NSSize(width: 420, height: 460)
-    }
+    #if os(macOS)
+        override func loadView() {
+            model.finish = { [weak self] in self?.finish($0) }
+            view = NSHostingView(rootView: FillView().environment(model))
+            preferredContentSize = NSSize(width: 420, height: 460)
+        }
+    #else
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            model.finish = { [weak self] in self?.finish($0) }
+            let content = UIHostingController(rootView: FillView().environment(model))
+            addChild(content)
+            content.view.frame = view.bounds
+            content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(content.view)
+            content.didMove(toParent: self)
+        }
+    #endif
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         model.start(.password, for: serviceIdentifiers.map(\.identifier))

@@ -4,30 +4,78 @@ struct FillView: View {
     @Environment(FillModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.isFinished {
-                Color.clear
-            } else if model.isUnlocked {
-                if case .registration(let request) = model.kind {
-                    NewPasskeyView(request: request)
-                } else {
-                    ItemPicker()
+        #if os(macOS)
+            VStack(spacing: 0) {
+                content
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { model.cancel() }
+                        .keyboardShortcut(.cancelAction)
                 }
+                .padding()
+            }
+            .frame(minWidth: 380, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
+        #else
+            NavigationStack {
+                VStack(spacing: 0) { content }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel", role: .cancel) { model.cancel() }
+                        }
+                    }
+            }
+        #endif
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if model.isFinished {
+            Color.clear
+        } else if model.isUnlocked {
+            if case .registration(let request) = model.kind {
+                NewPasskeyView(request: request)
             } else {
-                FillUnlockView()
+                ItemPicker()
             }
-            Divider()
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { model.cancel() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding()
+        } else {
+            FillUnlockView()
         }
-        .frame(minWidth: 380, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
     }
 }
 
+#if os(iOS)
+/// Extensions get too little memory here to stretch the master password, so
+/// they need the key that Face ID or Touch ID releases.
+private struct FillUnlockView: View {
+    @Environment(FillModel.self) private var model
+    @State private var isAvailable = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Vault Is Locked", systemImage: "lock")
+        } description: {
+            if let message = model.message {
+                Text(message)
+            } else if !isAvailable {
+                Text(
+                    "Open Vault and unlock it with your master password. To fill in passwords here, turn on \(QuickUnlock.name) in its settings."
+                )
+            }
+        } actions: {
+            if isAvailable {
+                Button("Use \(QuickUnlock.name)", systemImage: QuickUnlock.symbol) { model.unlockWithTouchID() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isWorking)
+            }
+        }
+        .onAppear {
+            isAvailable = QuickUnlock.isAvailable()
+            if isAvailable { model.unlockWithTouchID() }
+        }
+    }
+}
+#else
 private struct FillUnlockView: View {
     @Environment(FillModel.self) private var model
     @State private var password = ""
@@ -49,7 +97,7 @@ private struct FillUnlockView: View {
                 .frame(width: 260)
             HStack {
                 if usesTouchID {
-                    Button("Use Touch ID", systemImage: "touchid") { model.unlockWithTouchID() }
+                    Button("Use \(QuickUnlock.name)", systemImage: QuickUnlock.symbol) { model.unlockWithTouchID() }
                 }
                 Button("Unlock", action: unlock)
                     .buttonStyle(.borderedProminent)
@@ -82,6 +130,7 @@ private struct FillUnlockView: View {
         password = ""
     }
 }
+#endif
 
 private struct NewPasskeyView: View {
     let request: PasskeyRegistrationRequest
