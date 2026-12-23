@@ -61,7 +61,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn from_uint(n: u64) -> Result<Role, Error> {
+    pub fn from_uint(n: u64) -> Result<Role, Error> {
         match n {
             0 => Ok(Role::Read),
             1 => Ok(Role::Write),

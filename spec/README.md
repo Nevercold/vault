@@ -3,7 +3,8 @@
 The specification defines formats and validation rules for the core, the server and all clients. The [design document](../docs/design.md) explains the reasoning.
 
 - [State model](state-model.md): signatures, vault genesis, member list, manifest, account state, restore (draft)
+- [Keys and wraps](keys.md): password input, OPAQUE, key hierarchy, associated data, sharing (draft)
 
-Still to be written: keys and wraps, item format, organizations, server API.
+Still to be written: item format, organizations, server API.
 
 MUST, MUST NOT and SHOULD are used as described in RFC 2119.

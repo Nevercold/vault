@@ -14,6 +14,8 @@ pub enum Kind {
     MemberList,
     Manifest,
     AccountState,
+    KeyBundle,
+    Share,
 }
 
 impl Kind {
@@ -23,6 +25,8 @@ impl Kind {
             Kind::MemberList => "member-list",
             Kind::Manifest => "manifest",
             Kind::AccountState => "account-state",
+            Kind::KeyBundle => "key-bundle",
+            Kind::Share => "share",
         }
     }
 }

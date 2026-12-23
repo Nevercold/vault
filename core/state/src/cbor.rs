@@ -60,32 +60,32 @@ impl Value {
         }
     }
 
-    pub(crate) fn uint(self) -> Result<u64, Error> {
+    pub fn uint(self) -> Result<u64, Error> {
         match self {
             Value::Uint(n) => Ok(n),
             _ => Err(Error::Encoding),
         }
     }
 
-    pub(crate) fn bytes(self) -> Result<Vec<u8>, Error> {
+    pub fn bytes(self) -> Result<Vec<u8>, Error> {
         match self {
             Value::Bytes(b) => Ok(b),
             _ => Err(Error::Encoding),
         }
     }
 
-    pub(crate) fn fixed<const N: usize>(self) -> Result<[u8; N], Error> {
+    pub fn fixed<const N: usize>(self) -> Result<[u8; N], Error> {
         self.bytes()?.try_into().map_err(|_| Error::Encoding)
     }
 
-    pub(crate) fn optional<const N: usize>(self) -> Result<Option<[u8; N]>, Error> {
+    pub fn optional<const N: usize>(self) -> Result<Option<[u8; N]>, Error> {
         match self {
             Value::Null => Ok(None),
             other => other.fixed().map(Some),
         }
     }
 
-    pub(crate) fn array(self) -> Result<Vec<Value>, Error> {
+    pub fn array(self) -> Result<Vec<Value>, Error> {
         match self {
             Value::Array(items) => Ok(items),
             _ => Err(Error::Encoding),
@@ -93,7 +93,7 @@ impl Value {
     }
 
     /// Reads a map whose keys are exactly 1 to N.
-    pub(crate) fn fields<const N: usize>(self) -> Result<[Value; N], Error> {
+    pub fn fields<const N: usize>(self) -> Result<[Value; N], Error> {
         let Value::Map(entries) = self else {
             return Err(Error::Encoding);
         };
@@ -106,11 +106,11 @@ impl Value {
 }
 
 /// Builds a map with keys 1, 2, 3 and so on.
-pub(crate) fn record<const N: usize>(values: [Value; N]) -> Value {
+pub fn record<const N: usize>(values: [Value; N]) -> Value {
     Value::Map((1..).zip(values).collect())
 }
 
-pub(crate) fn optional(bytes: Option<&[u8]>) -> Value {
+pub fn optional(bytes: Option<&[u8]>) -> Value {
     bytes.map_or(Value::Null, |b| Value::Bytes(b.to_vec()))
 }
 

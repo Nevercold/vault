@@ -1,0 +1,125 @@
+# Keys and wraps v1
+
+Draft 0, not reviewed.
+
+Encoding, signatures and `fingerprint` are defined in the [state model](state-model.md). All keys are 32 random bytes from the operating system unless stated otherwise.
+
+## 1. Password input
+
+```
+pw_input = HMAC-SHA-256(key = secret_key, message = UTF-8(NFC(master_password)))
+```
+
+`secret_key` is 16 random bytes. The password is not trimmed, truncated or changed in any other way.
+
+## 2. Stretching levels
+
+| Level | Argon2id (version 0x13) |
+| --- | --- |
+| 1 | m = 64 MiB, t = 3, p = 4 |
+| 2 | m = 256 MiB, t = 3, p = 4 |
+
+Clients reject unknown levels and levels below the one stored for the account. New accounts use level 2, subject to measurements. The server may name the level of a record but never supplies parameters.
+
+## 3. OPAQUE
+
+- RFC 9807 with ristretto255-SHA512 for the OPRF and 3DH over ristretto255 with SHA-512.
+- The key stretching function is Argon2id with the parameters of the level, a salt of 16 zero bytes and an output of 64 bytes.
+- The context is `vault/v1/opaque`. Client and server identities are left at their defaults, which are the public keys.
+- `credential_identifier` is `user_id || 0x00` for the master password and `user_id || 0x01` for the recovery key. It does not contain the email address, so that can change without a new registration.
+- The password input is `pw_input` or the 32-byte recovery key.
+
+For an unknown email the server uses a `user_id` derived with a keyed hash from the email and a server secret. Repeated requests then look the same as for an existing account.
+
+The hashes of records in the account state are SHA-256 over the serialized registration upload.
+
+## 4. Key encryption keys
+
+`HKDF(ikm, info)` is HKDF-SHA-256 without salt and with 32 bytes of output.
+
+| Key | Derivation |
+| --- | --- |
+| `kek_opaque` | `HKDF(export_key, "vault/v1/kek/opaque")` |
+| `kek_recovery` | `HKDF(export_key, "vault/v1/kek/recovery")`, from the recovery registration |
+| `kek_local` | `HKDF(Argon2id(pw_input, local_salt), "vault/v1/kek/local")` with a random 16-byte salt and 32 bytes of Argon2id output |
+
+## 5. Symmetric encryption
+
+XChaCha20-Poly1305. A ciphertext is `nonce (24) || ciphertext || tag (16)` with a random nonce.
+
+The associated data is a deterministic CBOR array. Its first element names the purpose.
+
+| Plaintext | Key | Associated data |
+| --- | --- | --- |
+| Item | `item_key` | `["vault/v1/item", vault_id, item_id, revision]` |
+| `item_key` | `vault_key` | `["vault/v1/item-key", vault_id, item_id, revision]` |
+| `account_key` | one of the keys above | `["vault/v1/account-key", user_id, "opaque" / "recovery" / "local"]` |
+| Identity | `account_key` | `["vault/v1/identity", user_id, number]` |
+
+Every item revision has a new `item_key`. Items are padded before encryption; the item format will define how.
+
+XChaCha20-Poly1305 does not commit to its key. A ciphertext could therefore be built to decrypt under two different keys. For items the manifest fixes the ciphertext hash, and an authorized writer gains nothing beyond what they can write anyway.
+
+## 6. Identity
+
+```cddl
+identity = {                          ; plaintext, encrypted with account_key
+  1: 1,
+  2: bytes .size 32,                  ; Ed25519 seed
+  3: bytes .size 32,                  ; X25519 private key
+}
+
+key_bundle = {                        ; signed, type "key-bundle"
+  1: 1,
+  2: id,                              ; user_id
+  3: u,                               ; number, starts at 1
+  4: [+ { 1: u, 2: bytes }],          ; suite and public key, sorted by suite
+}
+```
+
+The fingerprint users compare covers only the Ed25519 key. The key bundle ties the encryption keys to it.
+
+- The signer MUST have the fingerprint the client has pinned or verified for this user.
+- `number` MUST NOT be lower than the highest one seen for this fingerprint. Otherwise the server could bring back a replaced key.
+- Unknown suites are ignored. At least one known suite MUST be present.
+- A client computes its own public keys from its private keys.
+
+| Suite | HPKE base mode |
+| --- | --- |
+| 1 | DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 |
+
+## 7. Share
+
+```cddl
+share = {                             ; signed, type "share"
+  1: 1,
+  2: hash,                            ; vault_id
+  3: u,                               ; key_epoch
+  4: id,                              ; user_id of the recipient
+  5: fingerprint,                     ; identity of the recipient
+  6: 0 / 1 / 2 / 3,                   ; role
+  7: u,                               ; suite
+  8: bytes,                           ; HPKE encapsulated key
+  9: bytes,                           ; encrypted vault_key
+}
+```
+
+HPKE `info` is `vault/v1/share`. The associated data is the CBOR array of fields 2 to 7.
+
+The recipient verifies the vault's member list first and then requires:
+
+1. The signer has role 2 or 3 in that list.
+2. Recipient and fingerprint are their own.
+3. The role equals their role in the list.
+4. `key_epoch` is the one in the current manifest, or an older one that is only used to read the history.
+
+## 8. Devices
+
+The `account_key` is wrapped for a device with HPKE base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. If the wrap goes through the server, it is part of a signed object. Its format is not specified yet.
+
+## 9. Open questions
+
+- K1: Format of the device package for approval and rotation.
+- K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.
+- K3: Text encoding of the Secret Key and the recovery key, including a checksum.
+- K4: How identity changes are announced to contacts.

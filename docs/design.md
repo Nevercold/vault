@@ -39,6 +39,8 @@ All clients share a Rust core for cryptography, sync and import. Only the user i
 
 The server stores blobs, manages accounts, sessions and shares, and distributes sync signals. It runs as one container with Postgres, or SQLite for small installations.
 
+Releases include Docker images for amd64 and arm64. They run as an unprivileged user, need no writable root filesystem, and are signed. Tags follow the server version.
+
 A push relay operated by the project forwards a single "sync needed" signal to APNs and FCM, because the push credentials belong to the store apps. Self-hosters can turn it off.
 
 ## Cryptography
@@ -149,6 +151,7 @@ The app offers two levels. In both, the device is removed from the account state
 A client never wraps a key for a public key it only knows from the server.
 
 - A client derives its own public keys from its private keys.
+- The fingerprint of a user covers their signing key. A signed key bundle ties the encryption keys to it.
 - Contacts are verified once by QR code or safety number and then pinned. If a contact's key changes, new shares pause until it is verified again.
 - Every vault starts with a signed genesis record that names its owner or organization. The `vault_id` is the hash of that record, so the server cannot assign a different owner.
 - Every vault has a signed, numbered member list. Only the owner appoints managers, and nobody can remove the owner.
