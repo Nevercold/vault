@@ -17,6 +17,7 @@ final class FillModel {
     private(set) var kind = Kind.password
     private(set) var services: [String] = []
     private(set) var isUnlocked = false
+    private(set) var isFinished = false
     private(set) var isWorking = false
     private(set) var message: String?
     var search = ""
@@ -30,6 +31,8 @@ final class FillModel {
         self.kind = kind
         self.services = services
         self.record = record
+        isFinished = false
+        isUnlocked = false
     }
 
     // MARK: Unlocking
@@ -63,6 +66,8 @@ final class FillModel {
     }
 
     private func show(_ all: [VaultItem]) {
+        // Cancelled while it was unlocking.
+        guard !isFinished else { return }
         let field = kind == .password ? "password" : "totp"
         items = all
             .filter { $0.deletedAt == nil && $0.itemKind == .login && $0.text(field) != nil }
@@ -112,10 +117,12 @@ final class FillModel {
         end(.cancelled)
     }
 
-    /// The system may keep the process for a while.
+    /// The system may keep the process for a while, so the items are removed.
+    /// Going back to the unlock view would ask for Touch ID again.
     private func end(_ result: Result) {
+        guard !isFinished else { return }
+        isFinished = true
         items = []
-        isUnlocked = false
         finish(result)
     }
 }

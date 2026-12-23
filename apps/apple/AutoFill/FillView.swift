@@ -5,7 +5,9 @@ struct FillView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.isUnlocked {
+            if model.isFinished {
+                Color.clear
+            } else if model.isUnlocked {
                 ItemPicker()
             } else {
                 FillUnlockView()
