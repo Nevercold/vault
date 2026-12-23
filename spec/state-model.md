@@ -1,0 +1,234 @@
+# State model v1
+
+Draft 0, not reviewed.
+
+This document defines when a client accepts a state it receives from the server. The server is assumed to be malicious.
+
+## 1. Guarantees and limits
+
+After verifying state S, a client only accepts states that descend from S and are signed by someone who may write according to the newest member list the client knows.
+
+Not guaranteed:
+
+- Freshness. The server can withhold newer states.
+- Consistency. The server can show different successors to different devices (a fork). Only the comparison in section 8 detects this.
+
+## 2. Encoding and signatures
+
+Signed objects use deterministic CBOR (RFC 8949, section 4.2.1). Maps have integer keys. Decoders MUST reject duplicate or unknown keys, indefinite lengths, non-minimal integers and trailing bytes.
+
+```cddl
+hash        = bytes .size 32          ; SHA-256
+fingerprint = hash                    ; SHA-256 of the 32-byte Ed25519 public key
+id          = bytes .size 16          ; random
+u           = uint .size 8
+
+signed = {
+  1: tstr,                            ; type, e.g. "manifest"
+  2: bytes,                           ; payload, the encoded object
+  3: fingerprint,                     ; signer
+  4: bytes .size 64,                  ; Ed25519 signature
+}
+```
+
+The signature covers this byte string, where `||` is concatenation:
+
+```
+"vault/v1/" || type || 0x00 || payload
+```
+
+- Types consist of `a-z` and `-` only, so the zero byte is an unambiguous separator.
+- The verifier supplies the expected type and rejects anything else in field 1.
+- Verification uses the received `payload` bytes, never a re-encoding.
+- Ed25519 verification is strict. Non-canonical values and small-order public keys are rejected.
+- `H(x)` is SHA-256 over `"vault/v1/hash/" || type || 0x00 || payload`. It does not cover the signature.
+
+## 3. Vault genesis (`vault-genesis`)
+
+```cddl
+genesis = {
+  1: 1,                               ; format version
+  2: bytes .size 32,                  ; random
+  3: 0 / 1,                           ; 0 = private, 1 = organization
+  4: fingerprint,                     ; owner or organization root key
+  ? 5: id,                            ; org_id, present only for kind 1
+}
+```
+
+`vault_id = H(genesis)`. Clients MUST recompute the `vault_id` and verify the signature against field 4.
+
+## 4. Member list (`member-list`)
+
+Every vault has a member list. For a vault that is not shared it contains only the owner, so there is a single validation path.
+
+```cddl
+member_list = {
+  1: 1,
+  2: hash,                            ; vault_id
+  3: u,                               ; number, starts at 1
+  4: hash / null,                     ; H of the previous list, null only for number 1
+  5: [+ member],                      ; sorted by user_id, no duplicates
+}
+member = {
+  1: id,                              ; user_id
+  2: fingerprint,
+  3: 0 / 1 / 2 / 3,                   ; read, write, manage, owner
+}
+```
+
+Rules for private vaults:
+
+1. List 1 is signed by the key from the genesis record and names it as the only owner.
+2. List n+1 references list n in field 4. Its signer has role 2 or 3 in list n.
+3. Only the owner may grant role 2 or 3, or change entries that have one of them. Managers may remove themselves.
+4. There is always exactly one owner. A transfer needs both signatures (see O1).
+
+The server keeps all lists, because a new device verifies the chain from list 1. For organization vaults, a certificate chain to the root key replaces rules 1 to 3. That document does not exist yet.
+
+## 5. Manifest (`manifest`)
+
+```cddl
+manifest = {
+  1: 1,
+  2: hash,                            ; vault_id
+  3: u,                               ; seq, starts at 1
+  4: u,                               ; key_epoch, starts at 1
+  5: [* hash],                        ; parents, sorted, no duplicates
+  6: hash,                            ; root of the item list
+  7: u,                               ; member list number
+  8: hash,                            ; H of that member list
+}
+```
+
+For a manifest M with parents P:
+
+| Rule | Condition |
+| --- | --- |
+| M1 | `parents` is empty if and only if `seq` = 1 |
+| M2 | `seq` = max(P.seq) + 1 |
+| M3 | `key_epoch` ≥ max(P.key_epoch) |
+| M4 | member list number ≥ max(P.number) |
+| M5 | more than one parent only in a merge (section 7) |
+
+The server accepts a new member list only together with the manifest that references it, in one transaction.
+
+The item list holds the `item_id`, `revision`, ciphertext hash and status (active or deleted) of each item, plus history entries. Its structure and root are open (O2).
+
+## 6. Accepting a manifest
+
+For each vault the client stores the last accepted manifest `known` with its signature and ciphertexts, and the newest verified member list `known_list`.
+
+```
+accept(new, headers, lists):
+  1. verify lists from known_list onwards as in section 4, giving L
+  2. verify signature and format of new; new.vault_id is the expected one
+  3. require new.number = L.number and new.list_hash = H(L)
+  4. require that the signer of new has role >= 1 (write) in L
+  5. new = known               -> done
+     known is an ancestor      -> continue
+     new is an ancestor        -> server is behind, section 7
+     otherwise                 -> fork, section 7
+  6. check M1 to M5 for new and every header on the way to known
+  7. check the item list against its root and each ciphertext against the list
+  8. replace known and known_list atomically
+```
+
+- The ancestor search follows `parents` by hash. Intermediate headers need no permission check of their own, since the signer of `new` commits to them through the hashes.
+- If a header or list is missing, the client accepts nothing and reports it.
+- Step 5 compares hashes. `seq` alone never decides anything.
+- A device without `known` verifies the lists from genesis and accepts `new` without an ancestor check. If it was set up from another device, it received a state from there and uses that as `known`.
+
+## 7. Server behind, forks and merges
+
+### Server behind
+
+The client uploads the missing lists, headers, `known` and ciphertexts unchanged. The server accepts them if its own state is an ancestor and the signatures are valid. The uploading client does not need write permission.
+
+Example: the server is at 40, A at 48 and B at 50, all on one line. A brings the server to 48, then B brings it to 50. No new manifest is created.
+
+### Fork
+
+The client shows the fork to the user. If it may write, and the signers of both heads may write according to the newest member list, it merges:
+
+1. Find the last common ancestor and merge the items per field.
+2. Sign a manifest with both heads as `parents`. M2 to M4 apply.
+3. If the `key_epoch`s differ, the higher one is used. Items from the other side are re-encrypted with its `vault_key`.
+
+If the signer of one head may no longer write, that side is not merged. The user is shown the difference instead.
+
+Diverged member lists are never merged automatically. The owner signs a new list, and new shares pause until then (O3).
+
+### Ordinary conflicts
+
+A normal write conflict is not a fork. The server responds with `409`. The client applies its unpublished change on top of the current state and signs a manifest with one parent.
+
+## 8. Comparing devices without the server
+
+A device shows `[vault_id, seq, H(manifest)]` for each vault as a signed object of type `device-sync`, or only a hash over all of them if there are many. The other device compares:
+
+| Result | Meaning |
+| --- | --- |
+| Equal | No fork up to this state |
+| One is an ancestor | Sync and compare again. If it stays that way, the server is withholding changes. |
+| Neither is an ancestor | Fork |
+
+## 9. Account state (`account-state`)
+
+```cddl
+account_state = {
+  1: 1,
+  2: id,                              ; user_id
+  3: u,                               ; number, starts at 1
+  4: hash / null,                     ; H of the previous state
+  5: fingerprint,                     ; identity key
+  6: u,                               ; OPAQUE level
+  7: hash / null,                     ; hash of the OPAQUE record, null for SSO without master password
+  8: hash,                            ; hash of the recovery record
+  9: u,                               ; minimum format version
+  10: [* { 1: id, 2: bytes }],        ; devices: device_id and P-256 public key
+}
+```
+
+- Signed by the user's identity key. `number` increases by exactly 1, and field 4 references the previous state.
+- The OPAQUE level and the minimum format version never decrease.
+- A removed `device_id` MUST NOT return. A device that comes back gets a new one.
+- Diverged states are not merged automatically. The user decides on an unlocked device. Anything removed on one side stays removed.
+- Replacing the identity key starts a new chain at 1. Other devices only adopt it by signing in again.
+
+## 10. Restore mode
+
+| Account status | Allowed |
+| --- | --- |
+| `pending` | Challenges to existing devices and uploads of newer states. No password or recovery login. |
+| `reconciled` | Everything |
+| `blocked` | Nothing until the admin decides |
+
+- `pending` to `reconciled`: a device answers the challenge (`server-challenge`: server ID, nonce, `user_id`, `device_id`), its account state is equal to or descends from the server's, and the OPAQUE records match the hashes in it or have been registered again.
+- `pending` to `blocked`: two devices present states where neither is an ancestor of the other, or states with different identity keys.
+- The admin can move `pending` and `blocked` accounts to `reconciled` after verifying the person. This is logged and reported to the account's devices.
+
+Restore mode protects against stale credentials after an honest restore. Only sections 4 to 9 protect against a malicious server.
+
+## 11. Required test cases
+
+Each case becomes a JSON test vector in `spec/vectors/`.
+
+1. Catching up from 10 to 50 with all headers, and again with one header missing.
+2. Restore with the server at 40, A at 48 and B at 50 on one line.
+3. Restore, then C writes 41'. B merges 50 and 41'. A at 48 accepts the result.
+4. A manifest by a removed member that references the old list.
+5. A higher `seq` that does not descend from `known`.
+6. A valid signature with the wrong type.
+7. A manager who promotes themselves to owner or appoints another manager.
+8. A manifest with a wrong `vault_id`, a wrong `seq`, a decreasing `key_epoch` or a decreasing list number.
+9. Non-canonical CBOR: duplicate keys, trailing bytes, unknown keys.
+10. An account state with a returning `device_id` or a lower OPAQUE level.
+
+## 12. Open questions
+
+- O1: Changing the owner, or the owner's identity key. The genesis record keeps naming the old key. Likely a separate object signed by both keys. If the old key is compromised, only comparing fingerprints in person counts.
+- O2: Structure of the item list. Start with a flat sorted list and only move to a Merkle tree if measurements call for it.
+- O3: How to present and resolve diverged member lists.
+- O4: How a new device learns the pinned contacts and vault anchors. An encrypted system item in the private vault would be covered by its manifest.
+- O5: Headers and lists grow forever. Truncating them needs signed checkpoints with their own rules.
+- O6: The server can read manifest headers and member lists. The item list should be encrypted if possible.

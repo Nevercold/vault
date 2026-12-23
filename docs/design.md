@@ -1,0 +1,267 @@
+# Design
+
+This document describes how the password manager works and why. Exact byte formats and validation rules live in [`spec/`](../spec/README.md).
+
+Status: draft. Nothing here has been reviewed externally yet.
+
+## Goals
+
+- End-to-end encryption for passwords, passkeys, TOTP seeds, notes, attachments and item names. The server stores ciphertext and metadata.
+- A server that is easy to self-host, with official apps in the stores. One server URL per account.
+- Native clients that register as the system password manager. iOS and macOS come first.
+- Full offline use, including edits. Sync happens when the server is reachable.
+
+There is one exception to the first point. Organizations can run a key server for managed accounts (see [Single sign-on](#single-sign-on)). Whoever controls that key server can decrypt those accounts.
+
+### Non-goals for 1.0
+
+- Protecting an unlocked device that is fully compromised.
+- Hiding all metadata. The server sees the number and approximate size of items, change times, IP addresses and who shares with whom.
+- Availability. The server can delete data or refuse service. Local copies and exports are the remedy.
+- Preventing forks. A malicious server can show an old but validly signed state to a new device, or keep existing devices on separate valid histories. Clients cannot reliably detect this through the server. Comparing two devices directly does detect it.
+- Recovery without either the master password plus Secret Key, or the recovery key.
+
+## Threat model
+
+| Attacker | Defense |
+| --- | --- |
+| Has a database dump | End-to-end encryption. The Secret Key is part of the OPAQUE input, so guessing the password offline is not feasible without it. |
+| Controls the server | Every public key must chain back to a key the client pinned itself. All ciphertexts and key wraps are bound to their context. Signed manifests cover rollback, omission and injection. Minimum parameters are compiled into the client. |
+| Controls the network | TLS 1.3, in addition to end-to-end encryption. |
+| Stole a device and may know its passcode | The local vault is encrypted. Biometric keys are bound to the currently enrolled biometrics and never fall back to the passcode. |
+| Runs a phishing page | Autofill matches the exact host by default. Passkeys are bound to their RP ID. |
+| Runs a page that attacks the browser extension | Selection and confirmation happen only in extension popups or windows, never in the page, not even in an iframe. |
+| Compromises a client release | Signed and reproducible builds, minimal permissions. |
+
+## Components
+
+All clients share a Rust core for cryptography, sync and import. Only the user interface is native to each platform.
+
+The server stores blobs, manages accounts, sessions and shares, and distributes sync signals. It runs as one container with Postgres, or SQLite for small installations.
+
+A push relay operated by the project forwards a single "sync needed" signal to APNs and FCM, because the push credentials belong to the store apps. Self-hosters can turn it off.
+
+## Cryptography
+
+| Purpose | Choice |
+| --- | --- |
+| Login | OPAQUE (RFC 9807) |
+| Password input | `pw_input = HMAC-SHA-256(secret_key, NFC(master_password))`, password encoded as UTF-8, no trimming or truncation |
+| Password hardening | Argon2id, both as the OPAQUE key stretching function and for the local unlock key |
+| Key derivation | HKDF-SHA-256 with a separate context per purpose |
+| Encryption | XChaCha20-Poly1305 with random nonces and associated data everywhere |
+| Wrapping for users | HPKE base mode (RFC 9180), DHKEM(X25519, HKDF-SHA256) |
+| Wrapping for devices | HPKE base mode, DHKEM(P-256, HKDF-SHA256), because the Secure Enclave only supports P-256 |
+| Signatures | Ed25519 with domain separation and strict verification |
+| Passkeys | ECDSA P-256 |
+
+HPKE base mode does not authenticate the sender. Every wrap that travels through the server is therefore signed by the sender's identity key, and clients reject unsigned ones.
+
+We use established libraries and do not implement primitives ourselves. The published audit of `opaque-ke` dates from 2021 and covers an old release, so the version we ship has to be part of our own audit.
+
+### Keys
+
+- `account_key`: random, 256 bits, never derived from the password. It wraps the user's private keys and the keys of their own vaults.
+- `vault_key`: random, one per vault and key epoch. Sharing a vault means sharing this key.
+- `item_key`: random, new for every item revision, wrapped with the `vault_key`.
+- Identity key: Ed25519 for signatures plus X25519 for receiving shares.
+- Secret Key: 128 bits, generated on the device. The server never sees it.
+- Recovery key: 256 bits, shown as 24 words and a QR code.
+
+The `account_key` is wrapped up to four times: with a key from the OPAQUE `export_key`, with the local unlock key, with a key derived from the recovery login, and for the hardware key of each device.
+
+### Associated data
+
+| Ciphertext | Bound to |
+| --- | --- |
+| Item | purpose, format version, `vault_id`, `item_id`, `revision` |
+| Wrapped `item_key` | purpose, `vault_id`, `item_id`, `revision` |
+| Wrapped `account_key` | purpose, `user_id`, kind of wrap, `device_id` for devices |
+| Private keys | purpose, `user_id`, key version |
+| Shared `vault_key` | purpose, `vault_id`, `key_epoch`, recipient, role |
+| Attachment block | purpose, `vault_id`, `item_id`, `attachment_id`, block number, last-block flag |
+
+An item is one ciphertext. Fields are not encrypted separately, so they cannot be swapped between items. Plaintext is padded to fixed size classes before encryption.
+
+### Downgrade protection
+
+- OPAQUE and Argon2id parameters are numbered levels compiled into the client. The server only names the level of a record. Unknown levels are rejected.
+- The default for new accounts is Argon2id with m = 256 MiB, t = 3, p = 4, subject to measurements on the slowest supported devices and in WebAssembly. The hard minimum is m = 64 MiB, t = 3, p = 4.
+- Each device remembers the highest level and format version it has seen for an account and never goes below it.
+- There is no unauthenticated format, including for imports.
+
+### Post-quantum
+
+Each share carries a suite identifier, and users can publish several KEM keys. Clients pick the strongest suite both sides support. Hybrid suites will be added once the HPKE drafts are stable.
+
+## Account flows
+
+### Registration
+
+1. Generate the Secret Key, recovery key, `account_key` and identity key.
+2. The user picks a master password of at least 12 characters. It is checked locally against a list of common passwords. The app suggests a random passphrase.
+3. Register with OPAQUE using `pw_input`, and a second time with the recovery key under `user_id/recovery`. Both `export_key`s yield a key that wraps the `account_key`.
+4. Upload the wraps, the encrypted private keys, the signed public keys and the first signed account state.
+5. The user has to save two documents, separately:
+   - Emergency kit: server URL, email and Secret Key. Needed together with the master password to sign in on a new device.
+   - Recovery kit: server URL, email and recovery key. Gives full access on its own and belongs in a safe place offline.
+
+Someone holding only the emergency kit can guess the password online, within the rate limits. With the kit and a database dump, offline guessing is limited only by Argon2id.
+
+### Signing in on a new device
+
+With the emergency kit, the client runs an OPAQUE login, unwraps the `account_key`, derives its own public keys and compares them with the server's. It then checks the account state and adds itself to the device list. All other devices are notified. For unknown emails the server answers with a fake record as described in RFC 9807.
+
+With an existing device:
+
+1. The existing device asks for biometrics or the master password. It then shows a QR code with its identity fingerprint, a 128-bit one-time secret and a hash of its latest vault states.
+2. The new device scans the code and sends its public key through the server, authenticated with a MAC over the one-time secret.
+3. Both devices display a check number derived from the new public key. The user confirms it on the existing device. This catches someone else scanning the code first.
+4. The existing device sends the `account_key`, Secret Key and vault states, wrapped for the new device and signed.
+5. The new device verifies the signature against the fingerprint from the QR code. It only accepts vault states that are equal to or descend from the ones it received.
+
+Without a camera, the user types an 80-bit code instead. It is stretched with Argon2id and authenticates both directions. Codes work once and expire after two minutes.
+
+### Unlocking
+
+- With the master password: `local_kek = HKDF(Argon2id(pw_input, local_salt))`. Salt and wrap never leave the device. The Secret Key is in the system keychain, restricted to this device while unlocked.
+- With biometrics: through the hardware key. Enrolling a new finger or face invalidates it.
+- The master password is required after a reboot and after a configurable period of 1 to 30 days, 14 by default.
+- Keys are wiped from memory when the app locks.
+
+### Changing the master password
+
+This requires a fresh OPAQUE login with the old password or the recovery key. Biometrics are never enough.
+
+The client registers with OPAQUE again and rotates the `account_key` and the `vault_key`s of the user's own vaults, re-encrypting their items. Without the rotation, an old database copy plus the old credentials would also open future items. The user gets a new recovery kit. Data contained in an old database copy stays readable with the old credentials.
+
+Using the recovery key runs the same rotation, and also replaces the Secret Key and both kits.
+
+### Lost or stolen device
+
+The app offers two levels. In both, the device is removed from the account state, its sessions end, the Secret Key and `account_key` are replaced, and the user's own vaults are re-encrypted. For shared vaults, the user rotates the key if they manage the vault. Otherwise the managers are asked to.
+
+- Lost while locked: the remaining devices receive a signed package with the new `account_key` and Secret Key. Each device asks for the master password once and recreates its own local wrap.
+- Compromised: the attacker may have the identity key and could sign such packages. There are no packages. The user gets a new identity key, all devices sign in again, contacts verify the new fingerprint, and organizations issue a new certificate.
+
+## Sharing
+
+A client never wraps a key for a public key it only knows from the server.
+
+- A client derives its own public keys from its private keys.
+- Contacts are verified once by QR code or safety number and then pinned. If a contact's key changes, new shares pause until it is verified again.
+- Every vault starts with a signed genesis record that names its owner or organization. The `vault_id` is the hash of that record, so the server cannot assign a different owner.
+- Every vault has a signed, numbered member list. Only the owner appoints managers, and nobody can remove the owner.
+
+A share contains the wrapped `vault_key` and is signed by the sender. The recipient checks the signature and the sender's role before showing the vault.
+
+Anyone holding the `vault_key` could write ciphertext. Roles are therefore enforced by the readers: clients only accept manifests signed by someone who may write according to the member list. Read access cannot be restricted beyond handing out the key.
+
+When a member is removed, the client creates a new `vault_key`, re-encrypts all items with new `item_key`s, and publishes a new member list and manifest. The app lists the passwords the member had access to and suggests changing them.
+
+## Organizations
+
+- The owner's client creates an Ed25519 root key. Members pin it when they join. Its fingerprint travels in the URL fragment of the invitation link, which the organization distributes through its own channels and never through the server's SMTP.
+- The root key signs admin certificates and the organization recovery key. Admins sign member certificates.
+- Only owners hold the private root key and the private recovery key. Admins hold the keys of the vaults assigned to them.
+- A member's `account_key` is never wrapped for an organization key. Organization recovery covers organization vaults only.
+- Policies such as password strength, mandatory 2FA and export restrictions are enforced by clients. The server checks what it can.
+
+### When admins or owners leave
+
+For an admin, their certificate is revoked, the member certificates they issued are replaced, and every vault they had access to gets a new key. For an owner, the root key, the organization recovery key and the keys of all organization vaults are replaced as well.
+
+A signature by the old root key is not enough to introduce a new one, because a former owner could make it too. Clients accept a new root key automatically only if the old root key and more than half of the owners in the last known member list signed the transition. Otherwise members compare the new fingerprint through another channel. A client that sees two different successors pauses all sharing in the organization.
+
+If all owners are lost, the root key is gone. The app recommends at least two owners and warns while there is only one.
+
+### Single sign-on
+
+An identity provider proves who someone is. It cannot supply the `account_key`. Organizations choose one of three modes:
+
+| Mode | How it works | Trade-off |
+| --- | --- | --- |
+| SSO and master password (default) | SSO login, unlock with master password and Secret Key | Users keep a second password |
+| SSO and trusted devices | An existing device approves a new one. An admin can approve access to organization vaults only. | Without a second device, the private vault needs the recovery kit |
+| SSO and key server | A service run by the organization releases the key after login | Not end-to-end encrypted against the organization. Off by default, only for managed accounts without a private vault, clearly labeled |
+
+In the trusted-device mode, each device has its own device password with the same requirements as a master password. Sensitive actions need the recovery key, or a fresh SSO login plus confirmation on a second device.
+
+To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it issues a member certificate. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
+
+SCIM only creates pending memberships. An optional confirmation service, off by default, can issue plain member certificates after checking the SSO binding. It never receives vault keys and runs on a different host than the server. Wrapping vault keys is always done by an admin's client.
+
+## Emergency access
+
+Users can give a trusted contact access to selected vaults after a waiting period. The `vault_key`s are wrapped for the contact's pinned key. The server enforces the waiting period, so a malicious server could shorten it, but it gains no access itself. Rotating a vault key renews the wrap. Removing the contact rotates the affected vault keys.
+
+## Data and sync
+
+Item types are login, passkey, TOTP, note, card, address, identity, bank account and SSH key. The type is encrypted. Card and address fields follow the HTML `autocomplete` tokens.
+
+A signed manifest per vault lists the valid items with their revision and ciphertext hash. Manifests form a hash chain. Clients accept a new manifest only if it descends from the last one they verified. The rules are in [`spec/state-model.md`](../spec/state-model.md).
+
+- Merges are done by the client, per field. The later change wins, based on a hybrid logical clock. Losing values are kept in the item's history.
+- If one side deletes an item and the other edits it, the edit wins and the user is told.
+- Deleted items stay listed as deleted for 30 days.
+- Passkeys are only created or deleted, never merged. Their signature counter is always 0.
+- Attachments are encrypted in blocks with their own key, which is stored inside the encrypted item.
+- The server keeps the last 20 revisions of an item by default.
+
+## Platforms
+
+| Platform | Integration | Notes |
+| --- | --- | --- |
+| iOS, iPadOS | `ASCredentialProviderExtension` | Passwords, passkeys from iOS 17, codes from iOS 18. The extension has little memory, so it unlocks with the hardware key and never runs Argon2id. |
+| macOS | Same extension, plus a Safari web extension | |
+| Android | Credential Manager from Android 14, Autofill Framework | No accessibility service. |
+| Windows 11 | Passkey provider API | Passwords through the browser extension. |
+| Linux | None | Browser extension. |
+| Browsers | WebExtension, Manifest V3 | |
+
+Without biometrics on iOS, the user unlocks in the main app. The extension can then work for at most five minutes with a short-lived wrap whose key is in the shared keychain.
+
+### Autofill rules
+
+- The default is the exact host. "Whole domain" follows the Public Suffix List. Regular expressions are an explicit exception per item and are never imported automatically.
+- Logins are never filled into cross-origin iframes. Cards may be, after the user picked one and saw the target origin.
+- Cards and identity data are never filled without a selection.
+- Before filling, the content script checks that the field is visible, not transparent and not covered.
+
+### Browser extension keys
+
+Browsers have no keychain, so the Secret Key is never stored there in plaintext.
+
+- Connected mode uses native messaging to the desktop app. The extension holds no account keys. The app checks the host rule again and releases a single item after confirmation.
+- Standalone mode requires a passkey or security key with the WebAuthn PRF extension. Its output protects the Secret Key and the local wrap. The master password is still required. Without PRF there is no standalone mode.
+
+In standalone mode, unlocked keys sit in `storage.session`, encrypted with a non-extractable WebCrypto key that is recreated on every browser start.
+
+## Server compatibility
+
+Store apps update themselves, but self-hosted servers often lag behind by months.
+
+- `GET /api/info` returns the server version, the minimum client version and a list of capabilities. Clients enable features by capability. Security parameters never come from this response.
+- Each API version is supported for at least 12 months after it is superseded.
+- CI tests new clients against older server releases.
+
+## Backup and restore
+
+The server creates daily backups, encrypted to a public key whose private half only the admin has. A backup includes the OPAQUE server state (`oprf_seed` and the server's private key). Without it no existing password or recovery login works.
+
+Backups are tested in three ways:
+
+1. Before encryption, the server restores each snapshot into a temporary database and checks it.
+2. Once a week it reads the latest backup back from its destination and compares the hash.
+3. The admin runs `backup verify` with the private key on their own machine. The admin interface sends a reminder every 90 days.
+
+After a restore the server is older than its clients. Clients cannot tell this apart from a rollback attack, so they never accept the older state. They upload their newer signed state. Password and recovery logins stay blocked for an account until one of its devices has reconciled it or the admin has released it.
+
+Users can export everything in CXF format inside a container encrypted with a separate export password. Plain CSV export shows a warning first.
+
+## Further reading
+
+- [RFC 9807, OPAQUE](https://www.rfc-editor.org/rfc/rfc9807.html)
+- [RFC 9180, HPKE](https://www.rfc-editor.org/rfc/rfc9180.html)
+- [Zero Knowledge (About) Encryption](https://zkae.io/), attacks on password managers with a malicious server
+- [DOM-based extension clickjacking](https://marektoth.com/blog/dom-based-extension-clickjacking/)
