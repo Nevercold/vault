@@ -41,7 +41,7 @@ The server stores blobs, manages accounts, sessions and shares, and distributes 
 
 Releases include Docker images for amd64 and arm64. They run as an unprivileged user, need no writable root filesystem, and are signed. Tags follow the server version.
 
-A push relay operated by the project forwards notifications to APNs, because the push credentials belong to the store apps. It is off by default and self-hosters can turn it on. A notification only says that something in the app needs attention, for example a request for emergency access. The relay stores nothing. Servers get an encrypted address for each device, so they do not learn the real one, and the relay does not learn whose device it is.
+A push relay operated by the project forwards notifications to APNs, because the push credentials belong to the store apps. It is off by default and self-hosters can turn it on. The address of the relay is built into the app, so a server cannot name another one that would learn the real address of a device. A notification only says that something in the app needs attention, for example a request for emergency access. The relay stores nothing. Servers get an encrypted address for each device, so they do not learn the real one, and the relay does not learn whose device it is.
 
 ## Cryptography
 
@@ -121,7 +121,7 @@ With an existing device:
 
 1. The existing device asks for biometrics or the password of the computer. It then shows a code of 80 bits, which the user enters on the new device or scans as a QR code.
 2. Both devices derive a key from the code with Argon2id and use it to authenticate all messages that they exchange through the server. The new device sends a public key.
-3. Both devices display a check number that depends on all messages. The user confirms it on the existing device. This catches someone else using the code first.
+3. Both devices display a check number that depends on all messages. The user confirms it on the existing device first. This catches someone else using the code. The new device then shows the server and the email address and asks as well, so that nobody ends up in the account of someone else.
 4. The existing device sends the Secret Key, its identity fingerprint, and the hashes of the latest account and vault states, encrypted for the new device.
 5. The user enters the master password on the new device, which then signs in like with the emergency kit. It only accepts states that are equal to or descend from the ones it received.
 
@@ -129,7 +129,7 @@ The `account_key` is not part of the exchange, so a stolen code never opens the 
 
 ### Unlocking
 
-- With the master password: `local_kek = HKDF(Argon2id(pw_input, local_salt))`. Salt and wrap never leave the device. The Secret Key is in the system keychain, restricted to this device while unlocked.
+- With the master password: `local_kek = HKDF(Argon2id(pw_input, local_salt))`. Salt, wrap and Secret Key are in a file of the app, which is not part of device backups and cannot be read while an iPhone or iPad is locked. Someone who gets hold of this file can guess the password offline, limited only by Argon2id.
 - With biometrics: through the hardware key. Enrolling a new finger or face invalidates it.
 - The master password is required after a reboot and after a configurable period of 1 to 30 days, 14 by default.
 - Keys are wiped from memory when the app locks.
@@ -193,7 +193,7 @@ An identity provider proves who someone is. It cannot supply the `account_key`. 
 
 In the trusted-device mode, the password of the account is random and only the devices know it. Each device has a password of its own, with the same requirements as a master password, that opens the local copy and confirms sensitive actions. It is useless on any other device. Every user can choose this, also without an organization, and the server does not notice. Someone who has lost all devices and the recovery kit starts over with a new account. An admin can then add it to the organization again and share its vaults. The private vault is lost.
 
-The key server is a program of its own and should run on another host than the server. Whoever controls it, or the identity provider, can open the accounts it has keys for. The app says so before it creates such an account, and in the settings afterwards. Existing accounts never hand over their keys. Choosing a master password ends the access of the organization.
+The key server is a program of its own and should run on another host than the server. Whoever controls it, or the identity provider, can open the accounts it has keys for. The app says so before it creates such an account, and in the settings afterwards. The answer of the identity provider comes back through an address that other apps on the device could claim as well. Until it is a website that only this app may open, such an app can get the keys if the user completes a login that it has started. Existing accounts never hand over their keys. Choosing a master password replaces all keys except for the identity key, so the organization can no longer log in or decrypt anything that is stored from then on. If it may have opened the account before, the user should also replace the identity.
 
 To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it signs a state with the new member. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
 
@@ -228,10 +228,11 @@ A signed manifest per vault commits to the list of valid items with their revisi
 | Linux | None | Browser extension. |
 | Browsers | WebExtension, Manifest V3 | |
 
-Without biometrics on iOS, the user unlocks in the main app. The extension can then work for at most five minutes with a short-lived wrap whose key is in the shared keychain.
+The extension needs biometrics. A wrap for those who have none, whose key expires after five minutes, is planned.
 
 ### Autofill rules
 
+- The system decides which suggestions it shows above the keyboard. The app registers the address of each login for that, but it does not learn which page the suggestion is for. The rules below hold for the list that the extension shows.
 - The default is the exact host. "Whole domain" follows the Public Suffix List. Regular expressions are an explicit exception per item and are never imported automatically.
 - Logins are never filled into cross-origin iframes. Cards may be, after the user picked one and saw the target origin.
 - Cards and identity data are never filled without a selection.

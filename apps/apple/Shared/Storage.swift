@@ -17,6 +17,23 @@ enum Storage {
         return (shared ?? .applicationSupportDirectory).appending(path: "Vault").path(percentEncoded: false)
     }()
 
+    /// The Secret Key is in these files, so they stay out of backups of the
+    /// device and can't be read while it is locked.
+    static func prepare() {
+        var url = URL(filePath: directory, directoryHint: .isDirectory)
+        let files = FileManager.default
+        try? files.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #if os(iOS)
+            // New files take over the protection of their directory.
+            for path in [directory, directory + "/blobs", directory + "/pending", directory + "/account.json"] {
+                try? files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: path)
+            }
+        #endif
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
     static var defaults: UserDefaults {
         group.flatMap { UserDefaults(suiteName: $0) } ?? .standard
     }

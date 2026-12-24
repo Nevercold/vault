@@ -25,6 +25,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>VaultPushRelay</key>
+	<string>$(VAULT_PUSH_RELAY)</string>
 	<key>VaultGroup</key>
 	<string>$(VAULT_GROUP)</string>
 </dict>

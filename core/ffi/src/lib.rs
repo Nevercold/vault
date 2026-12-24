@@ -194,7 +194,7 @@ pub struct SyncReport {
     pub problems: Vec<VaultProblem>,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct Account {
     pub server: String,
     pub email: String,
@@ -231,7 +231,7 @@ impl From<PasswordKind> for vault_client::PasswordKind {
 
 /// The keys a user has to keep. The app lets the user save them before it
 /// passes them on.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct EmergencyKit {
     pub secret_key: String,
     pub recovery_key: String,
@@ -979,13 +979,7 @@ impl Session {
     /// [`Vault::may_export`] false are left out.
     pub fn export_items(&self, password: Option<String>) -> Result<Vec<u8>> {
         let client = self.client();
-        let mut items = Vec::new();
-        for vault in client.vaults() {
-            if !client.may_export(&vault.id) {
-                continue;
-            }
-            items.extend(client.items(&vault.id)?.map(|(_, item)| item));
-        }
+        let (items, _) = client.exportable_items()?;
         let items = items.into_iter();
         Ok(match password {
             Some(password) => vault_exchange::export_encrypted(items, &password)?,
@@ -1087,21 +1081,23 @@ impl Session {
 
     // Account
 
-    /// Whether the server sends notifications.
-    pub fn offers_notifications(&self) -> Result<bool> {
-        Ok(vault_client::server_info(&self.server)?
-            .push_relay
-            .is_some())
+    /// Whether the server sends notifications through `relay`. The app has to
+    /// know this address itself.
+    pub fn offers_notifications(&self, relay: &str) -> Result<bool> {
+        let theirs = vault_client::server_info(&self.server)?.push_relay;
+        let relay = relay.trim_end_matches('/');
+        Ok(theirs.is_some_and(|theirs| theirs.trim_end_matches('/') == relay))
     }
 
     /// Lets the server send notifications when the user has to react to
     /// something. `token` is from Apple. Fails with [`VaultError::NotFound`] if
-    /// the server does not send any.
-    pub fn enable_notifications(&self, token: Vec<u8>, sandbox: bool) -> Result<()> {
-        let relay = vault_client::server_info(&self.server)?.push_relay;
-        let relay = relay.ok_or(VaultError::NotFound)?;
+    /// the server does not use this relay.
+    pub fn enable_notifications(&self, relay: &str, token: Vec<u8>, sandbox: bool) -> Result<()> {
+        if !self.offers_notifications(relay)? {
+            return Err(VaultError::NotFound);
+        }
         let token = token.iter().map(|byte| format!("{byte:02x}")).collect();
-        let handle = vault_client::push_handle(&relay, token, sandbox)?;
+        let handle = vault_client::push_handle(relay, token, sandbox)?;
         self.update(|client| client.set_push(Some(handle)))
     }
 

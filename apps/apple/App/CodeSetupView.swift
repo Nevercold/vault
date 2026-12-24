@@ -34,6 +34,7 @@ struct CodeSetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var loginToReplace: VaultItem?
     @FocusState private var isSearching: Bool
 
     private var logins: [VaultItem] {
@@ -48,6 +49,14 @@ struct CodeSetupView: View {
         let others = logins.filter { !setup.fits($0) }
         NavigationStack {
             VStack(spacing: 0) {
+                VStack(spacing: 2) {
+                    Text(setup.issuer.isEmpty ? setup.account : setup.issuer).font(.headline)
+                    if !setup.issuer.isEmpty, !setup.account.isEmpty {
+                        Text(setup.account).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                .padding([.horizontal, .top])
                 TextField("Search", text: $search, prompt: Text("Search All Logins"))
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
@@ -78,6 +87,17 @@ struct CodeSetupView: View {
             }
         }
         .sheetSize(width: 440, height: 460)
+        .alert(
+            "Replace the one-time code of “\(loginToReplace?.title ?? "")”?",
+            isPresented: Binding { loginToReplace != nil } set: { if !$0 { loginToReplace = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Replace") {
+                if let login = loginToReplace { edit(ItemDraft(login)) }
+            }
+        } message: {
+            Text("This login already has a one-time code. Without it you may not be able to log in there anymore.")
+        }
         #if os(macOS)
             .onAppear { isSearching = true }
         #endif
@@ -85,7 +105,9 @@ struct CodeSetupView: View {
 
     private func rows(_ logins: [VaultItem]) -> some View {
         ForEach(logins, id: \.id) { login in
-            Button { edit(ItemDraft(login)) } label: {
+            Button {
+                if login.text("totp") == nil { edit(ItemDraft(login)) } else { loginToReplace = login }
+            } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(login.title)
                     Text(login.subtitle)

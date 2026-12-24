@@ -107,10 +107,18 @@ final class AppModel {
     let directory = Storage.directory
 
     init() {
+        Storage.prepare()
         let exists = (try? accountExists(directory: directory)) ?? false
         phase = exists ? .locked : .welcome
         autoLock = AutoLock { [weak self] in self?.lock() }
         PasskeyNotification.observe { [weak self] in self?.sync() }
+        #if os(macOS)
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { Clipboard.clear() }
+            }
+        #endif
         #if os(iOS)
             Self.removePreviews()
             NotificationCenter.default.addObserver(
@@ -197,6 +205,7 @@ final class AppModel {
         guard isUnlocked else { return }
         #if os(macOS)
             wasLocked = true
+            Clipboard.clear()
         #else
             wasLocked = byUser
         #endif

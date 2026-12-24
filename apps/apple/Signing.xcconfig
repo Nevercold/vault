@@ -4,9 +4,14 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 ENTITLEMENTS_SUFFIX =
 
+// Host of the relay for notifications, without https. The app only gives the
+// address of the device to this one. There are no notifications without it.
+VAULT_PUSH_RELAY =
+
 // To sign with your own account, create Local.xcconfig with these lines:
 //   CODE_SIGN_STYLE = Automatic
 //   CODE_SIGN_IDENTITY = Apple Development
 //   DEVELOPMENT_TEAM = <your team ID>
 //   ENTITLEMENTS_SUFFIX = -Team
+//   VAULT_PUSH_RELAY = <host of your relay>
 #include? "Local.xcconfig"

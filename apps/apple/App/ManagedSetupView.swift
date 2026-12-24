@@ -8,7 +8,7 @@ struct ManagedSetupView: View {
     @Environment(\.webAuthenticationSession) private var browser
     @State private var link = ""
     @State private var setup: ManagedSetup?
-    @State private var organization = ""
+    @State private var isLoggedIn = false
     @State private var isNew = false
     @State private var email = ""
     @State private var password = ""
@@ -20,12 +20,15 @@ struct ManagedSetupView: View {
 
     private var isComplete: Bool {
         guard setup != nil else { return !link.isEmpty }
+        guard isLoggedIn else { return true }
         return email.contains("@") && isStrongPassword(password: password, email: email) && password == repeated
     }
 
     var body: some View {
         Form {
-            if setup == nil {
+            if let setup {
+                if isLoggedIn { account(setup) } else { addresses(setup) }
+            } else {
                 Section {
                     TextField("Invitation Link", text: $link, prompt: Text(verbatim: "vault-invite:…"))
                         .literalInput(.key)
@@ -33,39 +36,6 @@ struct ManagedSetupView: View {
                 } footer: {
                     Text("You get the link from your organization. The same one works on your other devices.")
                         .foregroundStyle(.secondary)
-                }
-            } else {
-                Section {
-                    LabeledContent("Organization", value: organization)
-                    if isNew {
-                        TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
-                            .textContentType(.emailAddress)
-                            .literalInput(.email)
-                            .fieldLabel("Email")
-                    } else {
-                        LabeledContent("Email", value: email)
-                    }
-                } footer: {
-                    Text(
-                        "This account belongs to your organization, which can open it and everything in it. Use another account for private passwords."
-                    )
-                    .foregroundStyle(.secondary)
-                }
-                Section {
-                    SecureField("New Password for This Mac", text: $password)
-                        .withoutAutoFill()
-                    SecureField("Repeat Password", text: $repeated)
-                        .withoutAutoFill()
-                } footer: {
-                    Text("Use at least 12 characters that are hard to guess, for example several random words.")
-                        .foregroundStyle(.secondary)
-                }
-                if isNew {
-                    Section {
-                        TextField("Invitation Code", text: $invite, prompt: Text("If the server requires one"))
-                            .literalInput(.key)
-                            .fieldLabel("Invitation Code")
-                    }
                 }
             }
             if let message { ErrorLabel(message) }
@@ -82,8 +52,60 @@ struct ManagedSetupView: View {
         .navigationTitle("Organization")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                SubmitButton(setup == nil ? "Log In" : "Continue", isWorking: isWorking, action: submit)
+                SubmitButton(
+                    setup != nil && !isLoggedIn ? "Log In" : "Continue", isWorking: isWorking, action: submit
+                )
                     .disabled(!isComplete || isWorking)
+            }
+        }
+    }
+
+    /// Whoever has written the link has chosen the name and these addresses.
+    @ViewBuilder
+    private func addresses(_ setup: ManagedSetup) -> some View {
+        Section {
+            LabeledContent("Organization", value: setup.organization())
+            LabeledContent("Server", value: setup.server())
+            LabeledContent("Identity Provider", value: setup.issuer())
+            LabeledContent("Key Server", value: setup.keyServer())
+        } footer: {
+            Text("Only continue if these addresses belong to your organization. Whoever runs the key server can open your account.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func account(_ setup: ManagedSetup) -> some View {
+        Section {
+            LabeledContent("Organization", value: setup.organization())
+            if isNew {
+                TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))
+                    .textContentType(.emailAddress)
+                    .literalInput(.email)
+                    .fieldLabel("Email")
+            } else {
+                LabeledContent("Email", value: email)
+            }
+        } footer: {
+            Text(
+                "This account belongs to your organization, which can open it and everything in it. Use another account for private passwords."
+            )
+            .foregroundStyle(.secondary)
+        }
+        Section {
+            SecureField("New Password for This Mac", text: $password)
+                .withoutAutoFill()
+            SecureField("Repeat Password", text: $repeated)
+                .withoutAutoFill()
+        } footer: {
+            Text("Use at least 12 characters that are hard to guess, for example several random words.")
+                .foregroundStyle(.secondary)
+        }
+        if isNew {
+            Section {
+                TextField("Invitation Code", text: $invite, prompt: Text("If the server requires one"))
+                    .literalInput(.key)
+                    .fieldLabel("Invitation Code")
             }
         }
     }
@@ -94,9 +116,10 @@ struct ManagedSetupView: View {
         Task {
             do {
                 if let setup {
-                    try await open(setup)
+                    if isLoggedIn { try await open(setup) } else { try await logIn(setup) }
                 } else {
-                    try await logIn()
+                    let link = link
+                    setup = try await inBackground { try ManagedSetup(link: link) }
                 }
             } catch {
                 message = error.userMessage
@@ -105,15 +128,12 @@ struct ManagedSetupView: View {
         }
     }
 
-    private func logIn() async throws {
-        let link = link
-        let setup = try await inBackground { try ManagedSetup(link: link) }
+    private func logIn(_ setup: ManagedSetup) async throws {
         guard let callback = try await browser.logIn(at: setup.url()) else { return }
         try await inBackground { try setup.finish(callback: callback) }
-        organization = setup.organization()
         isNew = !setup.hasAccount()
         email = setup.email() ?? ""
-        self.setup = setup
+        isLoggedIn = true
     }
 
     private func open(_ setup: ManagedSetup) async throws {

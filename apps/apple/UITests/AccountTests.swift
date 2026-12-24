@@ -33,7 +33,7 @@ final class AccountTests: XCTestCase {
         show("welcome")
         tap(app.buttons["Set Up with Your Organization"])
         type("vault-invite:x", into: app.textFields["Invitation Link"])
-        tap(app.buttons["Log In"])
+        tap(app.buttons["Continue"])
         XCTAssert(app.images["exclamationmark.triangle"].firstMatch.waitForExistence(timeout: 10))
         show("managed-setup")
         app.navigationBars.buttons.firstMatch.tap()

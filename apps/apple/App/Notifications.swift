@@ -11,6 +11,17 @@
             case notRegistered
         }
 
+        /// Relay of the publisher of this app. The server can't choose another
+        /// one, because it would learn the address of the device.
+        nonisolated static let relay: String? = {
+            let host = Bundle.main.object(forInfoDictionaryKey: "VaultPushRelay") as? String
+            guard let host, !host.isEmpty else { return nil }
+            #if DEBUG
+                if host.hasPrefix("127.0.0.1:") { return "http://\(host)" }
+            #endif
+            return "https://\(host)"
+        }()
+
         private static let key = "notifications"
         private static var waiting: [CheckedContinuation<Data, any Error>] = []
 
@@ -22,7 +33,7 @@
                 throw Failure.notAllowed
             }
             let token = try await register()
-            try await model.perform { try $0.enableNotifications(token: token, sandbox: isSandbox) }
+            try await enable(token, in: model)
             UserDefaults.standard.set(true, forKey: key)
         }
 
@@ -37,7 +48,14 @@
             guard isEnabled else { return }
             Task {
                 guard let token = try? await register() else { return }
-                try? await model.perform { try $0.enableNotifications(token: token, sandbox: isSandbox) }
+                try? await enable(token, in: model)
+            }
+        }
+
+        private static func enable(_ token: Data, in model: AppModel) async throws {
+            guard let relay else { throw Failure.notRegistered }
+            try await model.perform {
+                try $0.enableNotifications(relay: relay, token: token, sandbox: isSandbox)
             }
         }
 

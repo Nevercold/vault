@@ -31,6 +31,21 @@ impl ManagedSetup {
         self.setup().organization().to_owned()
     }
 
+    /// Address of the server for the account. Like the following ones, the user
+    /// should see it before the login.
+    pub fn server(&self) -> String {
+        self.setup().server().to_owned()
+    }
+
+    /// Address of the identity provider.
+    pub fn issuer(&self) -> String {
+        self.setup().issuer().to_owned()
+    }
+
+    pub fn key_server(&self) -> String {
+        self.setup().key_server().to_owned()
+    }
+
     /// The app opens this address in a browser.
     pub fn url(&self) -> String {
         self.setup().url().to_owned()

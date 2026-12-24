@@ -135,7 +135,8 @@ struct AddDeviceView: View {
 struct DeviceSetupView: View {
     private enum Step {
         case code
-        case compare(DeviceRequest)
+        /// The email address is there once the other device has confirmed.
+        case compare(DeviceRequest, email: String?)
         case password(DeviceRequest, email: String, isNew: Bool)
     }
 
@@ -156,7 +157,7 @@ struct DeviceSetupView: View {
     private var isComplete: Bool {
         switch step {
         case .code: URL(string: serverAddress(server))?.host() != nil && code.filter { $0.isLetter || $0.isNumber }.count == 16
-        case .compare: false
+        case .compare(_, let email): email != nil
         case .password(_, let email, let isNew):
             isNew
                 ? isStrongPassword(password: password, email: email) && password == repeated
@@ -185,12 +186,21 @@ struct DeviceSetupView: View {
                     Text("On a device that is signed in, open Settings, choose Devices and then Add Device.")
                         .foregroundStyle(.secondary)
                 }
-            case .compare(let request):
+            case .compare(let request, let email):
                 Section {
                     CheckNumber(number: request.number())
+                    if let email {
+                        LabeledContent("Email", value: email)
+                        LabeledContent("Server", value: serverAddress(server))
+                    }
                 } footer: {
-                    Text("Compare this number with the one on your other device and confirm it there.")
-                        .foregroundStyle(.secondary)
+                    if email == nil {
+                        Text("Compare this number with the one on your other device and confirm it there.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Only continue if your other device shows the same number and this is your account. Otherwise you would save your passwords in the account of someone else.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             case .password(_, let email, let isNew):
                 Section {
@@ -218,7 +228,7 @@ struct DeviceSetupView: View {
         .navigationTitle("Set Up This Mac")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                SubmitButton("Continue", isWorking: isWorking, action: submit)
+                SubmitButton(submitTitle, isWorking: isWorking, action: submit)
                     .disabled(!isComplete || isWorking)
             }
         }
@@ -227,24 +237,28 @@ struct DeviceSetupView: View {
             .sheet(isPresented: $showsCamera) {
                 CameraScanner(title: "Scan QR Code") { text in
                     guard let scanned = PairingCode(text) else { return false }
+                    // The user sees the server before the app connects to it.
                     (server, code) = (scanned.server, scanned.code)
-                    submit()
                     return true
                 }
             }
         #endif
     }
 
+    private var submitTitle: LocalizedStringKey {
+        if case .compare = step { "Numbers Match" } else { "Continue" }
+    }
+
     private func submit() {
         guard isComplete, !isWorking else { return }
         message = nil
         isWorking = true
-        let step = step
         waiting = Task {
             do {
                 switch step {
                 case .code: try await connect()
-                case .compare: break
+                case .compare(let request, let email):
+                    step = .password(request, email: email ?? "", isNew: request.needsNewPassword())
                 case .password(let request, _, _): try await signIn(request)
                 }
             } catch VaultError.NotFound {
@@ -266,10 +280,10 @@ struct DeviceSetupView: View {
     private func connect() async throws {
         let (server, code) = (serverAddress(server), code)
         let request = try await inBackground { try DeviceRequest(server: server, code: code) }
-        step = .compare(request)
+        step = .compare(request, email: nil)
         while !Task.isCancelled {
             if let email = try await inBackground({ try request.wait() }) {
-                step = .password(request, email: email, isNew: request.needsNewPassword())
+                step = .compare(request, email: email)
                 return
             }
         }

@@ -1,5 +1,4 @@
 import AuthenticationServices
-import AuthenticationServices
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
@@ -154,8 +153,8 @@ private struct SecuritySettings: View {
         }
         #if os(iOS)
             .task(id: model.isUnlocked) {
-                guard let session = model.session, !offersNotifications else { return }
-                offersNotifications = await (try? inBackground { try session.offersNotifications() }) ?? false
+                guard let session = model.session, let relay = Notifications.relay, !offersNotifications else { return }
+                offersNotifications = await (try? inBackground { try session.offersNotifications(relay: relay) }) ?? false
             }
         #endif
         // The user may come back from the settings of the system.
@@ -350,6 +349,7 @@ private struct AccountSettings: View {
             }
         } else {
             LockedNotice()
+                .onAppear { isKeyVisible = false }
         }
     }
 }

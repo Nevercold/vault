@@ -6137,6 +6137,66 @@
           }
         }
       }
+    },
+    "Only continue if your other device shows the same number and this is your account. Otherwise you would save your passwords in the account of someone else." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahre nur fort, wenn dein anderes Gerät dieselbe Zahl zeigt und das dein Account ist. Sonst würdest du deine Passwörter im Account einer anderen Person speichern."
+          }
+        }
+      }
+    },
+    "Identity Provider" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identitätsanbieter"
+          }
+        }
+      }
+    },
+    "Only continue if these addresses belong to your organization. Whoever runs the key server can open your account." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahre nur fort, wenn diese Adressen zu deiner Organisation gehören. Wer den Schlüsselserver betreibt, kann deinen Account öffnen."
+          }
+        }
+      }
+    },
+    "Replace" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ersetzen"
+          }
+        }
+      }
+    },
+    "Replace the one-time code of “%@”?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einmalcode von „%@“ ersetzen?"
+          }
+        }
+      }
+    },
+    "This login already has a one-time code. Without it you may not be able to log in there anymore." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Login hat schon einen Einmalcode. Ohne ihn kannst du dich dort vielleicht nicht mehr anmelden."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

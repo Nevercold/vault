@@ -1,6 +1,6 @@
 # Push relay
 
-Only the publisher of an app can send notifications to it. Servers of other people therefore send them to this relay, which forwards them to Apple. If you publish the app under your own account, run your own.
+Only the publisher of an app can send notifications to it. Servers of other people therefore send them to this relay, which forwards them to Apple. If you publish the app under your own account, run your own. Its address is built into the app, see `apps/apple/Signing.xcconfig`.
 
 ```
 vault-relay new-key
