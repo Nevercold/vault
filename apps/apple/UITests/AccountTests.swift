@@ -51,6 +51,7 @@ final class AccountTests: XCTestCase {
         app.swipeUp()
         toggle.switches.firstMatch.tap()
         tap(app.buttons["Continue"].firstMatch)
+        show("creating")
         XCTAssert(app.navigationBars["All Items"].waitForExistence(timeout: 30))
         show("empty")
     }
@@ -76,6 +77,7 @@ final class AccountTests: XCTestCase {
         XCTAssert(app.staticTexts["The password or key is incorrect."].waitForExistence(timeout: 20))
         show("wrong-password")
         type(password + "\n", into: field)
+        show("unlocking")
         XCTAssert(app.navigationBars["All Items"].waitForExistence(timeout: 20))
     }
 

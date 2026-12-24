@@ -81,11 +81,8 @@ struct ManagedSetupView: View {
         // The text of the button that leads here is too long.
         .navigationTitle("Organization")
         .toolbar {
-            if isWorking {
-                ToolbarItem { ProgressView().controlSize(.small) }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button(setup == nil ? "Log In" : "Continue", action: submit)
+                SubmitButton(setup == nil ? "Log In" : "Continue", isWorking: isWorking, action: submit)
                     .disabled(!isComplete || isWorking)
             }
         }

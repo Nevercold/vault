@@ -14,6 +14,29 @@ enum LiteralInput {
     case text
 }
 
+/// A button of a toolbar that shows the progress in place of its title. Next to
+/// the button, toolbars leave too little room for it.
+struct SubmitButton: View {
+    private let title: LocalizedStringKey
+    private let isWorking: Bool
+    private let action: () -> Void
+
+    init(_ title: LocalizedStringKey, isWorking: Bool, action: @escaping () -> Void) {
+        (self.title, self.isWorking, self.action) = (title, isWorking, action)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .opacity(isWorking ? 0 : 1)
+                .overlay {
+                    if isWorking { ProgressView().controlSize(.small).fixedSize() }
+                }
+        }
+        .accessibilityLabel(Text(title))
+    }
+}
+
 extension View {
     /// Sheets have a fixed size on the Mac and fill the width everywhere else.
     func sheetSize(width: CGFloat, height: CGFloat? = nil) -> some View {

@@ -45,7 +45,7 @@ struct UnlockView: View {
             // Reserves the space, so that nothing moves.
             ZStack {
                 ProgressView()
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .opacity(isWorking ? 1 : 0)
                 if let message { ErrorLabel(message) }
             }

@@ -221,11 +221,8 @@ struct AccountForm: View {
         .disabled(isWorking)
         .navigationTitle(title)
         .toolbar {
-            if isWorking {
-                ToolbarItem { ProgressView().controlSize(.small) }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button(step == .signIn ? "Sign In" : "Continue", action: submit)
+                SubmitButton(step == .signIn ? "Sign In" : "Continue", isWorking: isWorking, action: submit)
                     .disabled(!isComplete || isWorking)
             }
         }

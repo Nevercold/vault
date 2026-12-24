@@ -217,11 +217,8 @@ struct DeviceSetupView: View {
         .disabled(isWorking)
         .navigationTitle("Set Up This Mac")
         .toolbar {
-            if isWorking {
-                ToolbarItem { ProgressView().controlSize(.small) }
-            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Continue", action: submit)
+                SubmitButton("Continue", isWorking: isWorking, action: submit)
                     .disabled(!isComplete || isWorking)
             }
         }
