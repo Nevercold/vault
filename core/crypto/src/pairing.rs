@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use vault_state::Id;
@@ -77,7 +78,10 @@ impl Channel {
         let length = message.len().checked_sub(TAG).ok_or(Error::Protocol)?;
         let (payload, tag) = message.split_at(length);
         self.transcript.push(Value::Bytes(payload.to_vec()));
-        self.mac()?.verify_slice(tag).map_err(|_| Error::Protocol)?;
+        if self.mac()?.verify_slice(tag).is_err() {
+            self.transcript.pop();
+            return Err(Error::Protocol);
+        }
         Ok(payload.to_vec())
     }
 
@@ -101,19 +105,32 @@ impl Channel {
 }
 
 /// Without it, someone who knows the code could try keys until the check
-/// numbers of both devices are the same.
-fn commitment(nonce: &[u8]) -> Vec<u8> {
+/// numbers of both devices are the same. The opening is a nonce and the key
+/// that signs the package.
+fn commitment(opening: &[u8]) -> Vec<u8> {
     Sha256::new()
         .chain_update(b"vault/v1/pairing/commitment\0")
-        .chain_update(nonce)
+        .chain_update(opening)
         .finalize()
         .to_vec()
+}
+
+/// What the first device signs. `context` are all messages before.
+fn package_message(context: &[u8], sealed: &Sealed) -> Vec<u8> {
+    let signed = Value::Array(vec![
+        Value::Text("vault/v1/pairing/package".into()),
+        Value::Bytes(context.to_vec()),
+        Value::Bytes(sealed.encapsulated.clone()),
+        Value::Bytes(sealed.ciphertext.clone()),
+    ]);
+    signed.encode()
 }
 
 /// The device that is signed in.
 pub struct PairingSender {
     channel: Channel,
-    nonce: [u8; 32],
+    opening: Vec<u8>,
+    key: SigningKey,
     recipient: Option<Vec<u8>>,
 }
 
@@ -121,11 +138,14 @@ impl PairingSender {
     /// Returns the first message.
     pub fn new(code: &PairingCode) -> Result<(Self, Vec<u8>), Error> {
         let mut channel = Channel::new(code)?;
-        let nonce = random()?;
-        let message = channel.send(commitment(&nonce))?;
+        let key = SigningKey::from_bytes(&Zeroizing::new(random()?));
+        let nonce: [u8; 32] = random()?;
+        let opening = [nonce, key.verifying_key().to_bytes()].concat();
+        let message = channel.send(commitment(&opening))?;
         let sender = PairingSender {
             channel,
-            nonce,
+            opening,
+            key,
             recipient: None,
         };
         Ok((sender, message))
@@ -140,7 +160,7 @@ impl PairingSender {
     /// check number the user has to compare.
     pub fn receive_key(&mut self, message: &[u8]) -> Result<(Vec<u8>, String), Error> {
         self.recipient = Some(self.channel.receive(message)?);
-        let message = self.channel.send(self.nonce.to_vec())?;
+        let message = self.channel.send(self.opening.clone())?;
         Ok((message, self.channel.check_number()))
     }
 
@@ -148,10 +168,13 @@ impl PairingSender {
     /// check number.
     pub fn seal(&mut self, package: &[u8]) -> Result<Vec<u8>, Error> {
         let recipient = self.recipient.as_ref().ok_or(Error::Encrypt)?;
-        let sealed = kem::seal(recipient, INFO, package, &self.channel.context())?;
+        let context = self.channel.context();
+        let sealed = kem::seal(recipient, INFO, package, &context)?;
+        let signature = self.key.sign(&package_message(&context, &sealed));
         let sealed = record([
             Value::Bytes(sealed.encapsulated),
             Value::Bytes(sealed.ciphertext),
+            Value::Bytes(signature.to_bytes().to_vec()),
         ]);
         self.channel.send(sealed.encode())
     }
@@ -161,6 +184,7 @@ impl PairingSender {
 pub struct PairingReceiver {
     channel: Channel,
     commitment: Vec<u8>,
+    sender: Option<VerifyingKey>,
     key: DecryptionKey,
 }
 
@@ -169,6 +193,7 @@ impl PairingReceiver {
         Ok(PairingReceiver {
             channel: Channel::new(code)?,
             commitment: Vec::new(),
+            sender: None,
             key: DecryptionKey::generate()?,
         })
     }
@@ -184,22 +209,32 @@ impl PairingReceiver {
     }
 
     /// Returns the check number.
-    pub fn receive_nonce(&mut self, message: &[u8]) -> Result<String, Error> {
-        let nonce = self.channel.receive(message)?;
-        if commitment(&nonce) != self.commitment {
+    pub fn receive_opening(&mut self, message: &[u8]) -> Result<String, Error> {
+        let opening = self.channel.receive(message)?;
+        let (_, key) = opening.split_first_chunk::<32>().ok_or(Error::Protocol)?;
+        if commitment(&opening) != self.commitment {
             return Err(Error::Protocol);
         }
+        let key = key.try_into().map_err(|_| Error::Protocol)?;
+        self.sender = Some(VerifyingKey::from_bytes(key).map_err(|_| Error::Protocol)?);
         Ok(self.channel.check_number())
     }
 
+    /// Everyone who has seen the code can encrypt a package. The signature
+    /// shows that it is from the device with the same check number.
     pub fn open(&mut self, message: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         let context = self.channel.context();
-        let [encapsulated, ciphertext] =
+        let sender = self.sender.as_ref().ok_or(Error::Protocol)?;
+        let [encapsulated, ciphertext, signature] =
             Value::decode(&self.channel.receive(message)?)?.fields()?;
         let sealed = Sealed {
             encapsulated: encapsulated.bytes()?,
             ciphertext: ciphertext.bytes()?,
         };
+        let signature = Signature::from_bytes(&signature.fixed()?);
+        sender
+            .verify_strict(&package_message(&context, &sealed), &signature)
+            .map_err(|_| Error::Protocol)?;
         self.key.open(&sealed, INFO, &context)
     }
 }
@@ -229,7 +264,7 @@ mod tests {
 
         let key = receiver.start(&first).unwrap();
         let (nonce, number) = sender.receive_key(&key).unwrap();
-        assert_eq!(receiver.receive_nonce(&nonce).unwrap(), number);
+        assert_eq!(receiver.receive_opening(&nonce).unwrap(), number);
         assert_eq!(number.len(), 6);
         let package = sender.seal(b"package").unwrap();
         assert_eq!(receiver.open(&package).unwrap().as_slice(), b"package");
@@ -256,6 +291,33 @@ mod tests {
         let key = receiver.start(&first).unwrap();
         attacker.receive(&key).unwrap();
         let nonce = attacker.send(vec![2; 32]).unwrap();
-        assert_eq!(receiver.receive_nonce(&nonce).err(), Some(Error::Protocol));
+        assert_eq!(
+            receiver.receive_opening(&nonce).err(),
+            Some(Error::Protocol)
+        );
+    }
+
+    #[test]
+    fn someone_with_the_code_cannot_replace_the_package() {
+        let code = PairingCode::from_text("0000-0000-0000-0000").unwrap();
+        let (mut sender, first) = PairingSender::new(&code).unwrap();
+        let mut receiver = PairingReceiver::new(&code).unwrap();
+        let key = receiver.start(&first).unwrap();
+        let (opening, _) = sender.receive_key(&key).unwrap();
+        receiver.receive_opening(&opening).unwrap();
+
+        // The attacker has read everything so far.
+        let mut channel = Channel::new(&code).unwrap();
+        for message in [&first, &key, &opening] {
+            channel.receive(message).unwrap();
+        }
+        let mut attacker = PairingSender {
+            recipient: Some(key[..key.len() - TAG].to_vec()),
+            channel,
+            opening: Vec::new(),
+            key: SigningKey::from_bytes(&[1; 32]),
+        };
+        let forged = attacker.seal(b"forged").unwrap();
+        assert_eq!(receiver.open(&forged).err(), Some(Error::Protocol));
     }
 }

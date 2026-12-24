@@ -131,24 +131,28 @@ A device that is signed in can set up a new one. The user carries a code of 80 r
 derived = Argon2id(code, salt = "vault/v1/pairing", level 1, 48 bytes)
 pairing_id = derived[0..16]
 mac_key = derived[16..48]
-commitment = SHA-256("vault/v1/pairing/commitment" || 0x00 || nonce)
+opening = nonce || public_key
+commitment = SHA-256("vault/v1/pairing/commitment" || 0x00 || opening)
 ```
+
+`nonce` is 32 random bytes, and `public_key` belongs to an Ed25519 key that the first device creates for this exchange.
 
 | Step | From | Payload |
 | --- | --- | --- |
-| 0 | first device | `commitment` for a nonce of 32 random bytes |
+| 0 | first device | `commitment` |
 | 1 | new device | An ephemeral X-Wing public key |
-| 2 | first device | `nonce` |
+| 2 | first device | `opening` |
 | 3 | first device | `sealed` |
 
-A message is `payload || HMAC-SHA-256(mac_key, transcript)`. The transcript is the CBOR array of all payloads up to and including this one. A device stops at the first message that does not verify, and the new device also if the nonce does not match the commitment.
+A message is `payload || HMAC-SHA-256(mac_key, transcript)`. The transcript is the CBOR array of all payloads up to and including this one. A device stops at the first message that does not verify, and the new device also if the opening does not match the commitment.
 
-After step 2 both devices show a check number. It consists of the first 8 bytes of `SHA-256("vault/v1/pairing/number" || 0x00 || transcript)` as a big-endian number modulo 1000000. The first device sends step 3 only after the user has confirmed that the numbers are the same. This protects users whose code was seen by someone else: the commitment leaves an attacker one guess in a million.
+After step 2 both devices show a check number. It consists of the first 8 bytes of `SHA-256("vault/v1/pairing/number" || 0x00 || transcript)` as a big-endian number modulo 1000000. The first device sends step 3 only after the user has confirmed there that the numbers are the same, and the new device also asks before it signs in. This protects users whose code was seen by someone else: the commitment leaves an attacker one guess in a million.
 
 ```cddl
 sealed = {
   1: bytes,                           ; HPKE encapsulated key
   2: bytes,                           ; encrypted device-package
+  3: bytes .size 64,                  ; Ed25519 signature with the key from step 2
 }
 
 device-package = {
@@ -162,7 +166,7 @@ device-package = {
 }
 ```
 
-The package is encrypted with HPKE base mode and suite 2 from section 6. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2.
+The package is encrypted with HPKE base mode and suite 2 from section 6. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2. The signature covers the CBOR array `["vault/v1/pairing/package", transcript, field 1, field 2]` with the same transcript as a byte string. Without it, everyone who has seen the code could send a package for an account of their own. The new device MUST verify it before it decrypts anything.
 
 The package does not contain the `account_key`. The new device signs in with the Secret Key from the package and the master password, which the user enters there, or the password in the package. It MUST then check that
 

@@ -190,8 +190,8 @@ impl DeviceRequest {
             Error::Refused(ErrorCode::Conflict) => Error::NotFound,
             other => other,
         })?;
-        let nonce = receive(&*transport, &id, 2)?.ok_or(Error::NotFound)?;
-        let number = receiver.receive_nonce(&nonce)?;
+        let opening = receive(&*transport, &id, 2)?.ok_or(Error::NotFound)?;
+        let number = receiver.receive_opening(&opening)?;
         let request = DeviceRequest {
             transport,
             server: server.to_owned(),
