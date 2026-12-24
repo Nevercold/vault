@@ -1,0 +1,7 @@
+# Requests have a size limit and fixed types before they are parsed.
+extensions:
+  - addsTo:
+      pack: codeql/rust-all
+      extensible: barrierModel
+    data:
+      - ["vault_protocol::request::check_size", "ReturnValue.Field[core::result::Result::Ok(0)]", "unsafe-deserialization", "manual"]

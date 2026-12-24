@@ -188,15 +188,15 @@ fn append_states(
     Ok(state)
 }
 
-fn records_match(state: &AccountState, password_record: &[u8], recovery_record: &[u8]) -> bool {
-    state.opaque_record == Some(sha256(password_record))
+fn records_match(state: &AccountState, opaque_record: &[u8], recovery_record: &[u8]) -> bool {
+    state.opaque_record == Some(sha256(opaque_record))
         && state.recovery_record == sha256(recovery_record)
 }
 
 /// Checks the formats and returns the fingerprint of the identity key.
 fn check_credentials(user_id: &Id, new: &api::Credentials) -> Result<Hash, Error> {
     Level::from_number(new.level)?;
-    Opaque::check_record(&new.password_record.0)?;
+    Opaque::check_record(&new.opaque_record.0)?;
     Opaque::check_record(&new.recovery_record.0)?;
     let bundle = Signed::decode(&new.key_bundle.0)?;
     let (_, fingerprint) = bundle.verify(Kind::KeyBundle)?;
@@ -286,7 +286,7 @@ impl App {
                 email,
                 fingerprint,
                 new.level as i64,
-                new.password_record.0,
+                new.opaque_record.0,
                 new.password_wrap.0,
                 new.recovery_record.0,
                 new.recovery_wrap.0,
@@ -297,7 +297,7 @@ impl App {
         let state = replace_states(tx, &user_id, &fingerprint, &request.states)?;
         ensure(
             state.opaque_level == new.level
-                && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+                && records_match(&state, &new.opaque_record.0, &new.recovery_record.0),
             ErrorCode::Invalid,
         )?;
         for vault in request.vaults {
@@ -451,8 +451,8 @@ impl App {
             state.devices.iter().any(|d| d.id == device_id),
             ErrorCode::Unauthorized,
         )?;
-        let (password_record, recovery_record) = records(tx, &user_id)?;
-        let current = records_match(&state, &password_record, &recovery_record);
+        let (opaque_record, recovery_record) = records(tx, &user_id)?;
+        let current = records_match(&state, &opaque_record, &recovery_record);
         if current {
             tx.execute(
                 "UPDATE users SET status = 'active' WHERE id = ?1",
@@ -501,7 +501,7 @@ pub(crate) fn get(tx: &Transaction, session: &Session) -> Result<api::Account, E
                 email: row.get(0)?,
                 credentials: api::Credentials {
                     level: row.get::<_, i64>(1)? as u64,
-                    password_record: api::Bytes(row.get(2)?),
+                    opaque_record: api::Bytes(row.get(2)?),
                     password_wrap: api::Bytes(row.get(3)?),
                     recovery_record: api::Bytes(row.get(4)?),
                     recovery_wrap: api::Bytes(row.get(5)?),
@@ -519,10 +519,10 @@ pub(crate) fn append(
     session: &Session,
     request: api::AppendStates,
 ) -> Result<api::Empty, Error> {
-    let (password_record, recovery_record) = records(tx, &session.user_id)?;
+    let (opaque_record, recovery_record) = records(tx, &session.user_id)?;
     let state = append_states(tx, session, &request.states)?;
     ensure(
-        records_match(&state, &password_record, &recovery_record),
+        records_match(&state, &opaque_record, &recovery_record),
         ErrorCode::Invalid,
     )?;
     Ok(api::Empty {})
@@ -554,7 +554,7 @@ pub(crate) fn replace_credentials(
     ensure(
         state.identity == fingerprint
             && state.opaque_level == new.level
-            && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+            && records_match(&state, &new.opaque_record.0, &new.recovery_record.0),
         ErrorCode::Invalid,
     )?;
     let old_wrap: Vec<u8> = tx.query_row(
@@ -588,7 +588,7 @@ fn store_credentials(
         params![
             user_id,
             new.level as i64,
-            new.password_record.0,
+            new.opaque_record.0,
             new.password_wrap.0,
             new.recovery_record.0,
             new.recovery_wrap.0,
@@ -635,7 +635,7 @@ pub(crate) fn replace_identity(
     let state = replace_states(tx, &user_id, &new_fingerprint, &request.states)?;
     ensure(
         state.opaque_level == new.level
-            && records_match(&state, &new.password_record.0, &new.recovery_record.0),
+            && records_match(&state, &new.opaque_record.0, &new.recovery_record.0),
         ErrorCode::Invalid,
     )?;
     store_credentials(tx, &user_id, &new_fingerprint, &new)?;

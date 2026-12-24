@@ -1,7 +1,7 @@
 mod prompt;
 
 use std::collections::BTreeSet;
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,6 +19,21 @@ use zeroize::Zeroizing;
 /// Pause after an error while the program keeps running.
 const RETRY: Duration = Duration::from_secs(30);
 const MIN_FILE_PASSWORD: usize = 12;
+
+/// Like `println!`, but fails instead of panicking when nobody reads the output
+/// anymore.
+macro_rules! out {
+    ($($argument:tt)*) => {
+        writeln!(std::io::stdout(), $($argument)*)?
+    };
+}
+
+/// For messages that nobody has to read.
+macro_rules! note {
+    ($($argument:tt)*) => {{
+        let _ = writeln!(std::io::stderr(), $($argument)*);
+    }};
+}
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
@@ -221,7 +236,11 @@ fn main() -> ExitCode {
     match run(Arguments::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {}", printable(&error.to_string()));
+            let output = error.downcast_ref::<std::io::Error>();
+            if output.is_some_and(|e| e.kind() == ErrorKind::BrokenPipe) {
+                return ExitCode::FAILURE;
+            }
+            note!("error: {}", printable(&error.to_string()));
             ExitCode::FAILURE
         }
     }
@@ -267,14 +286,14 @@ fn directory(given: Option<PathBuf>) -> Result<PathBuf> {
 
 /// Shows new keys and waits until the user has saved them.
 fn save_kit(prompt: &Prompt, kit: &Kit, account: &Account, new_secret_key: bool) -> Result<()> {
-    println!("Server:       {}", account.server);
-    println!("Email:        {}", account.email);
+    out!("Server:       {}", account.server);
+    out!("Email:        {}", account.email);
     if new_secret_key {
-        println!("Secret Key:   {}", *kit.secret_key.to_text());
+        out!("Secret Key:   {}", *kit.secret_key.to_text());
     }
-    println!("Recovery key: {}\n", *kit.recovery_key.to_words()?);
-    println!("You need the Secret Key and your password to sign in on another device.");
-    println!("The recovery key gives access on its own. Keep it offline in a safe place.");
+    out!("Recovery key: {}\n", *kit.recovery_key.to_words()?);
+    out!("You need the Secret Key and your password to sign in on another device.");
+    out!("The recovery key gives access on its own. Keep it offline in a safe place.");
     prompt.confirm("Have you saved both?")
 }
 
@@ -305,7 +324,7 @@ fn run(arguments: Arguments) -> Result<()> {
                     vault_client::generate_password(length, characters)?
                 }
             };
-            println!("{}", *password);
+            out!("{}", *password);
             Ok(())
         }
         Command::Register { account, invite } => {
@@ -321,7 +340,7 @@ fn run(arguments: Arguments) -> Result<()> {
                 &kit,
                 invite.as_deref(),
             )?;
-            println!("The account is ready.");
+            out!("The account is ready.");
             Ok(())
         }
         Command::SignIn(account) => {
@@ -334,7 +353,7 @@ fn run(arguments: Arguments) -> Result<()> {
                 &password,
                 &secret_key,
             )?;
-            println!("Signed in.");
+            out!("Signed in.");
             Ok(())
         }
         Command::Recover(account) => {
@@ -351,7 +370,7 @@ fn run(arguments: Arguments) -> Result<()> {
                 &password,
                 &kit,
             )?;
-            println!("The account is yours again. Your old keys no longer work.");
+            out!("The account is yours again. Your old keys no longer work.");
             Ok(())
         }
         command => {
@@ -449,7 +468,7 @@ impl Session {
                     None => self.prompt.secret("Invitation link")?,
                 };
                 self.client.join_as_service(&link)?;
-                println!("An owner of the organization has to accept this account now.");
+                out!("An owner of the organization has to accept this account now.");
             }
             Command::Confirm(ConfirmCommand::Run) => return self.confirm(),
             Command::Password => {
@@ -461,7 +480,7 @@ impl Session {
                 };
                 save_kit(&self.prompt, &kit, &self.account(), false)?;
                 self.client.change_password(&self.password, &new, &kit)?;
-                println!("Changed. Your other devices need the new password.");
+                out!("Changed. Your other devices need the new password.");
             }
             Command::RemoveDevice { id } => {
                 let devices: Vec<Id> = self
@@ -478,7 +497,7 @@ impl Session {
                 save_kit(&self.prompt, &kit, &self.account(), true)?;
                 self.client
                     .remove_devices(&[*device], &self.password, &kit)?;
-                println!("Removed. Your other devices need the new Secret Key.");
+                out!("Removed. Your other devices need the new Secret Key.");
             }
             Command::ReplaceIdentity => {
                 let new = self.prompt.new_secret("New master password")?;
@@ -486,7 +505,7 @@ impl Session {
                 let kit = Kit::generate()?;
                 save_kit(&self.prompt, &kit, &self.account(), true)?;
                 self.client.replace_identity(&self.password, &new, &kit)?;
-                println!(
+                out!(
                     "Replaced. Set up your other devices again and let your contacts compare the \
                      new fingerprint:\n  {}",
                     fingerprint(&self.client.fingerprint())
@@ -530,7 +549,7 @@ impl Session {
                 Ok(())
             }
             Err(Error::Network(error)) if !required => {
-                eprintln!("The server cannot be reached, changes stay on this device ({error})");
+                note!("The server cannot be reached, changes stay on this device ({error})");
                 Ok(())
             }
             Err(error) => Err(error.into()),
@@ -539,29 +558,29 @@ impl Session {
 
     fn print_report(&self, report: &Report) {
         for invitation in &report.invitations {
-            eprintln!(
+            note!(
                 "Someone shares a vault with you. Add its owner as a contact to open it. Their \
                  fingerprint is\n  {}",
                 fingerprint(&invitation.owner)
             );
         }
         for person in &report.changed_contacts {
-            eprintln!(
+            note!(
                 "{} has a new fingerprint. Compare it with them and add them again:\n  {}",
                 printable(&person.email),
                 fingerprint(&person.fingerprint)
             );
         }
         for (vault, error) in &report.problems {
-            eprintln!("Vault {}: {error}", hex(vault));
+            note!("Vault {}: {error}", hex(vault));
         }
     }
 
     fn status(&self) -> Result<()> {
-        println!("Server:      {}", self.client.server());
-        println!("Email:       {}", self.client.email());
-        println!("Fingerprint: {}", fingerprint(&self.client.fingerprint()));
-        println!("\nVaults");
+        out!("Server:      {}", self.client.server());
+        out!("Email:       {}", self.client.email());
+        out!("Fingerprint: {}", fingerprint(&self.client.fingerprint()));
+        out!("\nVaults");
         for vault in self.client.vaults() {
             let mut notes = Vec::new();
             if vault.home {
@@ -576,11 +595,11 @@ impl Session {
             if vault.has_changes {
                 notes.push("has unsynced changes".to_owned());
             }
-            println!("  {}  {}", printable(&vault.name), notes.join(", "));
+            out!("  {}  {}", printable(&vault.name), notes.join(", "));
         }
-        println!("\nDevices");
+        out!("\nDevices");
         for (device, own) in self.client.devices() {
-            println!("  {}{}", hex(&device), if own { "  this one" } else { "" });
+            out!("  {}{}", hex(&device), if own { "  this one" } else { "" });
         }
         Ok(())
     }
@@ -649,7 +668,7 @@ impl Session {
         for (title, username, vault, id) in rows {
             let id: String = id.chars().take(8).collect();
             let row = format!("{id}  {title}  {username}  [{vault}]");
-            println!("{}", printable(&row));
+            out!("{}", printable(&row));
         }
         Ok(())
     }
@@ -660,9 +679,9 @@ impl Session {
         if let Some(field) = field {
             let text = item.text(field).ok_or("the item has no such field")?;
             if std::io::stdout().is_terminal() {
-                println!("{}", printable_lines(text));
+                out!("{}", printable_lines(text));
             } else {
-                println!("{text}");
+                out!("{text}");
             }
             return Ok(());
         }
@@ -673,7 +692,7 @@ impl Session {
             } else {
                 &text
             };
-            println!("{}: {}", printable(&label), printable_lines(text));
+            out!("{}: {}", printable(&label), printable_lines(text));
         }
         Ok(())
     }
@@ -684,8 +703,8 @@ impl Session {
         let totp = Totp::parse(item.text("totp").ok_or("the item has no one-time codes")?)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let (code, remaining) = totp.code(now)?;
-        println!("{code}");
-        eprintln!("valid for {remaining} seconds");
+        out!("{code}");
+        note!("valid for {remaining} seconds");
         Ok(())
     }
 
@@ -712,18 +731,18 @@ impl Session {
         for draft in &import.drafts {
             self.create(&vault, draft)?;
         }
-        println!("Imported {} items.", import.drafts.len());
+        out!("Imported {} items.", import.drafts.len());
         if import.skipped > 0 {
-            println!("Skipped {} unknown or empty entries.", import.skipped);
+            out!("Skipped {} unknown or empty entries.", import.skipped);
         }
-        println!("The file still contains your passwords. Delete it if you do not need it.");
+        out!("The file still contains your passwords. Delete it if you do not need it.");
         Ok(())
     }
 
     fn export(&self, file: &PathBuf, plain: bool) -> Result<()> {
         let (items, left_out) = self.client.exportable_items()?;
         for vault in left_out {
-            eprintln!(
+            note!(
                 "Without the vault {}, its organization does not allow exports.",
                 printable(&vault)
             );
@@ -745,7 +764,7 @@ impl Session {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut output = options.open(file)?;
-        let result = std::io::Write::write_all(&mut output, &contents);
+        let result = output.write_all(&contents);
         if result.is_err() {
             // Nobody should mistake a part for the whole file.
             let _ = std::fs::remove_file(file);
@@ -780,7 +799,7 @@ impl Session {
                     .find(|c| c.person.email == email.trim().to_lowercase())
                     .ok_or(Error::NotFound)?;
                 self.client.remove_member(&vault, &contact.person.user_id)?;
-                println!("Removed. Change the passwords in this vault, they may have a copy.");
+                out!("Removed. Change the passwords in this vault, they may have a copy.");
             }
         }
         Ok(())
@@ -797,7 +816,7 @@ impl Session {
                 );
             }
             if let Err(error) = result {
-                eprintln!("error: {error}");
+                note!("error: {error}");
                 std::thread::sleep(RETRY);
                 continue;
             }
@@ -820,14 +839,14 @@ impl Session {
         self.sync(true)?;
         for id in self.services() {
             if !shown.contains(&id) {
-                println!(
+                out!(
                     "Link for new members: {}",
                     self.client.open_invitation(&id)?
                 );
                 shown.insert(id);
             }
             for name in self.client.confirm_requests(&id)? {
-                println!("Added {}", printable(&name));
+                out!("Added {}", printable(&name));
             }
         }
         Ok(())
@@ -838,7 +857,7 @@ impl Session {
             ContactCommand::List => {
                 for contact in self.client.contacts() {
                     let person = contact.person;
-                    println!(
+                    out!(
                         "{}  {}",
                         printable(&person.email),
                         fingerprint(&person.fingerprint)
@@ -847,12 +866,12 @@ impl Session {
             }
             ContactCommand::Add { email } => {
                 let person = self.client.find_person(&email)?;
-                println!("Their fingerprint: {}", fingerprint(&person.fingerprint));
-                println!(
+                out!("Their fingerprint: {}", fingerprint(&person.fingerprint));
+                out!(
                     "Yours:             {}",
                     fingerprint(&self.client.fingerprint())
                 );
-                println!("Compare both in person or on a call. `vault status` shows them as well.");
+                out!("Compare both in person or on a call. `vault status` shows them as well.");
                 self.prompt.confirm("Are they the same on both sides?")?;
                 self.client.add_contact(&person)?;
             }

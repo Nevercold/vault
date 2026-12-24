@@ -198,7 +198,7 @@ fn parse<C: Call>(
     if !app.by_address.allow(app.client_address(peer, headers)) {
         return Err(ErrorCode::TooManyRequests.into());
     }
-    serde_json::from_slice(body).map_err(|_| ErrorCode::Malformed.into())
+    Ok(api::parse_request(body)?)
 }
 
 async fn register(

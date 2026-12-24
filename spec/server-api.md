@@ -9,7 +9,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - `GET /api/info` returns version, supported API versions, capabilities, the registration mode and the address of the relay for notifications. `GET /healthz` checks the database.
 - Every other call is a `POST` to `/api/v1/<path>` with a JSON body. Field names are the ones in `core/protocol`. Byte strings are unpadded base64url.
 - Calls marked with S need `Authorization: Bearer <token>`. The token is derived from the login on both sides as described in [keys](keys.md) and never transmitted in a response. Only the reconcile call returns a random one.
-- Bodies are limited to 32 MiB, blobs to 2 MiB. Calls without a session and `changes` are limited to 4 MiB.
+- Bodies are limited to 32 MiB, blobs to 2 MiB. Calls without a session and `changes` are limited to 4 MiB, and those that only consist of a few ids, tokens or keys to 64 KiB.
 - Errors have a status other than 200 and the body `{"error": "<code>"}`.
 - Each call runs in one database transaction.
 

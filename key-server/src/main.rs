@@ -1,4 +1,4 @@
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -68,7 +68,6 @@ fn main() -> ExitCode {
 
 /// Creates a file that only its owner can read, and never replaces one.
 fn create_key(path: &Path) -> Result<(), Error> {
-    use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let key = StorageKey::generate()?;
     let mut options = std::fs::OpenOptions::new();
@@ -113,9 +112,15 @@ fn run(arguments: Arguments) -> Result<(), Error> {
             })
         }
         Command::List => {
+            let mut output = std::io::stdout();
             for account in accounts(&database)? {
                 let (subject, email) = (account.subject, account.email);
-                println!("{}\t{}", subject.escape_debug(), email.escape_debug());
+                writeln!(
+                    output,
+                    "{}\t{}",
+                    subject.escape_debug(),
+                    email.escape_debug()
+                )?;
             }
             Ok(())
         }

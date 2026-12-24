@@ -1,11 +1,15 @@
 //! Messages between clients and the server.
 
 mod bytes;
+mod request;
 
 pub use bytes::{Bytes, Fixed, Hash, Id};
+pub use request::parse_request;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_BODY: usize = 32 << 20;
+/// For calls that only need a few ids, tokens or keys.
+pub const MAX_SMALL_REQUEST: usize = 64 << 10;
 pub const MAX_BLOB: usize = 2 << 20;
 /// Most blobs that can be requested at once.
 pub const MAX_FETCH: usize = 16;
@@ -18,68 +22,71 @@ pub const PAIRING_STEPS: usize = 4;
 /// One API call: its path and its messages.
 pub trait Call: Serialize + for<'de> Deserialize<'de> {
     const PATH: &'static str;
+    /// Largest request in bytes.
+    const MAX_REQUEST: usize = MAX_BODY;
     type Response: Serialize + for<'de> Deserialize<'de>;
 }
 
 macro_rules! calls {
-    ($($request:ident => $response:ty, $path:literal;)*) => {
+    ($($request:ident => $response:ty, $path:literal $(, $limit:ident)?;)*) => {
         $(impl Call for $request {
             const PATH: &'static str = concat!("/api/v1/", $path);
+            $(const MAX_REQUEST: usize = $limit;)?
             type Response = $response;
         })*
     };
 }
 
 calls! {
-    RegisterStart => RegisterStarted, "register/start";
+    RegisterStart => RegisterStarted, "register/start", MAX_SMALL_REQUEST;
     RegisterFinish => Empty, "register/finish";
-    LoginStart => LoginStarted, "login/start";
-    LoginFinish => Empty, "login/finish";
-    Logout => Empty, "logout";
-    GetAccount => Account, "account/get";
+    LoginStart => LoginStarted, "login/start", MAX_SMALL_REQUEST;
+    LoginFinish => Empty, "login/finish", MAX_SMALL_REQUEST;
+    Logout => Empty, "logout", MAX_SMALL_REQUEST;
+    GetAccount => Account, "account/get", MAX_SMALL_REQUEST;
     AppendStates => Empty, "account/states";
-    CredentialsStart => RegisterStarted, "account/credentials/start";
+    CredentialsStart => RegisterStarted, "account/credentials/start", MAX_SMALL_REQUEST;
     ReplaceCredentials => Empty, "account/credentials/finish";
     ReplaceIdentity => Empty, "account/identity";
-    ReconcileStart => ReconcileStarted, "reconcile/start";
+    ReconcileStart => ReconcileStarted, "reconcile/start", MAX_SMALL_REQUEST;
     ReconcileFinish => Reconciled, "reconcile/finish";
-    FindUser => User, "user/find";
-    ListVaults => Vaults, "vault/list";
+    FindUser => User, "user/find", MAX_SMALL_REQUEST;
+    ListVaults => Vaults, "vault/list", MAX_SMALL_REQUEST;
     CreateVault => Empty, "vault/create";
-    Pull => VaultState, "vault/pull";
+    Pull => VaultState, "vault/pull", MAX_SMALL_REQUEST;
     PushVault => Empty, "vault/push";
-    DeleteVault => Empty, "vault/delete";
-    ListMembers => Members, "vault/members";
-    FetchBlobs => Blobs, "vault/blobs/get";
+    DeleteVault => Empty, "vault/delete", MAX_SMALL_REQUEST;
+    ListMembers => Members, "vault/members", MAX_SMALL_REQUEST;
+    FetchBlobs => Blobs, "vault/blobs/get", MAX_SMALL_REQUEST;
     FindMissingBlobs => MissingBlobs, "vault/blobs/missing";
     UploadBlobs => Empty, "vault/blobs/put";
     WaitForChanges => Changed, "changes";
-    ListEmergency => Emergency, "emergency/list";
+    ListEmergency => Emergency, "emergency/list", MAX_SMALL_REQUEST;
     PutEmergency => Empty, "emergency/put";
-    DeleteEmergency => Empty, "emergency/delete";
-    RequestEmergency => Empty, "emergency/request";
-    RefuseEmergency => Empty, "emergency/refuse";
-    ListOrganizations => Organizations, "organization/list";
-    GetOrganization => Organization, "organization/get";
-    PreviewOrganization => OrganizationPreview, "organization/preview";
+    DeleteEmergency => Empty, "emergency/delete", MAX_SMALL_REQUEST;
+    RequestEmergency => Empty, "emergency/request", MAX_SMALL_REQUEST;
+    RefuseEmergency => Empty, "emergency/refuse", MAX_SMALL_REQUEST;
+    ListOrganizations => Organizations, "organization/list", MAX_SMALL_REQUEST;
+    GetOrganization => Organization, "organization/get", MAX_SMALL_REQUEST;
+    PreviewOrganization => OrganizationPreview, "organization/preview", MAX_SMALL_REQUEST;
     CreateOrganization => Empty, "organization/create";
     UpdateOrganization => Empty, "organization/update";
-    DeleteOrganization => Empty, "organization/delete";
+    DeleteOrganization => Empty, "organization/delete", MAX_SMALL_REQUEST;
     ApproveRoot => Empty, "organization/approve";
-    ListOrgVaults => OrgVaults, "organization/vaults";
-    CreateInvitation => Empty, "organization/invitations/create";
-    DeleteInvitation => Empty, "organization/invitations/delete";
+    ListOrgVaults => OrgVaults, "organization/vaults", MAX_SMALL_REQUEST;
+    CreateInvitation => Empty, "organization/invitations/create", MAX_SMALL_REQUEST;
+    DeleteInvitation => Empty, "organization/invitations/delete", MAX_SMALL_REQUEST;
     JoinOrganization => Empty, "organization/join";
     LogInToOrganization => Empty, "organization/login";
-    SetProvisioning => Provisioning, "organization/provisioning";
+    SetProvisioning => Provisioning, "organization/provisioning", MAX_SMALL_REQUEST;
     OpenPairing => Empty, "pairing/open";
     SendPairing => Empty, "pairing/send";
-    ReceivePairing => PairingMessage, "pairing/receive";
-    OpenKeys => SealedKeys, "keys/open";
-    StoreKeys => Empty, "keys/store";
-    SetPush => Empty, "push/set";
-    RegisterPush => PushHandle, "push/register";
-    SendPush => PushSent, "push/send";
+    ReceivePairing => PairingMessage, "pairing/receive", MAX_SMALL_REQUEST;
+    OpenKeys => SealedKeys, "keys/open", MAX_SMALL_REQUEST;
+    StoreKeys => Empty, "keys/store", MAX_SMALL_REQUEST;
+    SetPush => Empty, "push/set", MAX_SMALL_REQUEST;
+    RegisterPush => PushHandle, "push/register", MAX_SMALL_REQUEST;
+    SendPush => PushSent, "push/send", MAX_SMALL_REQUEST;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,7 +164,8 @@ pub struct RegisterStarted {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Credentials {
     pub level: u64,
-    pub password_record: Bytes,
+    #[serde(rename = "password_record")]
+    pub opaque_record: Bytes,
     pub password_wrap: Bytes,
     pub recovery_record: Bytes,
     pub recovery_wrap: Bytes,

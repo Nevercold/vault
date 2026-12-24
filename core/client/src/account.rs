@@ -46,7 +46,7 @@ pub(crate) fn open(
     let chain = AccountChain::open(&user_id, &identity.fingerprint(), &states)?;
     // The server could leave out the newest states.
     let newest = chain.current();
-    if newest.opaque_record != Some(blob_hash(&account.credentials.password_record.0))
+    if newest.opaque_record != Some(blob_hash(&account.credentials.opaque_record.0))
         || newest.recovery_record != blob_hash(&account.credentials.recovery_record.0)
     {
         return Err(Error::AccountFork);
@@ -138,14 +138,14 @@ impl NewCredentials {
         keys: &Keys,
     ) -> Result<api::Credentials, Error> {
         let level = Level::CURRENT;
-        let (password_record, password_kek) =
+        let (opaque_record, password_kek) =
             self.password.finish(&started.password_response.0, level)?;
         let (recovery_record, recovery_kek) =
             self.recovery.finish(&started.recovery_response.0, level)?;
         let wrap = |kek, kind| keys.account_key.wrap(kek, keys.user_id, kind);
         Ok(api::Credentials {
             level: level as u64,
-            password_record: password_record.into(),
+            opaque_record: opaque_record.into(),
             password_wrap: wrap(&password_kek, WrapKind::Opaque)?.into(),
             recovery_record: recovery_record.into(),
             recovery_wrap: wrap(&recovery_kek, WrapKind::Recovery)?.into(),
@@ -279,7 +279,7 @@ impl Client {
             previous: None,
             identity: identity.fingerprint(),
             opaque_level: credentials.level,
-            opaque_record: Some(blob_hash(&credentials.password_record.0)),
+            opaque_record: Some(blob_hash(&credentials.opaque_record.0)),
             recovery_record: blob_hash(&credentials.recovery_record.0),
             min_format: 1,
             devices: vec![Device {
@@ -896,7 +896,7 @@ impl Client {
 
         let mut state = self.next_state();
         state.opaque_level = credentials.level;
-        state.opaque_record = Some(blob_hash(&credentials.password_record.0));
+        state.opaque_record = Some(blob_hash(&credentials.opaque_record.0));
         state.recovery_record = blob_hash(&credentials.recovery_record.0);
         state.devices.retain(|d| !removed_devices.contains(&d.id));
         let states = vec![self.sign_state(&state)];

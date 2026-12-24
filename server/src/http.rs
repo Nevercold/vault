@@ -168,7 +168,7 @@ where
             ErrorCode::TooManyRequests,
         )?;
         blocking(app, move |app| {
-            let call = parse(&body)?;
+            let call = api::parse_request(&body)?;
             Ok(app.transaction(|tx| f(app, tx, call))??)
         })
         .await
@@ -187,7 +187,7 @@ where
         blocking(app, move |app| {
             // Large bodies take a while, so nobody else waits for this one.
             app.transaction(|tx| Session::find(tx, &token).map(drop))?;
-            let call = parse(&body)?;
+            let call = api::parse_request(&body)?;
             app.transaction(|tx| f(app, tx, &Session::find(tx, &token)?, call))
         })
         .await
@@ -203,10 +203,6 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .map_err(|e| Error::Internal(e.to_string()))?
         .map(Json)
-}
-
-fn parse<C: Call>(body: &[u8]) -> Result<C, Error> {
-    serde_json::from_slice(body).map_err(|_| ErrorCode::Malformed.into())
 }
 
 fn token(headers: &HeaderMap) -> Result<[u8; 32], Error> {
@@ -254,7 +250,7 @@ async fn health(State(app): State<Arc<App>>) -> Reply<api::Empty> {
 async fn log_in(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Reply<api::Empty> {
     let token = token(&headers)?;
     blocking(app, move |app| {
-        let call = parse::<api::LogInToOrganization>(&body)?;
+        let call = api::parse_request::<api::LogInToOrganization>(&body)?;
         logins::log_in(app, |tx| Ok(Session::find(tx, &token)?.user_id), call)
     })
     .await
@@ -272,7 +268,7 @@ async fn receive_pairing(
             .allow(client_address(&app, peer, &headers)),
         ErrorCode::TooManyRequests,
     )?;
-    let call = parse::<api::ReceivePairing>(&body)?;
+    let call = api::parse_request::<api::ReceivePairing>(&body)?;
     let mut changes = app.pairings.subscribe();
     let deadline = tokio::time::Instant::now() + POLL;
     loop {
@@ -302,7 +298,7 @@ async fn wait_for_changes(
         .waiting
         .enter(user_id, MAX_WAITING)
         .ok_or(ErrorCode::TooManyRequests)?;
-    let mut known = parse::<api::WaitForChanges>(&body)?;
+    let mut known = api::parse_request::<api::WaitForChanges>(&body)?;
     known.vaults.sort_by_key(|head| head.vault_id);
     if let Some(organizations) = &mut known.organizations {
         organizations.sort_by_key(|head| head.org_id);

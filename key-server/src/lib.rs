@@ -258,7 +258,7 @@ where
     C: Call + Send + 'static,
     C::Response: Send + 'static,
 {
-    let request = serde_json::from_slice(&body).map_err(|_| ErrorCode::Malformed)?;
+    let request = api::parse_request(&body)?;
     tokio::task::spawn_blocking(move || f(&app, request))
         .await
         .map_err(|e| Error::Internal(e.to_string()))?

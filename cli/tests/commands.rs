@@ -50,6 +50,19 @@ fn line<'a>(output: &'a str, start: &str) -> &'a str {
 }
 
 #[test]
+fn output_that_nobody_reads() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_vault"))
+        .arg("generate")
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
 fn everyday_use() {
     let directory = tempfile::tempdir().unwrap();
     let config = Config {

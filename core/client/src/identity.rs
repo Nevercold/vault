@@ -82,7 +82,7 @@ impl Client {
             previous: None,
             identity: identity.fingerprint(),
             opaque_level: credentials.level,
-            opaque_record: Some(blob_hash(&credentials.password_record.0)),
+            opaque_record: Some(blob_hash(&credentials.opaque_record.0)),
             recovery_record: blob_hash(&credentials.recovery_record.0),
             min_format: self.chain.current().min_format,
             devices: vec![Device {
