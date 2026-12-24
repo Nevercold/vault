@@ -57,6 +57,7 @@ fn everyday_use() {
         behind_proxy: false,
         storage_limit: 0,
         sso_issuers: Vec::new(),
+        push_relay: None,
     };
     let database = Database::open(&directory.path().join("server.db")).unwrap();
     let app = App::new(database, config).unwrap();

@@ -12,6 +12,7 @@ mod logins;
 mod organizations;
 mod pairings;
 mod provisioning;
+mod push;
 mod storage;
 mod vaults;
 

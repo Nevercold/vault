@@ -4,5 +4,6 @@
 !core
 !server
 !key-server
+!relay
 !cli
 **/target

@@ -41,7 +41,7 @@ The server stores blobs, manages accounts, sessions and shares, and distributes 
 
 Releases include Docker images for amd64 and arm64. They run as an unprivileged user, need no writable root filesystem, and are signed. Tags follow the server version.
 
-A push relay operated by the project forwards a single "sync needed" signal to APNs and FCM, because the push credentials belong to the store apps. Self-hosters can turn it off.
+A push relay operated by the project forwards notifications to APNs, because the push credentials belong to the store apps. It is off by default and self-hosters can turn it on. A notification only says that something in the app needs attention, for example a request for emergency access. The relay stores nothing. Servers get an encrypted address for each device, so they do not learn the real one, and the relay does not learn whose device it is.
 
 ## Cryptography
 

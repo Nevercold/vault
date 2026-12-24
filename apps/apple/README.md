@@ -29,4 +29,6 @@ xcodebuild test -project Vault.xcodeproj -scheme Vault -destination 'platform=iO
 
 It removes the account that is in the simulator. The screenshots are in the result bundle.
 
+Notifications need a [relay](../../relay/README.md) and the entitlement `aps-environment`, which is not in the project yet.
+
 Not there yet: an icon.

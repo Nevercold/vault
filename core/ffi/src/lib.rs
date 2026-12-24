@@ -1087,6 +1087,28 @@ impl Session {
 
     // Account
 
+    /// Whether the server sends notifications.
+    pub fn offers_notifications(&self) -> Result<bool> {
+        Ok(vault_client::server_info(&self.server)?
+            .push_relay
+            .is_some())
+    }
+
+    /// Lets the server send notifications when the user has to react to
+    /// something. `token` is from Apple. Fails with [`VaultError::NotFound`] if
+    /// the server does not send any.
+    pub fn enable_notifications(&self, token: Vec<u8>, sandbox: bool) -> Result<()> {
+        let relay = vault_client::server_info(&self.server)?.push_relay;
+        let relay = relay.ok_or(VaultError::NotFound)?;
+        let token = token.iter().map(|byte| format!("{byte:02x}")).collect();
+        let handle = vault_client::push_handle(&relay, token, sandbox)?;
+        self.update(|client| client.set_push(Some(handle)))
+    }
+
+    pub fn disable_notifications(&self) -> Result<()> {
+        self.update(|client| client.set_push(None))
+    }
+
     /// Starts to set up another device.
     pub fn offer_device(&self) -> Result<Arc<DeviceOffer>> {
         let offer = self.update(Client::offer_device)?;

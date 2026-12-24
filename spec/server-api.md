@@ -6,7 +6,7 @@ The message types are defined in `core/protocol`, which client and server share.
 
 ## 1. Transport
 
-- `GET /api/info` returns version, supported API versions, capabilities and the registration mode. `GET /healthz` checks the database.
+- `GET /api/info` returns version, supported API versions, capabilities, the registration mode and the address of the relay for notifications. `GET /healthz` checks the database.
 - Every other call is a `POST` to `/api/v1/<path>` with a JSON body. Field names are the ones in `core/protocol`. Byte strings are unpadded base64url.
 - Calls marked with S need `Authorization: Bearer <token>`. The token is derived from the login on both sides as described in [keys](keys.md) and never transmitted in a response. Only the reconcile call returns a random one.
 - Bodies are limited to 32 MiB, blobs to 2 MiB.
@@ -19,17 +19,17 @@ The message types are defined in `core/protocol`, which client and server share.
 | `invalid` | 400 | A signature, hash or rule of the state model does not hold |
 | `unauthorized` | 401 | Wrong credentials, or the session has ended |
 | `fresh_login_required` | 403 | The session is older than 10 minutes |
-| `reconcile_required` | 403 | The server was restored, see section 7 |
+| `reconcile_required` | 403 | The server was restored, see section 9 |
 | `account_blocked` | 403 | The admin has to decide |
 | `forbidden` | 403 | The role does not allow this |
-| `registration_closed` | 403 | No registration without a valid invite |
+| `registration_closed` | 403 | No registration without a valid code or invitation |
 | `not_found` | 404 | Also returned for vaults the user is not a member of |
 | `taken` | 409 | The email address or id is in use |
 | `conflict` | 409 | The server's state is not an ancestor of the new one |
 | `too_many_requests` | 429 | Rate limit |
 | `login_required` | 403 | The organization wants a login at its identity provider |
 | `unknown_provider` | 403 | The server does not allow this identity provider |
-| `storage_full` | 507 | The owner of the vault has reached the limit in section 6 |
+| `storage_full` | 507 | The owner of the vault has reached the limit in section 8 |
 | `internal` | 500 | See the server's log |
 
 ## 2. Accounts
@@ -52,6 +52,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - A new state MUST have a higher number than the newest stored one. Otherwise the call fails with `conflict`.
 - Removing a device from the account state ends its sessions and needs a fresh login.
 - `account/credentials/finish` needs a fresh login. It contains all vault pushes that belong to the rotation, so either everything changes or nothing. If the password wrap differs from the stored one, all other sessions end and all wraps under the old `account_key` are deleted.
+- With the registration mode `organizations`, `register/finish` accepts the id of an open invitation instead of a code, if the organization has an identity provider.
 - `account/identity` needs a fresh login, and new registrations from `account/credentials/start`. It contains a new chain of account states and a replacement for every vault the user owns, together with the manifest that was copied. If the user owns other vaults or one of them has changed, the call fails with `conflict`. The new vaults take over the blobs they refer to, which were uploaded to the old ones. All other sessions end.
 - For unknown email addresses `login/start` returns a stable fake `user_id` and the current level. The login then fails in the second step like one with a wrong password.
 - `register/finish` does reveal whether an address is registered. Servers in the invite mode check the invite first.
@@ -133,7 +134,7 @@ The states, invitations and keys are described in [organizations](organizations.
 | --- | --- |
 | `organization/list` | Organizations of the user, each with a hash that changes with anything in `organization/get` |
 | `organization/get` | New states and approvals. Admins also get the members and their own invitations. People who are not members need the id of an invitation. |
-| `organization/preview` | States of an organization with a key server. Needs no session |
+| `organization/preview` | States of an organization, for people who have an invitation but no account yet. Without a key server, the answer is `not_found`. Needs no session. |
 | `organization/create` | First state and owners vault. Owners also use it to put an organization back on a restored server. |
 | `organization/update` | New states, together with changes of vaults |
 | `organization/delete` | By owners after a fresh login, with all vaults |
@@ -150,7 +151,19 @@ The states, invitations and keys are described in [organizations](organizations.
 - Owners have access to the ciphertext of all vaults.
 - The hash of the newest states is part of `changes`.
 
-## 7. Limits
+## 7. Notifications
+
+A server can notify devices when a contact asks for emergency access, or when someone wants to join an organization and an admin has to confirm it. For this it uses a relay, because only the publisher of an app can send notifications to it.
+
+| Path | On | Purpose |
+| --- | --- | --- |
+| `push/register` | Relay | Turns the address of a device into a handle |
+| `push/set` | Server, S | Stores or deletes the handle of the device |
+| `push/send` | Relay | Notifies the devices of up to 100 handles. Returns those that will never work again. |
+
+The handle is the address, encrypted with a key that only the relay has. All notifications are the same and say nothing about the reason. The server deletes the handle when the session of the device ends.
+
+## 8. Limits
 
 | Limit | Value |
 | --- | --- |
@@ -161,7 +174,7 @@ The admin can also limit the storage of each account. The item lists and blobs o
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 
-## 8. Restore
+## 9. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
 

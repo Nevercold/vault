@@ -10,7 +10,7 @@ use vault_state::{AccountChain, AccountState, Hash, Id, Kind, Signed};
 
 use crate::app::{App, LoginAttempt, ensure, now, random};
 use crate::organizations;
-use crate::{Error, vaults};
+use crate::{Error, push, vaults};
 
 const SESSION_LIFETIME: i64 = 30 * 24 * 60 * 60;
 /// How long a login counts as fresh, in seconds.
@@ -23,6 +23,14 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub(crate) fn device_id(&self, tx: &Transaction) -> Result<Id, Error> {
+        Ok(tx.query_row(
+            "SELECT device_id FROM sessions WHERE token_hash = ?1",
+            [self.token_hash],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn find(tx: &Transaction, token: &[u8; 32]) -> Result<Session, Error> {
         let token_hash = sha256(token);
         tx.query_row(
@@ -158,6 +166,7 @@ fn append_states(
             "DELETE FROM sessions WHERE user_id = ?1 AND device_id = ?2 AND token_hash != ?3",
             params![session.user_id, device.id, session.token_hash],
         )?;
+        push::forget(tx, &session.user_id, &device.id)?;
     }
     Ok(state)
 }
@@ -438,6 +447,7 @@ fn starts_with(states: &[api::Bytes], prefix: &[api::Bytes]) -> Result<bool, Err
 }
 
 pub(crate) fn logout(tx: &Transaction, session: &Session) -> Result<api::Empty, Error> {
+    push::forget(tx, &session.user_id, &session.device_id(tx)?)?;
     tx.execute(
         "DELETE FROM sessions WHERE token_hash = ?1",
         [session.token_hash],
@@ -565,6 +575,10 @@ fn forget_old_keys(tx: &Transaction, session: &Session) -> Result<(), Error> {
     tx.execute(
         "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
         params![session.user_id, session.token_hash],
+    )?;
+    tx.execute(
+        "DELETE FROM push_handles WHERE user_id = ?1 AND device_id != ?2",
+        params![session.user_id, session.device_id(tx)?],
     )?;
     Ok(())
 }

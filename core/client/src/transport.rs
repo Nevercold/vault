@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ureq::tls::{RootCerts, TlsConfig};
-use vault_protocol::{Call, ErrorCode, Failure, Hash, Info, MAX_BODY};
+use vault_protocol::{Call, ErrorCode, Failure, Hash, Info, MAX_BODY, RegisterPush};
 
 use crate::Error;
 
@@ -100,6 +100,12 @@ pub(crate) fn call<C: Call>(
     let token = token.map(Hash::to_string);
     let (status, body) = transport.send(C::PATH, token.as_deref(), Some(&body))?;
     parse(status, &body)
+}
+
+/// Asks a relay for a handle for this device. See [`crate::Client::set_push`].
+pub fn push_handle(relay: &str, token: String, sandbox: bool) -> Result<String, Error> {
+    let request = RegisterPush { token, sandbox };
+    Ok(call(&Http::new(relay)?, None, &request)?.handle)
 }
 
 /// Asks a server for its version and whether it accepts registrations.

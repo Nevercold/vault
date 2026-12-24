@@ -57,6 +57,10 @@ struct ServeArguments {
     /// separated by commas.
     #[arg(long, env = "VAULT_SSO_ISSUERS", value_delimiter = ',')]
     sso_issuers: Vec<String>,
+    /// Address of the relay for notifications on phones. Without it, there are
+    /// none.
+    #[arg(long, env = "VAULT_PUSH_RELAY")]
+    push_relay: Option<String>,
     #[command(flatten)]
     backup: BackupArguments,
 }
@@ -134,6 +138,7 @@ fn run(arguments: Arguments) -> Result<(), Error> {
                 behind_proxy: false,
                 storage_limit: 0,
                 sso_issuers: Vec::new(),
+                push_relay: None,
             };
             let app = App::new(open()?, config)?;
             println!("{}", back_up(&app, &arguments)?.display());
@@ -166,6 +171,7 @@ fn run_server(database: Database, arguments: ServeArguments) -> Result<(), Error
         behind_proxy: arguments.behind_proxy,
         storage_limit: arguments.storage_limit.saturating_mul(1024 * 1024),
         sso_issuers: arguments.sso_issuers,
+        push_relay: arguments.push_relay,
     };
     let app = App::new(database, config)?;
     let runtime = tokio::runtime::Runtime::new()?;

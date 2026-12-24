@@ -131,6 +131,9 @@ private struct SecuritySettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            #if os(iOS)
+                NotificationSettings()
+            #endif
             Section {
                 Picker("Lock When Unused For", selection: $minutes) {
                     #if os(iOS)
@@ -178,6 +181,57 @@ private struct SecuritySettings: View {
         }
     }
 }
+
+#if os(iOS)
+    /// Only visible when the server sends notifications.
+    private struct NotificationSettings: View {
+        @Environment(AppModel.self) private var model
+        @State private var isOn = Notifications.isEnabled
+        @State private var isOffered = Notifications.isEnabled
+        @State private var isWorking = false
+        @State private var message: String?
+
+        var body: some View {
+            Group {
+                if isOffered {
+                    Section {
+                        Toggle("Notifications", isOn: $isOn)
+                            .disabled(!model.isUnlocked || isWorking)
+                        if let message { ErrorLabel(message) }
+                    } footer: {
+                        Text("When someone asks for emergency access or wants to join your organization. Apple only learns that there is a notification.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .onChange(of: isOn, change)
+                }
+            }
+            .task(id: model.isUnlocked) {
+                guard let session = model.session, !isOffered else { return }
+                isOffered = await (try? inBackground { try session.offersNotifications() }) ?? false
+            }
+        }
+
+        private func change() {
+            guard isOn != Notifications.isEnabled else { return }
+            message = nil
+            isWorking = true
+            let enable = isOn
+            Task {
+                do {
+                    if enable {
+                        try await Notifications.enable(in: model)
+                    } else {
+                        try await Notifications.disable(in: model)
+                    }
+                } catch {
+                    if !(error is CancellationError) { message = error.userMessage }
+                    isOn = Notifications.isEnabled
+                }
+                isWorking = false
+            }
+        }
+    }
+#endif
 
 private struct LockedNotice: View {
     var body: some View {

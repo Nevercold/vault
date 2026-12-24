@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 mod identity_provider;
+mod push_service;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use identity_provider::IdentityProvider;
+use push_service::PushService;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
@@ -35,13 +37,22 @@ struct Server {
 
 impl Server {
     fn new(registration: RegistrationMode) -> Server {
-        Self::with_issuers(registration, Vec::new())
+        Self::with(registration, Vec::new(), None)
     }
 
     fn with_issuers(registration: RegistrationMode, issuers: Vec<String>) -> Server {
+        Self::with(registration, issuers, None)
+    }
+
+    fn with(
+        registration: RegistrationMode,
+        issuers: Vec<String>,
+        push_relay: Option<String>,
+    ) -> Server {
         let directory = TempDir::new().unwrap();
         let database = directory.path().join("vault.db");
-        let (runtime, app, url) = Self::run(&database, registration, "127.0.0.1:0", &issuers);
+        let (runtime, app, url) =
+            Self::run(&database, registration, "127.0.0.1:0", &issuers, push_relay);
         Server {
             directory,
             database,
@@ -57,12 +68,14 @@ impl Server {
         registration: RegistrationMode,
         address: &str,
         issuers: &[String],
+        push_relay: Option<String>,
     ) -> (Runtime, Arc<App>, String) {
         let config = Config {
             registration,
             behind_proxy: false,
             storage_limit: STORAGE_LIMIT,
             sso_issuers: issuers.to_vec(),
+            push_relay,
         };
         let app = App::new(Database::open(database).unwrap(), config).unwrap();
         let runtime = Runtime::new().unwrap();
@@ -102,6 +115,7 @@ impl Server {
             RegistrationMode::Open,
             &address,
             &self.issuers,
+            None,
         );
         self.runtime = Some(runtime);
         self.app = app;
@@ -289,7 +303,7 @@ fn servers_cannot_show_old_states_to_a_new_device() {
     server.runtime.take().unwrap().shutdown_background();
     std::thread::sleep(std::time::Duration::from_millis(200));
     let address = server.url.strip_prefix("http://").unwrap();
-    let (runtime, app, _) = Server::run(&old, RegistrationMode::Open, address, &[]);
+    let (runtime, app, _) = Server::run(&old, RegistrationMode::Open, address, &[], None);
     server.runtime = Some(runtime);
     server.app = app;
 
@@ -623,6 +637,61 @@ fn vaults_are_shared_with_verified_contacts() {
     assert_eq!(text(&b, &family, &id, "password"), "three");
     b.forget_vault(&family).unwrap();
     assert_eq!(b.vaults().len(), 1);
+}
+
+#[test]
+fn devices_are_notified_when_a_contact_asks_for_access() {
+    let runtime = Runtime::new().unwrap();
+    let push_service = PushService::start(&runtime);
+    let relay = push_service.start_relay(&runtime);
+    let server = Server::with(RegistrationMode::Open, Vec::new(), Some(relay.clone()));
+    let info = vault_client::server_info(&server.url).unwrap();
+    assert_eq!(info.push_relay, Some(relay.clone()));
+
+    let (mut a, _) = register(&server, "ada@example.org");
+    let (mut b, _) = register(&server, "bob@example.org");
+    let (ada, bob) = (
+        b.find_person("ada@example.org").unwrap(),
+        a.find_person("bob@example.org").unwrap(),
+    );
+    a.add_contact(&bob).unwrap();
+    let settings = EmergencySettings {
+        days: 7,
+        vaults: vec![a.home().unwrap()],
+    };
+    a.set_emergency_access(&bob.user_id, Some(settings))
+        .unwrap();
+    sync(&mut b);
+    b.add_contact(&ada).unwrap();
+
+    assert!(vault_client::push_handle(&relay, "../other".into(), true).is_err());
+    let handle = |token: &str| vault_client::push_handle(&relay, token.into(), true).unwrap();
+    let first = handle("AB12");
+    assert!(!first.contains("AB12") && !first.contains("ab12"));
+    a.set_push(Some(first)).unwrap();
+    b.request_emergency_access(&ada.user_id).unwrap();
+    let request = push_service.next().unwrap();
+    assert_eq!(request.path, "/3/device/ab12");
+    assert_eq!(request.topic, "org.example.vault");
+    let secrets = ["ada", "bob", "example"];
+    assert!(secrets.iter().all(|s| !request.body.contains(s)));
+    // Asking again does not disturb anyone.
+    b.request_emergency_access(&ada.user_id).unwrap();
+    assert!(push_service.next().is_none());
+
+    // The push service does not know this one anymore, so it is not used again.
+    a.set_push(Some(handle("dead"))).unwrap();
+    for expected in [true, false] {
+        a.refuse_emergency_access(&bob.user_id).unwrap();
+        b.request_emergency_access(&ada.user_id).unwrap();
+        assert_eq!(push_service.next().is_some(), expected);
+    }
+
+    a.set_push(Some(handle("ab12"))).unwrap();
+    a.set_push(None).unwrap();
+    a.refuse_emergency_access(&bob.user_id).unwrap();
+    b.request_emergency_access(&ada.user_id).unwrap();
+    assert!(push_service.next().is_none());
 }
 
 #[test]

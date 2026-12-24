@@ -6,14 +6,17 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core core
 COPY key-server key-server
+COPY relay relay
 COPY server server
 COPY cli cli
 RUN cargo build --release --locked --package vault-server --package vault-key-server \
+        --package vault-relay \
     && mkdir -p /out/data /out/backups \
-    && cp target/release/vault-server target/release/vault-key-server /out/
+    && cp target/release/vault-server target/release/vault-key-server \
+        target/release/vault-relay /out/
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /out/vault-server /out/vault-key-server /usr/local/bin/
+COPY --from=build /out/vault-server /out/vault-key-server /out/vault-relay /usr/local/bin/
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 COPY --from=build --chown=nonroot:nonroot /out/backups /backups
 ENV VAULT_DATA=/data \

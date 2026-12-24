@@ -40,7 +40,7 @@ pub use passkey::{NewLogin, Target};
 pub use rules::{Suggestions, suggest_passwords};
 pub use sharing::{Contact, Person};
 pub use sync::{Invitation, Report, Watcher};
-pub use transport::{Http, Transport, server_info};
+pub use transport::{Http, Transport, push_handle, server_info};
 pub use vault_crypto::{QuickKey, RecoveryKey, SecretKey};
 pub use vault_model::{Assertion, Attachment, Item, Passkey};
 pub use vault_protocol::{ErrorCode, Info, RegistrationMode};

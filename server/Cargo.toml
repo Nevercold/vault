@@ -21,6 +21,7 @@ thiserror = "2.0"
 tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+ureq = { version = "3.6", features = ["platform-verifier"] }
 vault-crypto = { path = "../core/crypto" }
 vault-protocol = { path = "../core/protocol" }
 vault-sso = { path = "../core/sso" }

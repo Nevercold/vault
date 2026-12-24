@@ -5992,6 +5992,63 @@
           }
         }
       }
+    },
+    "Notifications" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitteilungen"
+          }
+        }
+      }
+    },
+    "When someone asks for emergency access or wants to join your organization. Apple only learns that there is a notification." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn jemand Notfallzugriff anfordert oder deiner Organisation beitreten möchte. Apple erfährt nur, dass es eine Mitteilung gibt."
+          }
+        }
+      }
+    },
+    "Allow notifications for Vault in the system settings first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaube zuerst in den Systemeinstellungen Mitteilungen für Vault."
+          }
+        }
+      }
+    },
+    "This device can’t receive notifications." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Gerät kann keine Mitteilungen empfangen."
+          }
+        }
+      }
+    },
+    "NOTIFICATION" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etwas braucht deine Aufmerksamkeit. Öffne Vault, um es zu sehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something needs your attention. Open Vault to see it."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

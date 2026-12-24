@@ -24,6 +24,8 @@ pub struct Config {
     /// Identity providers that organizations may use. The server only connects
     /// to these.
     pub sso_issuers: Vec<String>,
+    /// Address of the relay for notifications.
+    pub push_relay: Option<String>,
 }
 
 /// A login between its two steps.
@@ -98,6 +100,13 @@ impl App {
         self.transaction(|tx| {
             tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
             tx.execute("DELETE FROM invites WHERE expires_at < ?1", [now])?;
+            tx.execute(
+                "DELETE FROM push_handles WHERE NOT EXISTS (
+                    SELECT 1 FROM sessions s
+                    WHERE s.user_id = push_handles.user_id AND s.device_id = push_handles.device_id
+                 )",
+                [],
+            )?;
             tx.execute("DELETE FROM org_invites WHERE expires_at < ?1", [now])?;
             tx.execute(
                 "DELETE FROM org_requests WHERE created_at < ?1",

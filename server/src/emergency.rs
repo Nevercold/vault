@@ -7,10 +7,10 @@ use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::{Hash, Id, Role, Signed};
 
-use crate::Error;
 use crate::accounts::{Session, fingerprint, read_user};
 use crate::app::{ensure, now};
 use crate::vaults::role;
+use crate::{Error, push};
 
 const DAY: i64 = 24 * 60 * 60;
 const MAX_DAYS: u64 = 365;
@@ -112,6 +112,15 @@ pub(crate) fn request(
     session: &Session,
     request: api::RequestEmergency,
 ) -> Result<api::Empty, Error> {
+    let is_new: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM emergency
+            WHERE owner_id = ?1 AND contact_id = ?2 AND requested_at IS NULL)",
+        params![request.owner_id.0, session.user_id],
+        |row| row.get(0),
+    )?;
+    if is_new {
+        push::notify(tx, &request.owner_id.0)?;
+    }
     // Asking again does not start the period again.
     let found = tx.execute(
         "UPDATE emergency SET requested_at = coalesce(requested_at, ?3)

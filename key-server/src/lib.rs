@@ -26,6 +26,7 @@ const TICKET_LIFETIME: Duration = Duration::from_secs(15 * 60);
 const MAX_TICKETS: usize = 10_000;
 const MAX_BODY: usize = 64 << 10;
 const MAX_LOGINS: usize = 2;
+const PURPOSE: &str = "vault/v1/key-server/account";
 /// Encrypted with the storage key, to notice a wrong one.
 const CHECK: &str = "check";
 
@@ -117,12 +118,12 @@ pub fn open_database(path: &Path, key: &StorageKey) -> Result<Connection, Error>
     match check {
         Some(check) => {
             let wrong = |_| Error::Internal("the database belongs to another key".into());
-            key.open(CHECK, &check).map_err(wrong)?;
+            key.open(CHECK, "", &check).map_err(wrong)?;
         }
         None => {
             database.execute(
                 "INSERT INTO meta (name, data) VALUES (?1, ?2)",
-                params![CHECK, key.seal(CHECK, &[])?],
+                params![CHECK, key.seal(CHECK, "", &[])?],
             )?;
         }
     }
@@ -198,7 +199,7 @@ impl App {
         let Some(sealed) = sealed else {
             return Ok(None);
         };
-        let account = self.key.open(subject, &sealed)?;
+        let account = self.key.open(PURPOSE, subject, &sealed)?;
         let account =
             serde_json::from_slice(&account).map_err(|e| Error::Internal(e.to_string()))?;
         Ok(Some(account))
@@ -228,7 +229,7 @@ impl App {
         }
         let account = serde_json::to_vec(&request.account);
         let account = Zeroizing::new(account.map_err(|e| Error::Internal(e.to_string()))?);
-        let sealed = self.key.seal(&subject, &account)?;
+        let sealed = self.key.seal(PURPOSE, &subject, &account)?;
         let database = self.database.lock().unwrap_or_else(PoisonError::into_inner);
         database.execute(
             "INSERT OR REPLACE INTO accounts (subject, email, data, updated_at)

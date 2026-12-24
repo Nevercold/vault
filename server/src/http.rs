@@ -17,7 +17,7 @@ use vault_protocol::{Call, ErrorCode};
 use crate::accounts::{self, Session};
 use crate::app::ensure;
 use crate::storage::Payer;
-use crate::{App, Error, emergency, logins, organizations, provisioning, storage, vaults};
+use crate::{App, Error, emergency, logins, organizations, provisioning, push, storage, vaults};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
@@ -27,6 +27,7 @@ pub(crate) type Routes = Router<Arc<App>>;
 
 pub async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), Error> {
     let mut terminate = signal(SignalKind::terminate())?;
+    tokio::spawn(push::run(app.clone()));
     let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
     let server = axum::serve(listener, service);
     // Open polls would delay a graceful shutdown. Transactions are atomic, so
@@ -63,6 +64,7 @@ pub fn router(app: Arc<App>) -> Router {
         app.pairings.open(s.user_id, c.pairing_id.0, c.message)?;
         Ok(api::Empty {})
     });
+    r = private::<api::SetPush>(r, push::set);
     r = private::<api::Logout>(r, |_, tx, s, _| accounts::logout(tx, s));
     r = private::<api::GetAccount>(r, |_, tx, s, _| accounts::get(tx, s));
     r = private::<api::AppendStates>(r, |_, tx, s, c| accounts::append(tx, s, c));
@@ -235,6 +237,7 @@ async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
         api: vec![1],
         capabilities: capabilities.into_iter().map(String::from).collect(),
         registration: app.config.registration,
+        push_relay: app.config.push_relay.clone(),
     })
 }
 

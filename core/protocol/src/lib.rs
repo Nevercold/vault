@@ -10,6 +10,8 @@ pub const MAX_BLOB: usize = 2 << 20;
 /// Most blobs that can be requested at once.
 pub const MAX_FETCH: usize = 16;
 pub const MAX_PAIRING_MESSAGE: usize = 256 << 10;
+/// Most handles in one request to a relay.
+pub const MAX_PUSH: usize = 100;
 /// Messages in one exchange between two devices.
 pub const PAIRING_STEPS: usize = 4;
 
@@ -75,6 +77,9 @@ calls! {
     ReceivePairing => PairingMessage, "pairing/receive";
     OpenKeys => SealedKeys, "keys/open";
     StoreKeys => Empty, "keys/store";
+    SetPush => Empty, "push/set";
+    RegisterPush => PushHandle, "push/register";
+    SendPush => PushSent, "push/send";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +88,9 @@ pub struct Info {
     pub api: Vec<u32>,
     pub capabilities: Vec<String>,
     pub registration: RegistrationMode,
+    /// Address of the relay for notifications, if the server uses one.
+    #[serde(default)]
+    pub push_relay: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -690,6 +698,41 @@ pub struct SetProvisioning {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provisioning {
     pub token: Option<Hash>,
+}
+
+// Notifications
+
+/// Sets or removes the handle for the device of this session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetPush {
+    pub handle: Option<String>,
+}
+
+/// For the relay, which is another server with its own address.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterPush {
+    /// From Apple, in hexadecimal digits.
+    pub token: String,
+    /// Whether the app is a development build.
+    pub sandbox: bool,
+}
+
+/// The address of a device that only the relay can read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushHandle {
+    pub handle: String,
+}
+
+/// From a server to the relay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendPush {
+    pub handles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushSent {
+    /// Handles that will never work again.
+    pub gone: Vec<String>,
 }
 
 // Key server of an organization. It is another server with its own address.

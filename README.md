@@ -20,9 +20,8 @@ This is an early draft. There is a design, a specification of the formats, a ser
 | `cli/` | Command line client | GPL-3.0 |
 | `server/` | Server | AGPL-3.0 |
 | `key-server/` | Keeps the keys of accounts that belong to an organization | AGPL-3.0 |
+| `relay/` | Forwards notifications from servers to Apple | AGPL-3.0 |
 | `apps/` | Client apps and browser extension | GPL-3.0 |
-
-A directory for the push relay will follow.
 
 ## Development
 

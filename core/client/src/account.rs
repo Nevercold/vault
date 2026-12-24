@@ -955,6 +955,13 @@ impl Client {
         self.collect_garbage()
     }
 
+    /// Lets the server send notifications to this device, or ends that. They
+    /// have no contents. `handle` is from [`crate::push_handle`].
+    pub fn set_push(&mut self, handle: Option<String>) -> Result<(), Error> {
+        self.call(&api::SetPush { handle })?;
+        Ok(())
+    }
+
     /// Ends the session on the server. Local data stays.
     pub fn log_out(&mut self) -> Result<(), Error> {
         self.call(&api::Logout {})?;

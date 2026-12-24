@@ -136,6 +136,9 @@ final class AppModel {
         syncState = .idle
         updateSuggestions()
         showLinkedSheet()
+        #if os(iOS)
+            Notifications.refresh(in: self)
+        #endif
     }
 
     /// Opens an invitation, or a link for setting up one-time codes.
@@ -219,8 +222,7 @@ final class AppModel {
         watchTask?.cancel()
         await syncTask?.value
         try await inBackground { try session.removeFromDevice() }
-        QuickUnlock.disable()
-        AutoFillIdentity.removeAll()
+        forgetAccount()
         lock()
         phase = .welcome
     }
@@ -231,9 +233,16 @@ final class AppModel {
         await syncTask?.value
         let directory = directory
         try await inBackground { try removeAccount(directory: directory) }
+        forgetAccount()
+        phase = .welcome
+    }
+
+    private func forgetAccount() {
         QuickUnlock.disable()
         AutoFillIdentity.removeAll()
-        phase = .welcome
+        #if os(iOS)
+            Notifications.forget()
+        #endif
     }
 
     /// Changes something and shows the result.

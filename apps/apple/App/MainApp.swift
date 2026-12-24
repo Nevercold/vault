@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct MainApp: App {
+    #if os(iOS)
+        @UIApplicationDelegateAdaptor private var delegate: AppDelegate
+    #endif
     @State private var model = AppModel()
 
     var body: some Scene {

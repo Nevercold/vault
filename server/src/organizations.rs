@@ -9,7 +9,7 @@ use vault_state::{Hash, Id, Kind, OrgGenesis, OrgRole, OrgState, Organization, S
 
 use crate::accounts::{Session, decode_all, fingerprint, read_user};
 use crate::app::{ensure, now};
-use crate::{Error, logins, provisioning, vaults};
+use crate::{Error, logins, provisioning, push, vaults};
 
 const INVITATION_LIFETIME: i64 = 7 * 24 * 60 * 60;
 /// Open invitations of one admin.
@@ -553,6 +553,12 @@ pub(crate) fn join(
         ],
     )?;
     ensure(found == 1, ErrorCode::NotFound)?;
+    let admin: Id = tx.query_row(
+        "SELECT created_by FROM org_invites WHERE id = ?1",
+        [request.invitation_id.0],
+        |row| row.get(0),
+    )?;
+    push::notify(tx, &admin)?;
     Ok(api::Empty {})
 }
 

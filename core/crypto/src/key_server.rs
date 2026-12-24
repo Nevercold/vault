@@ -61,7 +61,7 @@ impl KeyServerAnswer {
     }
 }
 
-/// Encrypts what a key server stores.
+/// Encrypts what a key server or a relay has to remember.
 pub struct StorageKey(Zeroizing<[u8; 32]>);
 
 impl StorageKey {
@@ -77,15 +77,18 @@ impl StorageKey {
         &self.0
     }
 
-    /// `subject` is the person at the identity provider.
-    pub fn seal(&self, subject: &str, contents: &[u8]) -> Result<Vec<u8>, Error> {
-        let context = context("vault/v1/key-server/account", subject.as_bytes());
-        aead::seal(&self.0, &context, contents)
+    /// `purpose` and `subject` are needed again to open it.
+    pub fn seal(&self, purpose: &str, subject: &str, contents: &[u8]) -> Result<Vec<u8>, Error> {
+        aead::seal(&self.0, &context(purpose, subject.as_bytes()), contents)
     }
 
-    pub fn open(&self, subject: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-        let context = context("vault/v1/key-server/account", subject.as_bytes());
-        aead::open(&self.0, &context, sealed)
+    pub fn open(
+        &self,
+        purpose: &str,
+        subject: &str,
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        aead::open(&self.0, &context(purpose, subject.as_bytes()), sealed)
     }
 }
 
@@ -106,8 +109,10 @@ mod tests {
     #[test]
     fn stored_accounts_cannot_be_swapped() {
         let key = StorageKey::generate().unwrap();
-        let sealed = key.seal("ada", b"keys").unwrap();
-        assert_eq!(key.open("ada", &sealed).unwrap().as_slice(), b"keys");
-        assert!(key.open("bob", &sealed).is_err());
+        let sealed = key.seal("account", "ada", b"keys").unwrap();
+        let opened = key.open("account", "ada", &sealed).unwrap();
+        assert_eq!(opened.as_slice(), b"keys");
+        assert!(key.open("account", "bob", &sealed).is_err());
+        assert!(key.open("other", "ada", &sealed).is_err());
     }
 }

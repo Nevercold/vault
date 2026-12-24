@@ -193,6 +193,18 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (invitation_id, user_id)
     ) STRICT;
 ",
+    "
+    CREATE TABLE push_handles (
+        user_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        device_id BLOB NOT NULL,
+        handle TEXT NOT NULL,
+        PRIMARY KEY (user_id, device_id)
+    ) STRICT;
+    CREATE TABLE push_queue (
+        user_id BLOB PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+",
 ];
 
 pub struct Database(pub(crate) Connection);
