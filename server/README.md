@@ -41,7 +41,7 @@ Clients offer the hybrid key exchange `X25519MLKEM768` first. Use a proxy that s
 
 ## Backups
 
-The server creates a backup when it starts and then every 24 hours. It keeps 7 daily, 4 weekly and 12 monthly ones, and reads all of them back once a day to find damaged files. Copy the directory to another machine.
+The server creates a backup when it starts and then every 24 hours. It keeps 7 daily, 4 weekly and 12 monthly ones, and reads all of them back once a day to find damaged files. Copy the directory to another machine, or [to a bucket](#to-a-bucket).
 
 Check from time to time that you can decrypt a backup. This needs the private key, so do it on your own machine:
 
@@ -56,3 +56,33 @@ vault-server restore --identity backup-key.txt vault-1767225600.db.age
 ```
 
 After that, nobody can sign in until one of their devices has connected and shown its newest state. This prevents an old password from working again. If someone has lost all their devices, verify who they are and run `vault-server release <email>`.
+
+### To a bucket
+
+`compose.s3.yaml` copies new backups to any storage with an S3 interface once an hour. They are already encrypted with your age key. Choose another location than the one of the server, and a bucket that nothing else uses.
+
+Create the bucket with object lock, so that nobody can delete the backups of the last 14 days, not even with the access key. The lifecycle rules remove them after 90 days.
+
+```
+export AWS_ENDPOINT_URL=https://<location>.your-objectstorage.com
+aws s3api create-bucket --bucket <bucket> --object-lock-enabled-for-bucket
+aws s3api put-object-lock-configuration --bucket <bucket> --object-lock-configuration file://server/s3/object-lock.json
+aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration file://server/s3/lifecycle.json
+```
+
+If the provider supports it, create another access key for the server that can only list, read and write objects. Then create `server/.env`, readable only for you:
+
+```
+VAULT_BACKUP_RECIPIENT=age1pq1…
+S3_ENDPOINT=https://<location>.your-objectstorage.com
+S3_BUCKET=<bucket>
+S3_ACCESS_KEY_ID=…
+S3_SECRET_ACCESS_KEY=…
+PING_URL=…
+```
+
+`PING_URL` is optional. It is called after each upload, for services that warn you when the calls stop. The container is also marked as unhealthy when there was no upload for two hours, or no new backup for 26 hours.
+
+```
+docker compose -f server/compose.yaml -f server/compose.s3.yaml up -d
+```
