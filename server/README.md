@@ -61,7 +61,7 @@ After that, nobody can sign in until one of their devices has connected and show
 
 `compose.s3.yaml` copies new backups to any storage with an S3 interface once an hour. They are already encrypted with your age key. Choose another location than the one of the server, and a bucket that nothing else uses.
 
-Create the bucket with object lock, so that nobody can delete the backups of the last 14 days, not even with the access key. The lifecycle rules remove them after 90 days.
+Create the bucket with object lock, so that nobody can delete the backups of the last 14 days, not even with the access key. The lifecycle rules remove them after 90 days. Wait a few minutes before the first upload, because the settings may not apply right away. `aws s3api get-object-retention` shows whether a backup is protected.
 
 ```
 export AWS_ENDPOINT_URL=https://<location>.your-objectstorage.com
