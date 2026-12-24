@@ -3453,58 +3453,6 @@
         }
       }
     },
-    "Add the person as a contact first. You find this in the File menu." : {
-      "localizations" : {
-        "de" : {
-          "variations" : {
-            "device" : {
-              "ipad" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Mehr“ bei den Tresoren."
-                }
-              },
-              "iphone" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Mehr“ bei den Tresoren."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Füge die Person zuerst als Kontakt hinzu. Das findest du im Menü „Ablage“."
-                }
-              }
-            }
-          }
-        },
-        "en" : {
-          "variations" : {
-            "device" : {
-              "ipad" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Add the person as a contact first. You find this in the More menu next to the vaults."
-                }
-              },
-              "iphone" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Add the person as a contact first. You find this in the More menu next to the vaults."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Add the person as a contact first. You find this in the File menu."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Ask for Access" : {
       "localizations" : {
         "de" : {
@@ -6046,6 +5994,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Something needs your attention. Open Vault to see it."
+          }
+        }
+      }
+    },
+    "Add the person as a contact first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge die Person zuerst als Kontakt hinzu."
+          }
+        }
+      }
+    },
+    "The keys of this account have a format that this version doesn’t know. Update the app. If that doesn’t help, the account is too old, and you need a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Schlüssel dieses Accounts haben ein Format, das diese Version nicht kennt. Aktualisiere die App. Wenn das nicht hilft, ist der Account zu alt und du brauchst einen neuen."
           }
         }
       }

@@ -47,6 +47,11 @@ extension Error {
             String(localized: "The storage on the server is full. Delete attachments you no longer need.")
         case .NotFound:
             String(localized: "Nothing was found.")
+        case .OtherVersion:
+            String(
+                localized:
+                    "The keys of this account have a format that this version doesn’t know. Update the app. If that doesn’t help, the account is too old, and you need a new one."
+            )
         case .InvalidLink:
             String(localized: "This link is not complete. Copy the whole invitation link.")
         case .OtherServer:

@@ -150,6 +150,7 @@ struct EmergencyContactForm: View {
     @State private var userId = ""
     @State private var days: UInt64 = 7
     @State private var vaultIds: Set<String> = []
+    @State private var isAddingContact = false
 
     static func title(days: UInt64) -> String {
         days == 0
@@ -182,10 +183,13 @@ struct EmergencyContactForm: View {
                 if let contact {
                     LabeledContent("Contact", value: contact.email)
                 } else {
-                    Picker("Contact", selection: $userId) {
-                        Text("Choose").tag("")
-                        ForEach(candidates, id: \.userId) { Text($0.email).tag($0.userId) }
+                    if !candidates.isEmpty {
+                        Picker("Contact", selection: $userId) {
+                            Text("Choose").tag("")
+                            ForEach(candidates, id: \.userId) { Text($0.email).tag($0.userId) }
+                        }
                     }
+                    Button("New Contact…") { isAddingContact = true }
                 }
                 Picker("Waiting Period", selection: $days) {
                     ForEach([0, 1, 3, 7, 14, 30, 90] as [UInt64], id: \.self) {
@@ -194,7 +198,7 @@ struct EmergencyContactForm: View {
                 }
             } footer: {
                 if contact == nil, candidates.isEmpty {
-                    Text("Add the person as a contact first. You find this in the File menu.")
+                    Text("Add the person as a contact first.")
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Choose a period in which you would notice a request that you don’t want.")
@@ -212,6 +216,7 @@ struct EmergencyContactForm: View {
                 }
             }
         }
+        .sheet(isPresented: $isAddingContact) { AddContactView() }
         .onAppear {
             if let contact {
                 (userId, days, vaultIds) = (contact.userId, contact.days, Set(contact.vaultIds))

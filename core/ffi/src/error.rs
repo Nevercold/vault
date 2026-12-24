@@ -47,6 +47,9 @@ pub enum VaultError {
     StorageFull,
     #[error("not found")]
     NotFound,
+    /// The keys of an account have a format this version does not know.
+    #[error("unknown format of the keys")]
+    OtherVersion,
     #[error("this is not a complete invitation link")]
     InvalidLink,
     #[error("the invitation is for an account on another server")]
@@ -108,6 +111,7 @@ impl From<Error> for VaultError {
                 VaultError::Tampered(error.to_string())
             }
             Error::Crypto(vault_crypto::Error::KeyText) => VaultError::InvalidKey,
+            Error::Crypto(vault_crypto::Error::UnsupportedSuite) => VaultError::OtherVersion,
             Error::Refused(code) => match code {
                 ErrorCode::Unauthorized
                 | ErrorCode::FreshLoginRequired
