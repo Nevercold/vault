@@ -108,6 +108,12 @@ fn open_item(
     Ok(Item::open(&blob, key, &position(vault_id, item_id, entry))?)
 }
 
+fn next_revision(revision: u64) -> Result<u64, Error> {
+    revision
+        .checked_add(1)
+        .ok_or(vault_model::Error::InvalidList.into())
+}
+
 /// Hashes of all blocks of an item's attachments.
 fn blocks(item: &Item) -> Vec<Hash> {
     attachments(item).flat_map(|file| file.blocks).collect()
@@ -570,7 +576,7 @@ impl LocalVault {
         item: Item,
         deleted_at: Option<u64>,
     ) -> Result<(), Error> {
-        let revision = self.working.entries.get(&id).map_or(0, |e| e.revision) + 1;
+        let revision = next_revision(self.working.entries.get(&id).map_or(0, |e| e.revision))?;
         let (_, key) = self.key()?;
         let entry = seal_item(store, key, *self.id(), id, &item, revision, deleted_at)?;
         self.working.entries.insert(id, entry);
@@ -622,6 +628,7 @@ impl LocalVault {
 
         let (payload, _) = signed.verify(Kind::Manifest)?;
         let theirs = Manifest::decode(payload)?;
+        // Verified by now, also if the states have diverged.
         let newest = match lists.last().map(decode_list).transpose()? {
             Some(list) if list.number > self.state.members().number => list,
             _ => self.state.members().clone(),
@@ -720,7 +727,7 @@ impl LocalVault {
             for (id, entry) in &mut list.entries {
                 // Unreadable items stay as they are.
                 if let Some(item) = self.items.get(id) {
-                    let revision = entry.revision + 1;
+                    let revision = next_revision(entry.revision)?;
                     let vault_id = *self.id();
                     *entry = seal_item(
                         store,
@@ -1069,7 +1076,10 @@ impl Merge<'_> {
             return Ok(entry);
         }
         match self.open(id, &entry, key) {
-            Ok(item) => self.seal(id, &item, entry.revision + 1, entry.deleted_at),
+            Ok(item) => {
+                let revision = next_revision(entry.revision)?;
+                self.seal(id, &item, revision, entry.deleted_at)
+            }
             Err(_) => Ok(entry),
         }
     }
@@ -1091,7 +1101,8 @@ impl Merge<'_> {
         if merged == our_item && self.ours.0 == target && ours.revision > theirs.revision {
             return Ok(ours);
         }
-        self.seal(id, &merged, ours.revision.max(theirs.revision) + 1, None)
+        let revision = next_revision(ours.revision.max(theirs.revision))?;
+        self.seal(id, &merged, revision, None)
     }
 }
 

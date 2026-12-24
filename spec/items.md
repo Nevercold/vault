@@ -12,6 +12,8 @@ clock = (millis: u, counter: u, device_id: id)
 
 Clocks are compared in this order. `millis` is limited to 2^48 - 1 and `counter` to 2^32 - 1. Larger values are rejected.
 
+A device writes with a clock that is higher than all it has seen. It ignores clocks that are more than 24 hours ahead of its own time. Otherwise a member of a shared vault could make the clocks of all others run out. When it changes a field that has such a write, it first gives the write a clock of its own.
+
 For a new write, a device takes the larger of its own time and the largest `millis` it has seen. If that equals the largest one seen, it uses the largest `counter` seen for it plus one, otherwise zero. An edit made after seeing another edit therefore always wins, even if the device's own time is behind.
 
 ## 2. Item

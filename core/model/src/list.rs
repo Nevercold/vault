@@ -88,7 +88,7 @@ impl ItemList {
             return Err(Error::HashMismatch);
         }
         let padded = vault_crypto::open_list(key, vault_id, seq, sealed)?;
-        ItemList::decode(unpad(&padded)?)
+        ItemList::decode(unpad(&padded, MAX_LIST)?)
     }
 }
 

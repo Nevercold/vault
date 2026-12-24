@@ -276,6 +276,12 @@ impl Client {
         }
         for _ in 0..3 {
             self.sync_vault(vault_id)?;
+            // The new list names the newest state of the organization. After
+            // that, nobody would notice who has left before.
+            match self.renew_org_vault(vault_id) {
+                Err(Error::Refused(api::ErrorCode::Conflict)) => continue,
+                other => other?,
+            }
             let mut members = self.vault(vault_id)?.state.members().members.clone();
             let old = members.iter().position(|m| m.user_id == *user_id);
             let old = old.map(|index| members.remove(index));

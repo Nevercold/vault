@@ -70,6 +70,30 @@ impl Item {
         self.set(name, Value::Null, clock)
     }
 
+    /// Gives writes of a field that are too far ahead of the local time a new
+    /// clock. Nobody could replace them otherwise.
+    pub fn repair_clocks(
+        &mut self,
+        name: &str,
+        source: &mut ClockSource,
+        now_millis: u64,
+    ) -> Result<(), Error> {
+        let Some(writes) = self.fields.get_mut(name) else {
+            return Ok(());
+        };
+        let wrong: Vec<Clock> = writes
+            .keys()
+            .filter(|clock| !clock.is_plausible(now_millis))
+            .copied()
+            .collect();
+        for clock in wrong {
+            if let Some(value) = writes.remove(&clock) {
+                writes.insert(source.tick(now_millis)?, value);
+            }
+        }
+        Ok(())
+    }
+
     pub fn merge(&mut self, other: &Item) {
         for (name, writes) in &other.fields {
             for (clock, value) in writes {
@@ -91,11 +115,11 @@ impl Item {
         }
     }
 
-    pub fn observe(&self, source: &mut ClockSource) {
+    pub fn observe(&self, source: &mut ClockSource, now_millis: u64) {
         self.fields
             .values()
             .flat_map(BTreeMap::keys)
-            .for_each(|clock| source.observe(clock));
+            .for_each(|clock| source.observe(clock, now_millis));
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -162,6 +186,6 @@ impl Item {
         position: &ItemRef,
     ) -> Result<Item, Error> {
         let padded = sealed.open(vault_key, position)?;
-        Item::decode(unpad(&padded)?)
+        Item::decode(unpad(&padded, MAX_ITEM)?)
     }
 }

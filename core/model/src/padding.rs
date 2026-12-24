@@ -22,7 +22,10 @@ pub(crate) fn pad(content: &[u8], max: usize) -> Result<Zeroizing<Vec<u8>>, Erro
     Ok(padded)
 }
 
-pub(crate) fn unpad(padded: &[u8]) -> Result<&[u8], Error> {
+pub(crate) fn unpad(padded: &[u8], max: usize) -> Result<&[u8], Error> {
+    if padded.len() > max {
+        return Err(Error::TooLarge);
+    }
     let (prefix, rest) = padded.split_first_chunk().ok_or(Error::Padding)?;
     let length = u32::from_be_bytes(*prefix) as usize;
     let (content, padding) = rest.split_at_checked(length).ok_or(Error::Padding)?;
@@ -50,7 +53,8 @@ mod tests {
             let content = vec![7; length];
             let padded = pad(&content, MAX_ITEM).unwrap();
             assert_eq!(padded.len(), total);
-            assert_eq!(unpad(&padded).unwrap(), content);
+            assert_eq!(unpad(&padded, MAX_ITEM).unwrap(), content);
+            assert_eq!(unpad(&padded, total - 1), Err(Error::TooLarge));
         }
         assert_eq!(pad(&vec![0; MAX_ITEM], MAX_ITEM), Err(Error::TooLarge));
     }
@@ -65,7 +69,7 @@ mod tests {
         let mut wrong_length = padded.clone();
         wrong_length[0] = 0xff;
         for bad in [&nonzero[..], &longer, &wrong_length, &padded[..100], &[]] {
-            assert_eq!(unpad(bad), Err(Error::Padding));
+            assert_eq!(unpad(bad, MAX_ITEM), Err(Error::Padding));
         }
     }
 }

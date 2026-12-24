@@ -98,7 +98,7 @@ impl Attachment {
             last,
         };
         let padded = self.key.open(&position, sealed)?;
-        let content = unpad(&padded)?;
+        let content = unpad(&padded, MAX_BLOCK)?;
         let expected = if last {
             self.size - (number * Self::BLOCK) as u64
         } else {

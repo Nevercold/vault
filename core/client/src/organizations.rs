@@ -40,6 +40,8 @@ const ATTEMPTS: usize = 3;
 pub const LOGIN_REDIRECT: &str = "digital.wltr.vault:/login";
 /// Requests are checked while their invitation is valid.
 const MAX_LOGIN_AGE: u64 = 8 * 24 * 60 * 60;
+/// Confirmation services check them right away.
+const MAX_SERVICE_LOGIN_AGE: u64 = 24 * 60 * 60;
 
 /// Whether an item is a record of the client that users don't see.
 pub fn is_record(item: &crate::Item) -> bool {
@@ -116,6 +118,9 @@ pub struct OrgPerson {
     pub role: OrgRole,
     /// Whether the identity provider has ended the access of this person.
     pub deactivated: bool,
+    /// Whether the server has another key of this person than the
+    /// organization. See [`Client::invite_again`].
+    pub has_new_identity: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +131,23 @@ pub struct OrgRequest {
     pub fingerprint: Hash,
     /// Verified name from the identity provider.
     pub login: Option<String>,
+    /// What the user has noted when they created the invitation.
+    pub note: String,
+    /// Role of the member whose identity would be replaced.
+    pub replaces: Option<OrgRole>,
+    /// False if the invitation was not made for this. Members can only be
+    /// replaced with [`Client::invite_again`].
+    pub is_expected: bool,
+}
+
+/// What the user has stored about an invitation.
+struct InvitationRecord {
+    item_id: Id,
+    note: String,
+    secret: Zeroizing<Hash>,
+    /// The member who gets a new identity. Other invitations are only for
+    /// people who are not members yet.
+    member: Option<Id>,
 }
 
 /// An invitation that nobody has used yet.
@@ -214,17 +236,25 @@ fn owners(state: &OrgState) -> Vec<Member> {
         .collect()
 }
 
-/// Members that a vault should have, given the newest state.
-fn current_members(list: &MemberList, state: &OrgState) -> Vec<Member> {
+/// Members that a vault should have, given the newest state. People who have
+/// left since the list was signed are not among them, even if they are back.
+fn current_members(list: &MemberList, organization: &Organization) -> Vec<Member> {
+    let state = organization.current();
     if state.owners_vault == list.vault_id {
         return owners(state);
     }
+    let since = list.organization.map_or(1, |(number, _)| number);
     let members = list.members.iter().filter_map(|member| {
-        let current = state.member(&member.user_id)?;
-        if current.role < OrgRole::Member {
+        let states = organization.states().filter(|s| s.number >= since);
+        let roles: Option<Vec<OrgRole>> = states
+            .map(|s| s.member(&member.user_id).map(|m| m.role))
+            .collect();
+        let lowest = roles?.into_iter().min()?;
+        if lowest < OrgRole::Member {
             return None;
         }
-        let role = if member.role == Role::Manage && current.role < OrgRole::Admin {
+        let current = state.member(&member.user_id)?;
+        let role = if member.role == Role::Manage && lowest < OrgRole::Admin {
             Role::Write
         } else {
             member.role
@@ -290,12 +320,20 @@ impl Client {
         self.collect_garbage()
     }
 
-    fn invitation(&self, invitation_id: &Id) -> Option<(Id, String, Zeroizing<Hash>)> {
+    fn invitation(&self, invitation_id: &Id) -> Option<InvitationRecord> {
         let mut records = self.records(INVITATION_TYPE);
         let (id, item) =
             records.find(|(_, item)| bytes(item, "invitation") == Some(*invitation_id))?;
-        let note = item.text("title").unwrap_or_default().to_owned();
-        Some((*id, note, Zeroizing::new(bytes(item, "secret")?)))
+        let member = match item.get("member") {
+            Some(_) => Some(bytes(item, "member")?),
+            None => None,
+        };
+        Some(InvitationRecord {
+            item_id: *id,
+            note: item.text("title").unwrap_or_default().to_owned(),
+            secret: Zeroizing::new(bytes(item, "secret")?),
+            member,
+        })
     }
 
     fn organization(&self, id: &Hash) -> Result<&Org, Error> {
@@ -339,24 +377,25 @@ impl Client {
         organizations
             .map(|(id, org)| {
                 let state = org.state.current();
-                let email = |user_id: &Id| {
+                let members = state.members.iter().map(|m| {
                     let mut users = org.data.users.iter();
-                    let user = users.find(|u| u.user_id.0 == *user_id)?;
-                    Some(user.email.clone())
-                };
-                let members = state.members.iter().map(|m| OrgPerson {
-                    user_id: m.user_id,
-                    email: email(&m.user_id),
-                    fingerprint: m.fingerprint,
-                    role: m.role,
-                    deactivated: org.data.deactivated.contains(&m.user_id.into()),
+                    let user = users.find(|u| u.user_id.0 == m.user_id);
+                    OrgPerson {
+                        user_id: m.user_id,
+                        email: user.map(|user| user.email.clone()),
+                        fingerprint: m.fingerprint,
+                        role: m.role,
+                        deactivated: org.data.deactivated.contains(&m.user_id.into()),
+                        has_new_identity: user
+                            .is_some_and(|user| verify_bundle(user, &m.fingerprint).is_err()),
+                    }
                 });
                 let open = org.data.invitations.iter().filter(|i| i.request.is_none());
                 let invitations = open.filter_map(|invitation| {
-                    let (_, note, _) = self.invitation(&invitation.invitation_id.0)?;
+                    let record = self.invitation(&invitation.invitation_id.0)?;
                     Some(OpenInvitation {
                         invitation_id: invitation.invitation_id.0,
-                        note,
+                        note: record.note,
                         expires_at: invitation.expires_at,
                     })
                 });
@@ -488,8 +527,7 @@ impl Client {
         // The answer may start with states that are already known.
         let first_new = states.len() + all.len() - organization.states().count();
         all.extend(remote.states.into_iter().skip(first_new));
-        let sso = organization.current().sso.as_ref();
-        let logins = self.verify_logins(id, sso, &remote.invitations);
+        let logins = self.verify_logins(id, organization.current(), &remote.invitations);
         let org = Org {
             state: Arc::new(organization),
             data: OrgData {
@@ -559,7 +597,7 @@ impl Client {
 
     /// Replaces the key of a vault if someone has left, and after the keys of
     /// the organization were replaced.
-    fn renew_org_vault(&mut self, id: &Hash) -> Result<(), Error> {
+    pub(crate) fn renew_org_vault(&mut self, id: &Hash) -> Result<(), Error> {
         let vault = self.vault(id)?;
         let Some(organization) = vault.organization.clone().filter(|_| vault.available) else {
             return Ok(());
@@ -575,7 +613,7 @@ impl Client {
         if !manages || named.number == state.number {
             return Ok(());
         }
-        let members = current_members(list, state);
+        let members = current_members(list, &organization);
         let signer = vault.list_signer()?;
         let up_to_date = members == list.members
             && (signer == state.root || state.role_of(&signer) >= Some(OrgRole::Admin))
@@ -992,10 +1030,43 @@ impl Client {
     pub fn invite(&mut self, id: &Hash, note: &str) -> Result<String, Error> {
         self.refresh_organization(id)?;
         self.require_org_role(id, OrgRole::Admin)?;
-        self.create_invitation(id, note, false)
+        self.create_invitation(id, note, None, false)
     }
 
-    fn create_invitation(&mut self, id: &Hash, note: &str, open: bool) -> Result<String, Error> {
+    /// Creates a link for a member who has replaced their identity. Only this
+    /// person can use it, and other links can't be used for this. Owners have
+    /// to be removed and invited as new members, because someone else may know
+    /// the root key.
+    pub fn invite_again(&mut self, id: &Hash, user_id: &Id) -> Result<String, Error> {
+        self.refresh_organization(id)?;
+        let org = self.organization(id)?;
+        let member = org.state.current().member(user_id);
+        let role = member.ok_or(Error::NotFound)?.role;
+        if role == OrgRole::Owner {
+            return Err(Error::NotPermitted);
+        }
+        let mut users = org.data.users.iter();
+        let user = users.find(|u| u.user_id.0 == *user_id);
+        let note = user.map(|u| u.email.clone()).unwrap_or_default();
+        // Only the root key may change the entries of others than members.
+        self.require_org_role(
+            id,
+            if role == OrgRole::Member {
+                OrgRole::Admin
+            } else {
+                OrgRole::Owner
+            },
+        )?;
+        self.create_invitation(id, &note, Some(user_id), false)
+    }
+
+    fn create_invitation(
+        &mut self,
+        id: &Hash,
+        note: &str,
+        member: Option<&Id>,
+        open: bool,
+    ) -> Result<String, Error> {
         let home = self.home().ok_or(Error::NotFound)?;
         let invitation_id: Id = vault_crypto::random()?;
         let secret: Zeroizing<Hash> = Zeroizing::new(vault_crypto::random()?);
@@ -1003,6 +1074,9 @@ impl Client {
             item.set_text("type", INVITATION_TYPE)?;
             item.set_text("title", note)?;
             item.set("invitation", Value::Bytes(invitation_id.to_vec()))?;
+            if let Some(member) = member {
+                item.set("member", Value::Bytes(member.to_vec()))?;
+            }
             item.set("secret", Value::Bytes(secret.to_vec()))
         })?;
         self.call(&api::CreateInvitation {
@@ -1048,7 +1122,7 @@ impl Client {
     fn forget_invitation(&mut self, invitation_id: &Id) -> Result<(), Error> {
         let home = self.home().ok_or(Error::NotFound)?;
         match self.invitation(invitation_id) {
-            Some((item_id, ..)) => self.delete_item(&home, &item_id),
+            Some(record) => self.delete_item(&home, &record.item_id),
             None => Ok(()),
         }
     }
@@ -1137,7 +1211,7 @@ impl Client {
             .filter_map(|invitation| {
                 let invitation_id = invitation.invitation_id.0;
                 let request = invitation.request.as_ref()?;
-                let (_, _, secret) = self.invitation(&invitation_id)?;
+                let record = self.invitation(&invitation_id)?;
                 let bundle = Signed::decode(&request.user.key_bundle.0).ok()?;
                 let (_, fingerprint) = bundle.verify(Kind::KeyBundle).ok()?;
                 verify_bundle(&request.user, &fingerprint).ok()?;
@@ -1148,7 +1222,17 @@ impl Client {
                     user_id,
                     fingerprint,
                 };
-                expected.verify(&secret, &request.code.0).ok()?;
+                expected.verify(&record.secret, &request.code.0).ok()?;
+                // Whoever has the link chooses the id. An invitation for a new
+                // person must not give them the place of a member.
+                let entry = org.state.current().member(&user_id);
+                let is_expected = match (record.member, entry) {
+                    (None, None) => true,
+                    (Some(member), Some(entry)) => {
+                        member == user_id && entry.role != OrgRole::Owner
+                    }
+                    _ => false,
+                };
                 Some(OrgRequest {
                     invitation_id,
                     email: request.user.email.clone(),
@@ -1159,6 +1243,9 @@ impl Client {
                         .logins
                         .as_ref()
                         .and_then(|logins| logins.get(&user_id.into()).cloned()),
+                    note: record.note,
+                    replaces: entry.map(|m| m.role),
+                    is_expected,
                 })
             })
             .collect()
@@ -1183,16 +1270,23 @@ impl Client {
             .into_iter()
             .find(|r| r.invitation_id == *invitation_id)
             .ok_or(Error::NotFound)?;
+        if !request.is_expected {
+            return Err(Error::OtherInvitation);
+        }
         let state = self.organization(id)?.state.current();
         if role == OrgRole::Member && state.sso.is_some() && request.login.is_none() {
             return Err(Error::MissingLogin);
         }
         // Only the root key may change other entries than those of members.
-        let known = state.member(&request.user_id).map_or(role, |m| m.role);
-        let with_root = known != OrgRole::Member;
+        let with_root = request.replaces.unwrap_or(role) != OrgRole::Member;
         self.change_organization(id, with_root, Some(*invitation_id), |state| {
             let mut members = state.members.iter_mut();
-            match members.find(|m| m.user_id == request.user_id) {
+            let entry = members.find(|m| m.user_id == request.user_id);
+            // Someone else may have changed it in the meantime.
+            if entry.as_ref().map(|m| m.role) != request.replaces {
+                return Err(Error::Busy);
+            }
+            match entry {
                 Some(member) => member.fingerprint = request.fingerprint,
                 None => state.members.push(OrgMember {
                     user_id: request.user_id,
@@ -1231,12 +1325,12 @@ impl Client {
         let mut invitations = self.organization(id)?.data.invitations.iter();
         let known = invitations.find_map(|invitation| {
             let invitation_id = invitation.invitation_id.0;
-            let (_, _, secret) = self.invitation(&invitation_id)?;
-            invitation.open.then_some((invitation_id, secret))
+            let record = self.invitation(&invitation_id)?;
+            invitation.open.then_some((invitation_id, record.secret))
         });
         match known {
             Some((invitation_id, secret)) => self.invitation_link(id, &invitation_id, &secret),
-            None => self.create_invitation(id, "", true),
+            None => self.create_invitation(id, "", None, true),
         }
     }
 
@@ -1324,12 +1418,17 @@ impl Client {
     fn verify_logins(
         &self,
         org_id: &Hash,
-        sso: Option<&OrgSso>,
+        state: &OrgState,
         invitations: &[api::OrgInvitation],
     ) -> Option<BTreeMap<api::Id, String>> {
         let mut names = BTreeMap::new();
-        let Some(sso) = sso else {
+        let Some(sso) = &state.sso else {
             return Some(names);
+        };
+        let max_age = if self.own_role(state) == Some(OrgRole::Confirmer) {
+            MAX_SERVICE_LOGIN_AGE
+        } else {
+            MAX_LOGIN_AGE
         };
         let mut keys: Option<Keys> = None;
         for invitation in invitations {
@@ -1351,7 +1450,7 @@ impl Client {
                 client_id: &sso.client_id,
                 nonce: &login_nonce(org_id, &request.user.user_id.0, &fingerprint),
                 now: now() / 1000,
-                max_age: MAX_LOGIN_AGE,
+                max_age,
             };
             if let Ok(claims) = vault_sso::verify(token, keys.as_ref()?, &expected) {
                 names.insert(request.user.user_id, claims.name().to_owned());
@@ -1520,7 +1619,7 @@ impl Client {
             vaults.push(OrgVaultInfo {
                 id: vault_id,
                 name: title.unwrap_or_default().to_owned(),
-                managed: current_members(list, state.current())
+                managed: current_members(list, &state)
                     .iter()
                     .any(|m| m.role == Role::Manage),
                 member: vault.role(&self.fingerprint()).is_some(),
@@ -1545,8 +1644,8 @@ impl Client {
             .find(|entry| entry.vault_id.0 == *vault_id)
             .ok_or(Error::NotFound)?;
         let vault = self.open_with_recovery(id, &self.recovery_keys(id)?, entry)?;
-        let state = self.organization(id)?.state.current();
-        let mut members = current_members(vault.state.members(), state);
+        let organization = &self.organization(id)?.state;
+        let mut members = current_members(vault.state.members(), organization);
         members.retain(|m| m.user_id != self.user_id());
         members.push(Member {
             user_id: self.user_id(),

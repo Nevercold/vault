@@ -57,6 +57,10 @@ pub enum VaultError {
     /// The user has to log in at the identity provider of the organization.
     #[error("a login is required")]
     LoginRequired,
+    /// Members with new keys need an invitation from
+    /// [`crate::Session::invite_again`], which nobody else can use.
+    #[error("this invitation was not made for this person")]
+    OtherInvitation,
     #[error("this person has not logged in at the identity provider")]
     MissingLogin,
     #[error("the server does not work with this identity provider")]
@@ -93,6 +97,7 @@ impl From<Error> for VaultError {
             Error::NotFound => VaultError::NotFound,
             Error::InvalidLink => VaultError::InvalidLink,
             Error::OtherServer => VaultError::OtherServer,
+            Error::OtherInvitation => VaultError::OtherInvitation,
             Error::MissingLogin => VaultError::MissingLogin,
             Error::Sso(error) => VaultError::LoginFailed(error.to_string()),
             Error::NotPermitted | Error::HomeVault => VaultError::NotPermitted,

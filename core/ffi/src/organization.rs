@@ -120,6 +120,8 @@ pub struct OrganizationMember {
     pub is_self: bool,
     /// Whether the identity provider has ended the access of this person.
     pub is_deactivated: bool,
+    /// Whether this person has replaced their keys and needs a new invitation.
+    pub has_new_keys: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -128,6 +130,12 @@ pub struct JoinRequest {
     pub email: String,
     /// Verified name from the identity provider.
     pub login: Option<String>,
+    /// Whom the invitation was for.
+    pub note: String,
+    /// Role of the member who would get new keys.
+    pub replaces: Option<OrganizationRole>,
+    /// False if the invitation was for someone else. It can only be declined.
+    pub is_expected: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -175,6 +183,7 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
                 role: member.role.into(),
                 is_self,
                 is_deactivated: member.deactivated,
+                has_new_keys: member.has_new_identity,
             }
         });
         let requests = organization.requests.into_iter();
@@ -191,6 +200,9 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
                     invitation_id: to_hex(&request.invitation_id),
                     email: request.email,
                     login: request.login,
+                    note: request.note,
+                    replaces: request.replaces.map(OrganizationRole::from),
+                    is_expected: request.is_expected,
                 })
                 .collect(),
             invitations: invitations
@@ -277,6 +289,13 @@ impl Session {
     pub fn invite(&self, id: &str, note: &str) -> Result<String> {
         let id = from_hex(id)?;
         self.update(|client| client.invite(&id, note))
+    }
+
+    /// Returns a link for a member who has replaced their keys. Owners have to
+    /// be removed and invited with [`Self::invite`].
+    pub fn invite_again(&self, id: &str, user_id: &str) -> Result<String> {
+        let (id, user) = (from_hex(id)?, from_hex(user_id)?);
+        self.update(|client| client.invite_again(&id, &user))
     }
 
     /// Also declines the request of a person who has used the invitation.

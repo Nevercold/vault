@@ -163,6 +163,8 @@ struct OrganizationView: View {
     @State private var removed: OrganizationMember?
     @State private var newOwner: OrganizationMember?
     @State private var newService: JoinRequest?
+    @State private var replaced: JoinRequest?
+    @State private var invitedAgain: OrganizationMember?
     @State private var opened: OrganizationVault?
 
     private var organization: Organization? {
@@ -198,6 +200,9 @@ struct OrganizationView: View {
         .sheetSize(width: 520, height: 540)
         .task { await loadVaults() }
         .sheet(isPresented: $isInviting) { InviteView(organizationId: id) }
+        .sheet(isPresented: Binding { invitedAgain != nil } set: { if !$0 { invitedAgain = nil } }) {
+            InviteView(organizationId: id, member: invitedAgain)
+        }
         .sheet(isPresented: $isRenaming) { OrganizationNameView(organization: organization) }
         .sheet(isPresented: $isEditingProvider) {
             if let organization { IdentityProviderView(organization: organization) }
@@ -245,6 +250,17 @@ struct OrganizationView: View {
         } message: {
             Text("It can add anyone as a member after their login, without asking you. It gets no access to vaults.")
         }
+        .alert(
+            "Replace the keys of \(replaced?.email ?? "")?",
+            isPresented: Binding { replaced != nil } set: { if !$0 { replaced = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Replace Keys") {
+                if let invitation = replaced?.invitationId { accept(invitation) }
+            }
+        } message: {
+            Text("Whoever has used the invitation takes the place of this member, with the same role. Ask them first whether they have new keys.")
+        }
         .alert("Leave “\(organization?.name ?? "")”?", isPresented: $isLeaving) {
             Button("Cancel", role: .cancel) {}
             Button("Leave") {
@@ -276,9 +292,11 @@ struct OrganizationView: View {
                         run { [id] in try $0.cancelInvitation(id: id, invitationId: request.invitationId) }
                     }
                     .accessibilityLabel("Decline \(request.email)")
-                    if organization.identityProvider == nil || request.login != nil {
-                        Button("Accept") {
-                            run { [id] in try $0.acceptRequest(id: id, invitationId: request.invitationId) }
+                    if !request.isExpected {
+                        EmptyView()
+                    } else if organization.identityProvider == nil || request.login != nil {
+                        Button(request.replaces == nil ? "Accept" : "Accept…") {
+                            if request.replaces == nil { accept(request.invitationId) } else { replaced = request }
                         }
                         .accessibilityLabel("Accept \(request.email)")
                     } else if organization.isOwner {
@@ -291,6 +309,12 @@ struct OrganizationView: View {
                         Text("Logged in as \(login)")
                     } else if organization.identityProvider != nil {
                         Text("Login could not be verified")
+                    }
+                    if !request.note.isEmpty { Text("Invitation for \(request.note)") }
+                    if !request.isExpected {
+                        Text("This invitation can’t be used for an existing member")
+                    } else if request.replaces != nil {
+                        Text("Replaces the keys of a member")
                     }
                 }
                 .buttonsInRow()
@@ -327,7 +351,13 @@ struct OrganizationView: View {
             } else {
                 Text(member.role.title)
             }
-            if !member.isSelf, organization.isOwner || (organization.isAdmin && member.role == .member) {
+            let mayChange = !member.isSelf && (organization.isOwner || (organization.isAdmin && member.role == .member))
+            if mayChange, member.hasNewKeys, member.role != .owner {
+                Button("Invite Again…") { invitedAgain = member }
+                    .accessibilityLabel("Invite \(member.name) again")
+                    .buttonStyle(.borderless)
+            }
+            if mayChange {
                 Button("Remove \(member.name)", systemImage: "minus.circle") { removed = member }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -336,6 +366,9 @@ struct OrganizationView: View {
         } label: {
             Text(member.name)
             if member.isDeactivated { Text("Deactivated by the identity provider") }
+            if member.hasNewKeys, !member.isSelf {
+                Text(member.role == .owner ? "Has new keys. Remove and invite this person." : "Has new keys")
+            }
         }
     }
 
@@ -425,6 +458,10 @@ struct OrganizationView: View {
         }
     }
 
+    private func accept(_ invitation: String) {
+        run { [id] in try $0.acceptRequest(id: id, invitationId: invitation) }
+    }
+
     private func setRole(_ role: OrganizationRole, of user: String) {
         run { [id] in try $0.setOrganizationRole(id: id, userId: user, role: role) }
     }
@@ -488,6 +525,8 @@ private struct DeleteOrganizationView: View {
 /// Creates a link for one person.
 private struct InviteView: View {
     let organizationId: String
+    /// Someone who has new keys. The link is only for them.
+    var member: OrganizationMember?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -514,7 +553,7 @@ private struct InviteView: View {
                         )
                         .foregroundStyle(.secondary)
                     }
-                } else {
+                } else if member == nil {
                     Section {
                         TextField("Name", text: $name, prompt: Text("Who is it for?"))
                             .fieldLabel("Name")
@@ -547,16 +586,23 @@ private struct InviteView: View {
             }
         }
         .sheetSize(width: 440)
+        .onAppear {
+            guard let member, link == nil else { return }
+            name = member.name
+            create()
+        }
     }
 
     private func create() {
         isWorking = true
         message = nil
         name = name.trimmingCharacters(in: .whitespaces)
-        let (id, name) = (organizationId, name)
+        let (id, name, user) = (organizationId, name, member?.userId)
         Task {
             do {
-                link = try await model.perform { try $0.invite(id: id, note: name) }
+                link = try await model.perform {
+                    if let user { try $0.inviteAgain(id: id, userId: user) } else { try $0.invite(id: id, note: name) }
+                }
             } catch {
                 message = error.userMessage
             }

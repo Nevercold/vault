@@ -25,7 +25,7 @@ fn later_edit_wins_even_if_the_clock_is_behind() {
     item.set("password", text("first"), fast.tick(9_000_000).unwrap())
         .unwrap();
 
-    item.observe(&mut slow);
+    item.observe(&mut slow, 1_000);
     item.set("password", text("second"), slow.tick(1_000).unwrap())
         .unwrap();
     assert_eq!(item.text("password"), Some("second"));
@@ -77,6 +77,39 @@ fn history_is_limited() {
     }
     assert_eq!(item.history("password").count(), HISTORY);
     assert_eq!(Item::decode(&item.encode()), Ok(item));
+}
+
+#[test]
+fn clocks_in_the_far_future_block_nobody() {
+    let last = Clock {
+        millis: (1 << 48) - 1,
+        counter: (1 << 32) - 1,
+        device_id: [9; 16],
+    };
+    let (now, mut source) = (1_000_000, ClockSource::new([1; 16]));
+    let mut item = Item::new();
+    item.set("title", text("blocked"), last).unwrap();
+    item.observe(&mut source, now);
+    let next = source.tick(now).unwrap();
+    assert_eq!((next.millis, next.counter), (now, 0));
+
+    assert_eq!(item.set("title", text("mine"), next), Err(Error::Clock));
+    item.repair_clocks("title", &mut source, now).unwrap();
+    let next = source.tick(now).unwrap();
+    item.set("title", text("mine"), next).unwrap();
+    assert_eq!(item.text("title"), Some("mine"));
+    let old: Vec<_> = item.history("title").map(|(_, value)| value).collect();
+    assert_eq!(old, [&text("blocked")]);
+
+    // The same with one that is still plausible.
+    let near = Clock {
+        millis: now + 1000,
+        ..last
+    };
+    source.observe(&near, now);
+    let next = source.tick(now).unwrap();
+    assert!(next > near);
+    assert!(source.tick(now).unwrap() > next);
 }
 
 #[test]

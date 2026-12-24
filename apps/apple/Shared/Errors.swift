@@ -58,6 +58,8 @@ extension Error {
             String(localized: "This invitation is for an account on another server.")
         case .LoginRequired:
             String(localized: "Log in to the organization first. You find this in the settings.")
+        case .OtherInvitation:
+            String(localized: "This person is already a member. Decline the request and invite them again from the list of members.")
         case .MissingLogin:
             String(localized: "This person has not logged in at the identity provider.")
         case .UnknownProvider:

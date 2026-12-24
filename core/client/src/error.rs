@@ -35,6 +35,8 @@ pub enum Error {
     InvalidLink,
     #[error("the invitation is for an account on another server")]
     OtherServer,
+    #[error("this invitation was not made for this person")]
+    OtherInvitation,
     #[error("this person has not logged in at the identity provider")]
     MissingLogin,
     #[error("the identity of this person has not been verified")]

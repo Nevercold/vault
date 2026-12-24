@@ -6017,6 +6017,126 @@
           }
         }
       }
+    },
+    "This person is already a member. Decline the request and invite them again from the list of members." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Person ist bereits Mitglied. Lehne die Anfrage ab und lade die Person über die Mitgliederliste erneut ein."
+          }
+        }
+      }
+    },
+    "Replace the keys of %@?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel von %@ ersetzen?"
+          }
+        }
+      }
+    },
+    "Replace Keys" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel ersetzen"
+          }
+        }
+      }
+    },
+    "Whoever has used the invitation takes the place of this member, with the same role. Ask them first whether they have new keys." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wer die Einladung benutzt hat, nimmt den Platz dieses Mitglieds mit derselben Rolle ein. Frag die Person vorher, ob sie neue Schlüssel hat."
+          }
+        }
+      }
+    },
+    "Accept…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annehmen …"
+          }
+        }
+      }
+    },
+    "Invitation for %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einladung für %@"
+          }
+        }
+      }
+    },
+    "This invitation can’t be used for an existing member" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Einladung gilt nicht für bestehende Mitglieder"
+          }
+        }
+      }
+    },
+    "Replaces the keys of a member" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ersetzt die Schlüssel eines Mitglieds"
+          }
+        }
+      }
+    },
+    "Invite Again…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut einladen …"
+          }
+        }
+      }
+    },
+    "Invite %@ again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ erneut einladen"
+          }
+        }
+      }
+    },
+    "Has new keys. Remove and invite this person." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat neue Schlüssel. Entferne die Person und lade sie neu ein."
+          }
+        }
+      }
+    },
+    "Has new keys" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hat neue Schlüssel"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

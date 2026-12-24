@@ -1731,6 +1731,48 @@ fn removed_people_lose_access() {
 }
 
 #[test]
+fn people_who_come_back_have_lost_their_vaults() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    let user = own_id(&member);
+    let mut vaults = Vec::new();
+    for name in ["Servers", "Offices"] {
+        let vault = admin.create_organization_vault(&id, name).unwrap();
+        admin
+            .share_organization_vault(&vault, &user, Role::Write)
+            .unwrap();
+        vaults.push(vault);
+    }
+    sync(&mut member);
+
+    // The admin, who manages the vaults, is away meanwhile.
+    owner.remove_organization_member(&id, &user).unwrap();
+    member.sync().unwrap();
+    admit(&mut owner, &mut member, OrgRole::Member);
+    let members = |client: &Client, vault: &Hash| {
+        let vaults = client.vaults();
+        let vault = vaults.iter().find(|v| v.id == *vault).unwrap();
+        vault.members.members.len()
+    };
+    // Sharing a vault again must not hide that.
+    let own = own_id(&owner);
+    admin
+        .share_organization_vault(&vaults[1], &own, Role::Read)
+        .unwrap();
+    assert_eq!(members(&admin, &vaults[1]), 2);
+    sync(&mut admin);
+    assert_eq!(members(&admin, &vaults[0]), 1);
+    add_login(&mut admin, &vaults[0], "Router", "x");
+    sync(&mut admin);
+    member.sync().unwrap();
+    for vault in member.vaults().iter().filter(|v| vaults.contains(&v.id)) {
+        assert!(!vault.available);
+        assert!(titles(&member, &vault.id).is_empty());
+    }
+}
+
+#[test]
 fn keys_are_replaced_when_an_owner_leaves() {
     let server = Server::new(RegistrationMode::Open);
     let [mut ada, mut ben, mut cleo] = team(&server);
@@ -1825,11 +1867,38 @@ fn a_new_identity_needs_a_new_invitation() {
         .unwrap();
     member.sync().unwrap();
     assert_eq!(organization(&member).role, None);
-    let link = admin.invite(&id, "again").unwrap();
+
+    // Invitations for new people do not replace members.
+    let link = admin.invite(&id, "someone").unwrap();
+    member.join_organization(&link, None).unwrap();
+    sync(&mut admin);
+    let info = organization(&admin);
+    let known = info.members.iter().find(|m| m.has_new_identity).unwrap();
+    let request = &info.requests[0];
+    assert_eq!(request.replaces, Some(OrgRole::Member));
+    assert!(!request.is_expected);
+    assert!(matches!(
+        admin.accept_request(&id, &request.invitation_id),
+        Err(Error::OtherInvitation)
+    ));
+    admin
+        .cancel_invitation(&id, &request.invitation_id)
+        .unwrap();
+    let first = info.members.iter().find(|m| m.role == OrgRole::Owner);
+    assert!(admin.invite_again(&id, &first.unwrap().user_id).is_err());
+
+    let link = admin.invite_again(&id, &known.user_id).unwrap();
     member.join_organization(&link, None).unwrap();
     sync(&mut admin);
     let request = organization(&admin).requests.remove(0);
+    assert!(request.is_expected);
     admin.accept_request(&id, &request.invitation_id).unwrap();
+    assert!(
+        organization(&admin)
+            .members
+            .iter()
+            .all(|m| !m.has_new_identity)
+    );
     sync(&mut member);
     assert_eq!(organization(&member).role, Some(OrgRole::Member));
     let login = add_login(&mut member, &vault, "Switch", "x");
@@ -2429,4 +2498,56 @@ fn servers_cannot_bring_back_old_states_of_an_organization() {
     hostile.behave();
     sync(&mut owner);
     owner.rename_organization(&id, "Even newer").unwrap();
+}
+
+#[test]
+fn an_invited_person_cannot_take_the_place_of_an_owner() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let (mut ada, _) = register(&server, "ada@example.org");
+    let (mut ben, _) = register(&server, "ben@example.org");
+    let (mut eve, _) = register(&server, "eve@example.org");
+    let id = ada.create_organization("Example").unwrap();
+    admit(&mut ada, &mut ben, OrgRole::Owner);
+    let target = own_id(&ben);
+
+    // Eve gets an ordinary invitation and controls the server. She asks with
+    // the id of an owner and a key of her own.
+    let link = ada.invite(&id, "Eve").unwrap();
+    eve.join_organization(&link, None).unwrap();
+    let parts: Vec<&str> = link.split(['.', '@']).collect();
+    let invitation_id: api::Id = parts[2].parse().unwrap();
+    let secret: api::Hash = parts[3].parse().unwrap();
+    let identity = Identity::generate().unwrap();
+    let request = vault_crypto::JoinRequest {
+        org_id: id,
+        invitation_id: invitation_id.0,
+        user_id: target,
+        fingerprint: identity.fingerprint(),
+    };
+    let code: api::Hash = request.code(&secret.0).unwrap().into();
+    let bundle: api::Bytes = identity.key_bundle(&target, 1).unwrap().encode().into();
+    hostile.change_answers(move |name, answer| {
+        if name != "organization/get" {
+            return;
+        }
+        for invitation in answer["invitations"].as_array_mut().unwrap() {
+            let request = &mut invitation["request"];
+            if !request.is_null() {
+                request["code"] = serde_json::to_value(code).unwrap();
+                request["user"]["user_id"] = serde_json::to_value(api::Id::from(target)).unwrap();
+                request["user"]["key_bundle"] = serde_json::to_value(&bundle).unwrap();
+            }
+        }
+    });
+    sync(&mut ada);
+    let found = organization(&ada).requests.remove(0);
+    assert_eq!(found.email, "eve@example.org");
+    assert_eq!(found.replaces, Some(OrgRole::Owner));
+    assert!(ada.accept_request(&id, &found.invitation_id).is_err());
+    assert!(ada.accept_service(&id, &found.invitation_id).is_err());
+    let members = organization(&ada).members;
+    let owner = members.iter().find(|m| m.user_id == target).unwrap();
+    assert_eq!(owner.fingerprint, ben.fingerprint());
 }

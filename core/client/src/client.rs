@@ -71,6 +71,7 @@ impl<'a> ItemWriter<'a> {
     /// Writing a value that is already there has no effect.
     pub fn set(&mut self, name: &str, value: Value) -> Result<(), Error> {
         if self.item.get(name) != Some(&value) {
+            self.item.repair_clocks(name, self.clock, now())?;
             self.item.set(name, value, self.clock.tick(now())?)?;
         }
         Ok(())
@@ -81,6 +82,7 @@ impl<'a> ItemWriter<'a> {
     }
 
     pub fn remove(&mut self, name: &str) -> Result<(), Error> {
+        self.item.repair_clocks(name, self.clock, now())?;
         Ok(self.item.remove(name, self.clock.tick(now())?)?)
     }
 }
@@ -241,7 +243,7 @@ impl Client {
     pub(crate) fn observe_items(&mut self) {
         for vault in self.vaults.values() {
             for (_, item, _) in vault.items() {
-                item.observe(&mut self.clock);
+                item.observe(&mut self.clock, now());
             }
         }
     }

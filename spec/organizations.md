@@ -116,6 +116,8 @@ Rule 6 and 7 apply to what a client receives, not to what it has accepted before
 
 When someone leaves, the vaults they had access to get a new `vault_key`, a new member list and a new manifest, signed by one of the remaining managers. Until that has happened, a device without an earlier state of the vault cannot open it. It reports this as unconfirmed, not as an attack.
 
+This also applies to people who have come back in the meantime. Managers therefore compare the member list with every state since the one it names, not only with the newest one, before they sign a new list.
+
 A manager may have to accept a change that someone made shortly before leaving. If rule 6 or 7 fails, their client checks both against the organization state named by the member list it knows, and by the newest list if it does not know the vault yet. It then has to publish a new list right away. From then on the list names a state without the former member. Until then, a former member who works together with the server can still change what they were allowed to change before.
 
 A client that receives a list referring to an organization state it does not know fetches the missing states first. The server cannot hide a removal from someone who sees newer changes to a vault.
@@ -156,7 +158,9 @@ The link opens the app. It MUST NOT be a web address, because a page of the serv
 
 Each user stores the `org_id` and the hash from the link in their home vault, so that all their devices accept the same organization. Clients ignore organizations that are not stored there. The member can also confirm a state with a new root key this way, by opening a new link.
 
-Members who have replaced their identity need a new invitation. The admin then replaces the fingerprint in their entry.
+Whoever has the link chooses the `user_id` in the request, and the server says which email address belongs to it. An ordinary invitation MUST therefore only add an entry. The admin's client refuses it if the `user_id` is already in the state. Otherwise an invited person who works together with the server could put their own fingerprint into the entry of an owner.
+
+Members who have replaced their identity need an invitation that was made for them. The admin's client stores their `user_id` with the secret, refuses requests with another one, and replaces the fingerprint in their entry after the admin has confirmed that. The role stays the same. Owners cannot be replaced this way. They are removed, which also replaces the root key, and then invited as new members.
 
 The link authenticates both sides: the organization through the hash, and the new member through the secret. Whoever sees the link before it is used can take the place of the invited person, so admins see the email address of the account before they confirm.
 
@@ -221,3 +225,5 @@ The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
 9. An owners vault with an admin in it.
 10. A confirmation service that adds an admin, changes or removes a member, or is in a member list of a vault.
 11. States out of order, from the server and from storage.
+12. A request with the `user_id` of an owner, for an ordinary invitation.
+13. A member who is removed and added again before a manager of their vaults has synced.
