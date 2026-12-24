@@ -26,6 +26,7 @@ const TICKET_LIFETIME: Duration = Duration::from_secs(15 * 60);
 const MAX_TICKETS: usize = 10_000;
 const MAX_BODY: usize = 64 << 10;
 const MAX_LOGINS: usize = 2;
+const MAX_EMAIL: usize = 254;
 const PURPOSE: &str = "vault/v1/key-server/account";
 /// Encrypted with the storage key, to notice a wrong one.
 const CHECK: &str = "check";
@@ -207,7 +208,9 @@ impl App {
 
     fn add_ticket(&self, ticket: api::Hash, subject: String) -> Result<(), Error> {
         let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
-        tickets.retain(|_, (_, created)| created.elapsed() < TICKET_LIFETIME);
+        // One for each person, so that nobody can fill the table alone.
+        tickets
+            .retain(|_, (owner, created)| created.elapsed() < TICKET_LIFETIME && *owner != subject);
         if tickets.len() >= MAX_TICKETS {
             return Err(ErrorCode::TooManyRequests.into());
         }
@@ -224,7 +227,12 @@ impl App {
                 .map(|(subject, _)| subject.clone())
                 .ok_or(ErrorCode::Unauthorized)?
         };
-        if !(1..=MAX_LOGINS).contains(&request.account.logins.len()) {
+        // It is only shown to the operator, who must be able to rely on the list.
+        let email = &request.account.email;
+        if !(1..=MAX_LOGINS).contains(&request.account.logins.len())
+            || email.len() > MAX_EMAIL
+            || email.contains(char::is_control)
+        {
             return Err(ErrorCode::Invalid.into());
         }
         let account = serde_json::to_vec(&request.account);

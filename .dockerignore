@@ -7,3 +7,9 @@
 !relay
 !cli
 **/target
+**/.env*
+**/*.key
+**/*.p8
+**/data
+**/backups
+key-server/keys

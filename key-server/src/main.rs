@@ -1,5 +1,6 @@
 use std::io::IsTerminal;
 use std::net::SocketAddr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -92,7 +93,10 @@ fn run(arguments: Arguments) -> Result<(), Error> {
         return create_key(&arguments.key_file);
     }
     let key = read_key(&arguments.key_file)?;
-    std::fs::create_dir_all(&arguments.data)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&arguments.data)?;
     let database = open_database(&arguments.data.join("keys.db"), &key)?;
     match arguments.command {
         Command::NewKey => Ok(()),
@@ -110,7 +114,8 @@ fn run(arguments: Arguments) -> Result<(), Error> {
         }
         Command::List => {
             for account in accounts(&database)? {
-                println!("{}\t{}", account.subject, account.email);
+                let (subject, email) = (account.subject, account.email);
+                println!("{}\t{}", subject.escape_debug(), email.escape_debug());
             }
             Ok(())
         }

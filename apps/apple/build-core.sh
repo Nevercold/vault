@@ -18,7 +18,7 @@ for platform; do
         iphoneos) target=aarch64-apple-ios ;;
         *) echo "unknown platform: $platform" >&2; exit 2 ;;
     esac
-    cargo build --release --package vault-ffi --lib --target "$target"
+    cargo build --locked --release --package vault-ffi --lib --target "$target"
     library="target/$target/release/libvault_ffi.a"
     mkdir -p "$out/lib/$platform"
     cp "$library" "$out/lib/$platform/"
@@ -26,7 +26,7 @@ done
 
 # The bindings are the same on all platforms.
 bindgen() {
-    cargo run --quiet --package vault-ffi --features bindgen \
+    cargo run --locked --quiet --package vault-ffi --features bindgen \
         --bin uniffi-bindgen-swift -- "$@"
 }
 bindgen --swift-sources "$library" "$out/Sources"

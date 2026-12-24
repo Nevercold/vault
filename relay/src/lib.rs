@@ -8,7 +8,7 @@
 mod apns;
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -133,10 +133,14 @@ impl App {
             let value = headers.get_all("x-forwarded-for").iter().next_back()?;
             value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
         };
-        self.behind_proxy
-            .then(forwarded)
-            .flatten()
-            .unwrap_or(peer.ip())
+        let address = self.behind_proxy.then(forwarded).flatten();
+        match address.unwrap_or(peer.ip()).to_canonical() {
+            // Everyone with IPv6 has at least a /64.
+            IpAddr::V6(address) => {
+                Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into()
+            }
+            address => address,
+        }
     }
 
     fn register(&self, request: api::RegisterPush) -> Result<api::PushHandle, Error> {

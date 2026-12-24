@@ -19,6 +19,8 @@ const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
 /// How long Apple keeps a notification for a device that is off.
 const EXPIRATION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+const MAX_REASON: usize = 4 << 10;
+
 /// Access to the push service, from the developer account.
 pub struct Credentials {
     /// The key as Apple offers it for download, in PEM.
@@ -125,7 +127,7 @@ impl Apns {
             // A new one replaces the one before.
             .header("apns-collapse-id", "attention")
             .body(payload.to_string());
-        let response = match request.send().await {
+        let mut response = match request.send().await {
             Ok(response) => response,
             Err(error) => {
                 tracing::warn!("Apple can't be reached: {}", error.without_url());
@@ -133,7 +135,13 @@ impl Apns {
             }
         };
         let status = response.status().as_u16();
-        let reason = response.text().await.unwrap_or_default();
+        let mut reason = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await
+            && reason.len() < MAX_REASON
+        {
+            reason.extend_from_slice(&chunk);
+        }
+        let reason = String::from_utf8_lossy(&reason);
         Ok(match status {
             200 => Outcome::Sent,
             410 => Outcome::Gone,

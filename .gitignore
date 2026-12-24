@@ -18,3 +18,9 @@ xcuserdata/
 *.pem
 *.key
 *.mobileprovision
+
+# What the servers create when they run in a working copy
+data/
+backups/
+/keys/
+/key-server/keys/
