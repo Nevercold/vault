@@ -20,4 +20,13 @@ The encrypted data is in the container of the app group, under `Library/Applicat
 
 On iPhone and iPad, AutoFill only unlocks with Face ID or Touch ID. Extensions get about 120 MB of memory there, and stretching the master password takes 256 MB. We did not want to weaken it for that.
 
+`UITests/` creates an account and an organization in the simulator. It needs a local server:
+
+```
+VAULT_LISTEN=127.0.0.1:18081 VAULT_REGISTRATION=open cargo run -p vault-server -- serve
+xcodebuild test -project Vault.xcodeproj -scheme Vault -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+It removes the account that is in the simulator. The screenshots are in the result bundle.
+
 Not there yet: an icon.

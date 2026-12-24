@@ -18,6 +18,13 @@
 			remoteGlobalIDString = A50000000000000000000002;
 			remoteInfo = AutoFill;
 		};
+		A90000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000001;
+			remoteInfo = Vault;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -46,6 +53,7 @@
 		A1000000000000000000000A /* Vault-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Vault-iOS.entitlements"; sourceTree = "<group>"; };
 		A1000000000000000000000B /* AutoFill-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AutoFill-iOS.entitlements"; sourceTree = "<group>"; };
 		A10000000000000000000009 /* AutoFill-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AutoFill-Info.plist"; sourceTree = "<group>"; };
+		A1000000000000000000000C /* UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -53,6 +61,7 @@
 		A20000000000000000000002 /* Core/Sources */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Core; path = Core/Sources; sourceTree = "<group>"; };
 		A20000000000000000000003 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
 		A20000000000000000000004 /* AutoFill */ = {isa = PBXFileSystemSynchronizedRootGroup; path = AutoFill; sourceTree = "<group>"; };
+		A20000000000000000000005 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -80,6 +89,7 @@
 				A20000000000000000000004 /* AutoFill */,
 				A20000000000000000000003 /* Shared */,
 				A20000000000000000000002 /* Core/Sources */,
+				A20000000000000000000005 /* UITests */,
 				A10000000000000000000008 /* Vault-Info.plist */,
 				A10000000000000000000002 /* Vault.entitlements */,
 				A10000000000000000000005 /* Vault-Team.entitlements */,
@@ -98,6 +108,7 @@
 			children = (
 				A10000000000000000000001 /* Vault.app */,
 				A10000000000000000000004 /* AutoFill.appex */,
+				A1000000000000000000000C /* UITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -151,6 +162,25 @@
 			productReference = A10000000000000000000004 /* AutoFill.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A50000000000000000000003 /* UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000000000000000000004 /* Build configuration list for PBXNativeTarget "UITests" */;
+			buildPhases = (
+				A30000000000000000000008 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A90000000000000000000004 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A20000000000000000000005 /* UITests */,
+			);
+			name = UITests;
+			productName = UITests;
+			productReference = A1000000000000000000000C /* UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -159,6 +189,11 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					A50000000000000000000003 = {
+						TestTargetID = A50000000000000000000001;
+					};
+				};
 			};
 			buildConfigurationList = A70000000000000000000001 /* Build configuration list for PBXProject "Vault" */;
 			developmentRegion = en;
@@ -176,6 +211,7 @@
 			targets = (
 				A50000000000000000000001 /* Vault */,
 				A50000000000000000000002 /* AutoFill */,
+				A50000000000000000000003 /* UITests */,
 			);
 		};
 /* End PBXProject section */
@@ -212,6 +248,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A30000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -219,6 +262,11 @@
 			isa = PBXTargetDependency;
 			target = A50000000000000000000002 /* AutoFill */;
 			targetProxy = A90000000000000000000001 /* PBXContainerItemProxy */;
+		};
+		A90000000000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A50000000000000000000001 /* Vault */;
+			targetProxy = A90000000000000000000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -365,6 +413,30 @@
 			};
 			name = Release;
 		};
+		A60000000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.uitests;
+				PRODUCT_NAME = UITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Vault;
+			};
+			name = Debug;
+		};
+		A60000000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = digital.wltr.vault.uitests;
+				PRODUCT_NAME = UITests;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Vault;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -391,6 +463,15 @@
 			buildConfigurations = (
 				A60000000000000000000005 /* Debug */,
 				A60000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000000000000000000004 /* Build configuration list for PBXNativeTarget "UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A60000000000000000000007 /* Debug */,
+				A60000000000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

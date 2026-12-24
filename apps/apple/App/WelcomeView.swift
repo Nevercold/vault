@@ -64,13 +64,19 @@ struct WelcomeView: View {
     }
 }
 
+/// Nobody has to type the scheme.
+func serverAddress(_ text: String) -> String {
+    let text = text.trimmingCharacters(in: .whitespaces)
+    return text.isEmpty || text.contains("://") ? text : "https://" + text
+}
+
 /// Creates an account, signs in, or resets a forgotten password.
 struct AccountForm: View {
     let step: WelcomeView.Step
     let recover: () -> Void
 
     @Environment(AppModel.self) private var model
-    @State private var server = "https://"
+    @State private var server = ""
     @State private var email = ""
     @State private var password = ""
     @State private var repeated = ""
@@ -93,7 +99,7 @@ struct AccountForm: View {
     }
 
     private var isComplete: Bool {
-        guard URL(string: server)?.host() != nil, email.contains("@"), !password.isEmpty else { return false }
+        guard URL(string: serverAddress(server))?.host() != nil, email.contains("@"), !password.isEmpty else { return false }
         return switch step {
         case .create: passwordProblem == nil
         case .signIn: isValidSecretKey(text: key)
@@ -113,13 +119,13 @@ struct AccountForm: View {
     }
 
     private var account: Account {
-        Account(server: server.trimmingCharacters(in: .whitespaces), email: email, password: password)
+        Account(server: serverAddress(server), email: email, password: password)
     }
 
     var body: some View {
         Form {
             Section {
-                TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                TextField("Server", text: $server, prompt: Text(verbatim: "vault.example.org"))
                     .literalInput(.address)
                     .fieldLabel("Server")
                 TextField("Email", text: $email, prompt: Text(verbatim: "name@example.org"))

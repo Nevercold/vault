@@ -220,7 +220,7 @@ final class AppModel {
         await syncTask?.value
         try await inBackground { try session.removeFromDevice() }
         QuickUnlock.disable()
-        await AutoFillIdentity.removeAll()
+        AutoFillIdentity.removeAll()
         lock()
         phase = .welcome
     }
@@ -232,7 +232,7 @@ final class AppModel {
         let directory = directory
         try await inBackground { try removeAccount(directory: directory) }
         QuickUnlock.disable()
-        await AutoFillIdentity.removeAll()
+        AutoFillIdentity.removeAll()
         phase = .welcome
     }
 

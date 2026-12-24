@@ -141,7 +141,7 @@ struct DeviceSetupView: View {
 
     @Environment(AppModel.self) private var model
     @State private var step = Step.code
-    @State private var server = "https://"
+    @State private var server = ""
     @State private var code = ""
     @State private var password = ""
     @State private var message: String?
@@ -154,7 +154,7 @@ struct DeviceSetupView: View {
 
     private var isComplete: Bool {
         switch step {
-        case .code: URL(string: server)?.host() != nil && code.filter { $0.isLetter || $0.isNumber }.count == 16
+        case .code: URL(string: serverAddress(server))?.host() != nil && code.filter { $0.isLetter || $0.isNumber }.count == 16
         case .compare: false
         case .password: !password.isEmpty
         }
@@ -170,7 +170,7 @@ struct DeviceSetupView: View {
                     }
                 #endif
                 Section {
-                    TextField("Server", text: $server, prompt: Text(verbatim: "https://vault.example.org"))
+                    TextField("Server", text: $server, prompt: Text(verbatim: "vault.example.org"))
                         .literalInput(.address)
                         .fieldLabel("Server")
                     TextField("Code", text: $code, prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX"))
@@ -254,7 +254,7 @@ struct DeviceSetupView: View {
     }
 
     private func connect() async throws {
-        let (server, code) = (server.trimmingCharacters(in: .whitespaces), code)
+        let (server, code) = (serverAddress(server), code)
         let request = try await inBackground { try DeviceRequest(server: server, code: code) }
         step = .compare(request)
         while !Task.isCancelled {

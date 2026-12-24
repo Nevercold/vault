@@ -41,14 +41,14 @@ struct IdentityProviderView: View {
     @State private var isOn = true
 
     private var isValid: Bool {
-        !isOn || (issuer.hasPrefix("https://") && !clientId.isEmpty)
+        !isOn || (URL(string: serverAddress(issuer))?.host() != nil && !clientId.isEmpty)
     }
 
     var body: some View {
         ActionForm(title: "Single Sign-On", action: "Save", isValid: isValid) {
             let id = organization.id
             let provider = IdentityProvider(
-                issuer: issuer.trimmingCharacters(in: .whitespaces),
+                issuer: serverAddress(issuer),
                 clientId: clientId.trimmingCharacters(in: .whitespaces),
                 hours: hours
             )
@@ -66,7 +66,7 @@ struct IdentityProviderView: View {
             }
             if isOn {
                 Section {
-                    TextField("Issuer", text: $issuer, prompt: Text(verbatim: "https://login.example.org"))
+                    TextField("Issuer", text: $issuer, prompt: Text(verbatim: "login.example.org"))
                         .literalInput(.address)
                         .fieldLabel("Issuer")
                     TextField("Client ID", text: $clientId)

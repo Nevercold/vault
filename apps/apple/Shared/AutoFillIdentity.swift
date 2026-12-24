@@ -14,9 +14,14 @@ enum AutoFillIdentity {
         try? await ASCredentialIdentityStore.shared.saveCredentialIdentities([identity(of: passkey, record: nil)])
     }
 
-    static func removeAll() async {
+    /// Doesn't wait, because the system may never answer while AutoFill is off.
+    static func removeAll() {
         guard Storage.group != nil else { return }
-        try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities()
+        Task {
+            let store = ASCredentialIdentityStore.shared
+            guard await store.state().isEnabled else { return }
+            try? await store.removeAllCredentialIdentities()
+        }
     }
 
     static func recordIdentifier(of item: VaultItem) -> String {
