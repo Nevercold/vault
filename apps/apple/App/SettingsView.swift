@@ -87,6 +87,9 @@ private struct SecuritySettings: View {
     @State private var usesTouchID = QuickUnlock.isEnabled
     @State private var days = QuickUnlock.days
     @State private var isSupported = QuickUnlock.isSupported
+    #if os(iOS)
+        @State private var offersNotifications = Notifications.isEnabled
+    #endif
     @State private var message: String?
 
     var body: some View {
@@ -132,7 +135,7 @@ private struct SecuritySettings: View {
                 }
             }
             #if os(iOS)
-                NotificationSettings()
+                if offersNotifications { NotificationSettings() }
             #endif
             Section {
                 Picker("Lock When Unused For", selection: $minutes) {
@@ -149,6 +152,12 @@ private struct SecuritySettings: View {
                     .foregroundStyle(.secondary)
             }
         }
+        #if os(iOS)
+            .task(id: model.isUnlocked) {
+                guard let session = model.session, !offersNotifications else { return }
+                offersNotifications = await (try? inBackground { try session.offersNotifications() }) ?? false
+            }
+        #endif
         // The user may come back from the settings of the system.
         .onReceive(NotificationCenter.default.publisher(for: SystemApplication.didBecomeActiveNotification)) { _ in
             isSupported = QuickUnlock.isSupported
@@ -187,28 +196,19 @@ private struct SecuritySettings: View {
     private struct NotificationSettings: View {
         @Environment(AppModel.self) private var model
         @State private var isOn = Notifications.isEnabled
-        @State private var isOffered = Notifications.isEnabled
         @State private var isWorking = false
         @State private var message: String?
 
         var body: some View {
-            Group {
-                if isOffered {
-                    Section {
-                        Toggle("Notifications", isOn: $isOn)
-                            .disabled(!model.isUnlocked || isWorking)
-                        if let message { ErrorLabel(message) }
-                    } footer: {
-                        Text("When someone asks for emergency access or wants to join your organization. Apple only learns that there is a notification.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .onChange(of: isOn, change)
-                }
+            Section {
+                Toggle("Notifications", isOn: $isOn)
+                    .disabled(!model.isUnlocked || isWorking)
+                if let message { ErrorLabel(message) }
+            } footer: {
+                Text("When someone asks for emergency access or wants to join your organization. Apple only learns that there is a notification.")
+                    .foregroundStyle(.secondary)
             }
-            .task(id: model.isUnlocked) {
-                guard let session = model.session, !isOffered else { return }
-                isOffered = await (try? inBackground { try session.offersNotifications() }) ?? false
-            }
+            .onChange(of: isOn, change)
         }
 
         private func change() {

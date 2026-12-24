@@ -78,7 +78,8 @@ struct ManagedSetupView: View {
             if case .joinOrganization(let opened) = model.linkedSheet { link = opened }
         }
         .disabled(isWorking)
-        .navigationTitle("Set Up with Your Organization")
+        // The text of the button that leads here is too long.
+        .navigationTitle("Organization")
         .toolbar {
             if isWorking {
                 ToolbarItem { ProgressView().controlSize(.small) }

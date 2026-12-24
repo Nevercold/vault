@@ -31,6 +31,12 @@ final class AccountTests: XCTestCase {
 
     private func createAccount() {
         show("welcome")
+        tap(app.buttons["Set Up with Your Organization"])
+        type("vault-invite:x", into: app.textFields["Invitation Link"])
+        tap(app.buttons["Log In"])
+        XCTAssert(app.images["exclamationmark.triangle"].firstMatch.waitForExistence(timeout: 10))
+        show("managed-setup")
+        app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["Create Account"])
         let server = ProcessInfo.processInfo.environment["VAULT_TEST_SERVER"] ?? "http://127.0.0.1:18081"
         type(server, into: app.textFields["Server"])
@@ -77,6 +83,10 @@ final class AccountTests: XCTestCase {
         openSidebar()
         tap(app.buttons["Settings"])
         show("settings")
+        tap(app.staticTexts["Security"])
+        XCTAssert(app.switches["Notifications"].waitForExistence(timeout: 10))
+        show("security")
+        app.navigationBars.buttons.firstMatch.tap()
         tap(app.staticTexts["Organizations"])
         tap(app.buttons["New Organization…"])
         type("Example", into: app.textFields["Name"])

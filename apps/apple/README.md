@@ -23,12 +23,13 @@ On iPhone and iPad, AutoFill only unlocks with Face ID or Touch ID. Extensions g
 `UITests/` creates an account and an organization in the simulator. It needs a local server:
 
 ```
-VAULT_LISTEN=127.0.0.1:18081 VAULT_REGISTRATION=open cargo run -p vault-server -- serve
+export VAULT_LISTEN=127.0.0.1:18081 VAULT_REGISTRATION=open VAULT_PUSH_RELAY=http://127.0.0.1:1
+cargo run -p vault-server -- serve
 xcodebuild test -project Vault.xcodeproj -scheme Vault -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
 It removes the account that is in the simulator. The screenshots are in the result bundle.
 
-Notifications need a [relay](../../relay/README.md) and the entitlement `aps-environment`, which is not in the project yet.
+Notifications need a [relay](../../relay/README.md). To use your own, your app ID needs the capability Push Notifications.
 
 Not there yet: an icon.
