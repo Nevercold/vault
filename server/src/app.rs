@@ -12,7 +12,7 @@ use vault_state::{Hash, Id};
 use crate::limits::{Pending, RateLimit};
 use crate::logins::Providers;
 use crate::pairings::Pairings;
-use crate::{Database, Error, backup, db};
+use crate::{Database, Error, backup, db, organizations};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -99,6 +99,10 @@ impl App {
             tx.execute("DELETE FROM sessions WHERE expires_at < ?1", [now])?;
             tx.execute("DELETE FROM invites WHERE expires_at < ?1", [now])?;
             tx.execute("DELETE FROM org_invites WHERE expires_at < ?1", [now])?;
+            tx.execute(
+                "DELETE FROM org_requests WHERE created_at < ?1",
+                [now - organizations::REQUEST_LIFETIME],
+            )?;
             tx.execute(
                 "DELETE FROM blobs WHERE released_at < ?1",
                 [now - RETENTION],

@@ -1692,6 +1692,71 @@ fn admins_see_who_wants_to_join() {
 }
 
 #[test]
+fn a_service_adds_people_after_their_login() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let [mut owner, mut admin, mut member] = team(&server);
+    let (mut service, _) = register(&server, "service@example.org");
+    let (mut dan, _) = register(&server, "dan@example.org");
+    let (mut eve, _) = register(&server, "eve@example.org");
+    let id = organization(&owner).id;
+    owner.set_sso(&id, Some(sso(&provider))).unwrap();
+
+    let link = owner.invite(&id, "Service").unwrap();
+    service.join_as_service(&link).unwrap();
+    sync(&mut owner);
+    let request = organization(&owner).requests.remove(0);
+    owner.accept_service(&id, &request.invitation_id).unwrap();
+    sync(&mut service);
+    assert_eq!(organization(&service).role, Some(OrgRole::Confirmer));
+    assert!(!organization(&service).login_required);
+    assert!(service.invite(&id, "someone").is_err());
+    assert!(owner.open_invitation(&id).is_err());
+    let vault = owner.create_organization_vault(&id, "Servers").unwrap();
+    let share = owner.share_organization_vault(&vault, &own_id(&service), Role::Read);
+    assert!(share.is_err());
+
+    // Many people can use the same link, but not without a login.
+    let link = service.open_invitation(&id).unwrap();
+    assert_eq!(service.open_invitation(&id).unwrap(), link);
+    assert!(service.confirm_requests(&id).unwrap().is_empty());
+    let join = |client: &mut Client, subject: &str, address: &str| {
+        provider.set_user(subject, address);
+        let login = client.start_invitation_login(&link).unwrap();
+        let token = login.finish(&provider.browse(login.url())).unwrap();
+        client.join_organization(&link, Some(token)).map(drop)
+    };
+    join(&mut dan, "4", "dan@example.org").unwrap();
+    assert!(join(&mut member, "5", "cleo@example.org").is_err());
+    assert!(eve.join_organization(&link, None).is_err());
+    eve.join_organization(&link, Some("invalid".into()))
+        .unwrap();
+    assert_eq!(service.confirm_requests(&id).unwrap(), ["dan@example.org"]);
+    sync(&mut dan);
+    assert_eq!(organization(&dan).role, Some(OrgRole::Member));
+    log_in(&mut dan, &provider, &id).unwrap();
+    assert!(eve.sync().is_ok());
+    assert!(eve.organizations().is_empty());
+    assert!(organization(&service).requests.is_empty());
+    join(&mut eve, "5", "eve@example.org").unwrap();
+    assert_eq!(service.confirm_requests(&id).unwrap(), ["eve@example.org"]);
+
+    // It cannot remove anyone, and only owners can end it.
+    let user = own_id(&service);
+    let target = own_id(&dan);
+    assert!(service.remove_organization_member(&id, &target).is_err());
+    provider.set_user("2", "ben@example.org");
+    sync(&mut admin);
+    log_in(&mut admin, &provider, &id).unwrap();
+    assert!(admin.remove_organization_member(&id, &user).is_err());
+    owner.remove_organization_member(&id, &user).unwrap();
+    assert!(service.confirm_requests(&id).is_err());
+    let (mut fay, _) = register(&server, "fay@example.org");
+    assert!(fay.preview_invitation(&link).is_err());
+    assert!(fay.join_organization(&link, Some("x".into())).is_err());
+}
+
+#[test]
 fn identity_providers_can_end_access() {
     let provider = IdentityProvider::start();
     let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);

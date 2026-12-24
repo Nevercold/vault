@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::cbor::{Value, optional, record};
@@ -52,11 +53,32 @@ impl OrgGenesis {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The numbers are those in a state. The order is by what a role may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrgRole {
-    Member,
-    Admin,
-    Owner,
+    Member = 0,
+    Admin = 1,
+    Owner = 2,
+    /// A service that may only add members. It cannot be in any vault.
+    Confirmer = 3,
+}
+
+impl Ord for OrgRole {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let rank = |role: &OrgRole| match role {
+            OrgRole::Confirmer => 0,
+            OrgRole::Member => 1,
+            OrgRole::Admin => 2,
+            OrgRole::Owner => 3,
+        };
+        rank(self).cmp(&rank(other))
+    }
+}
+
+impl PartialOrd for OrgRole {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl OrgRole {
@@ -65,6 +87,7 @@ impl OrgRole {
             0 => Ok(OrgRole::Member),
             1 => Ok(OrgRole::Admin),
             2 => Ok(OrgRole::Owner),
+            3 => Ok(OrgRole::Confirmer),
             _ => Err(Error::Encoding),
         }
     }
@@ -325,7 +348,11 @@ impl OrgState {
                     .flatten()
                     .all(|m| m.role == OrgRole::Member)
             });
-        if same_settings && (leaves || manages) {
+        let confirms = role == OrgRole::Confirmer
+            && changes
+                .iter()
+                .all(|(old, new)| old.is_none() && new.is_some_and(|m| m.role == OrgRole::Member));
+        if same_settings && (leaves || manages || confirms) {
             Ok(())
         } else {
             Err(Error::NotPermitted)

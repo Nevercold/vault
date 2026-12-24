@@ -7,6 +7,7 @@ This is an early draft. There is a design, a specification of the formats, a ser
 - [Design](docs/design.md)
 - [Specification](spec/README.md)
 - [Running a server](server/README.md)
+- [Single sign-on for organizations](docs/organizations.md)
 - [Mac, iPhone and iPad app](apps/apple/README.md)
 - [Reporting a vulnerability](SECURITY.md)
 
@@ -20,7 +21,7 @@ This is an early draft. There is a design, a specification of the formats, a ser
 | `server/` | Server | AGPL-3.0 |
 | `apps/` | Client apps and browser extension | GPL-3.0 |
 
-More directories will follow for the push relay and the organization services.
+A directory for the push relay will follow.
 
 ## Development
 

@@ -5504,6 +5504,66 @@
           }
         }
       }
+    },
+    "Confirmation Service" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestätigungsdienst"
+          }
+        }
+      }
+    },
+    "Accept as Service…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Dienst annehmen …"
+          }
+        }
+      }
+    },
+    "Accept as Service" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Dienst annehmen"
+          }
+        }
+      }
+    },
+    "Accept %@ as a service" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ als Dienst annehmen"
+          }
+        }
+      }
+    },
+    "Make %@ a confirmation service?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ zum Bestätigungsdienst machen?"
+          }
+        }
+      }
+    },
+    "It can add anyone as a member after their login, without asking you. It gets no access to vaults." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er kann nach der Anmeldung jeden als Mitglied hinzufügen, ohne dich zu fragen. Auf Tresore bekommt er keinen Zugriff."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

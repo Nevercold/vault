@@ -219,6 +219,9 @@ fn current_members(list: &MemberList, state: &OrgState) -> Vec<Member> {
     }
     let members = list.members.iter().filter_map(|member| {
         let current = state.member(&member.user_id)?;
+        if current.role < OrgRole::Member {
+            return None;
+        }
         let role = if member.role == Role::Manage && current.role < OrgRole::Admin {
             Role::Write
         } else {
@@ -498,7 +501,7 @@ impl Client {
                 deactivated: remote.deactivated,
                 expected: remote.expected,
                 provisioning: remote.provisioning,
-                logins: logins.unwrap_or_default(),
+                logins,
             },
         };
         self.organizations.insert(*id, org);
@@ -692,7 +695,7 @@ impl Client {
             deactivated: Vec::new(),
             expected: Vec::new(),
             provisioning: false,
-            logins: BTreeMap::new(),
+            logins: None,
         };
         let request = api::CreateOrganization {
             org_id: org_id.into(),
@@ -870,7 +873,7 @@ impl Client {
         }
         let state = self.organization(id)?.state.current();
         let member = state.member(user_id).ok_or(Error::NotFound)?;
-        let with_root = member.role > OrgRole::Member;
+        let with_root = member.role != OrgRole::Member;
         let was_owner = member.role == OrgRole::Owner;
         self.change_organization(id, with_root, None, |state| {
             state.members.retain(|m| m.user_id != *user_id);
@@ -984,8 +987,11 @@ impl Client {
     pub fn invite(&mut self, id: &Hash, note: &str) -> Result<String, Error> {
         self.refresh_organization(id)?;
         self.require_org_role(id, OrgRole::Admin)?;
+        self.create_invitation(id, note, false)
+    }
+
+    fn create_invitation(&mut self, id: &Hash, note: &str, open: bool) -> Result<String, Error> {
         let home = self.home().ok_or(Error::NotFound)?;
-        let state = self.organization(id)?.state.current().hash();
         let invitation_id: Id = vault_crypto::random()?;
         let secret: Zeroizing<Hash> = Zeroizing::new(vault_crypto::random()?);
         self.create_item(&home, |item| {
@@ -997,15 +1003,26 @@ impl Client {
         self.call(&api::CreateInvitation {
             org_id: (*id).into(),
             invitation_id: invitation_id.into(),
+            open,
         })?;
         self.sync_vault(&home)?;
         self.refresh_organization(id)?;
         self.save()?;
+        self.invitation_link(id, &invitation_id, &secret)
+    }
+
+    fn invitation_link(
+        &self,
+        id: &Hash,
+        invitation_id: &Id,
+        secret: &Hash,
+    ) -> Result<String, Error> {
+        let state = self.organization(id)?.state.current().hash();
         Ok(format!(
             "{LINK}{}.{}.{}.{}@{}",
             api::Hash::from(*id),
             api::Hash::from(state),
-            api::Id::from(invitation_id),
+            api::Id::from(*invitation_id),
             api::Hash::from(*secret),
             self.server().trim_end_matches('/'),
         ))
@@ -1016,6 +1033,7 @@ impl Client {
         self.call(&api::DeleteInvitation {
             org_id: (*id).into(),
             invitation_id: (*invitation_id).into(),
+            user_id: None,
         })?;
         self.forget_invitation(invitation_id)?;
         self.refresh_organization(id)?;
@@ -1072,6 +1090,22 @@ impl Client {
         if organization.current().sso.is_some() && id_token.is_none() {
             return Err(Error::Refused(ErrorCode::LoginRequired));
         }
+        self.request_membership(link, &organization, id_token)
+    }
+
+    /// Asks an owner to make this account a confirmation service. It needs no
+    /// login, because it gets no vaults.
+    pub fn join_as_service(&mut self, link: &str) -> Result<Hash, Error> {
+        let (link, organization) = self.open_link(link)?;
+        self.request_membership(link, &organization, None)
+    }
+
+    fn request_membership(
+        &mut self,
+        link: Link,
+        organization: &Organization,
+        id_token: Option<String>,
+    ) -> Result<Hash, Error> {
         let request = JoinRequest {
             org_id: link.org_id,
             invitation_id: link.invitation_id,
@@ -1115,7 +1149,11 @@ impl Client {
                     email: request.user.email.clone(),
                     user_id,
                     fingerprint,
-                    login: org.data.logins.get(&invitation.invitation_id).cloned(),
+                    login: org
+                        .data
+                        .logins
+                        .as_ref()
+                        .and_then(|logins| logins.get(&user_id.into()).cloned()),
                 })
             })
             .collect()
@@ -1124,6 +1162,16 @@ impl Client {
     /// Adds a person who has used an invitation, or confirms the new identity
     /// of a member.
     pub fn accept_request(&mut self, id: &Hash, invitation_id: &Id) -> Result<(), Error> {
+        self.accept_as(id, invitation_id, OrgRole::Member)
+    }
+
+    /// Lets the account that has used an invitation add members on its own,
+    /// after it has checked their logins. Only owners can do this.
+    pub fn accept_service(&mut self, id: &Hash, invitation_id: &Id) -> Result<(), Error> {
+        self.accept_as(id, invitation_id, OrgRole::Confirmer)
+    }
+
+    fn accept_as(&mut self, id: &Hash, invitation_id: &Id, role: OrgRole) -> Result<(), Error> {
         self.refresh_organization(id)?;
         let requests = self.requests(id, self.organization(id)?);
         let request = requests
@@ -1131,13 +1179,12 @@ impl Client {
             .find(|r| r.invitation_id == *invitation_id)
             .ok_or(Error::NotFound)?;
         let state = self.organization(id)?.state.current();
-        if state.sso.is_some() && request.login.is_none() {
+        if role == OrgRole::Member && state.sso.is_some() && request.login.is_none() {
             return Err(Error::MissingLogin);
         }
-        // Only the root key may change the entries of admins.
-        let with_root = state
-            .member(&request.user_id)
-            .is_some_and(|m| m.role > OrgRole::Member);
+        // Only the root key may change other entries than those of members.
+        let known = state.member(&request.user_id).map_or(role, |m| m.role);
+        let with_root = known != OrgRole::Member;
         self.change_organization(id, with_root, Some(*invitation_id), |state| {
             let mut members = state.members.iter_mut();
             match members.find(|m| m.user_id == request.user_id) {
@@ -1145,7 +1192,7 @@ impl Client {
                 None => state.members.push(OrgMember {
                     user_id: request.user_id,
                     fingerprint: request.fingerprint,
-                    role: OrgRole::Member,
+                    role,
                 }),
             }
             Ok(())
@@ -1153,6 +1200,89 @@ impl Client {
         self.forget_invitation(invitation_id)?;
         self.refresh_organization(id)?;
         self.maintain_organizations()
+    }
+
+    // Confirmation service
+
+    fn require_service(&self, id: &Hash) -> Result<(), Error> {
+        let org = self.organization(id)?;
+        let state = org.state.current();
+        // Without logins, there is nothing the service could check.
+        if org.data.available
+            && self.own_role(state) == Some(OrgRole::Confirmer)
+            && state.sso.is_some()
+        {
+            Ok(())
+        } else {
+            Err(Error::NotPermitted)
+        }
+    }
+
+    /// The link for everyone who can log in at the identity provider. It stays
+    /// the same until the invitation is cancelled, apart from the state in it.
+    pub fn open_invitation(&mut self, id: &Hash) -> Result<String, Error> {
+        self.refresh_organization(id)?;
+        self.require_service(id)?;
+        let mut invitations = self.organization(id)?.data.invitations.iter();
+        let known = invitations.find_map(|invitation| {
+            let invitation_id = invitation.invitation_id.0;
+            let (_, _, secret) = self.invitation(&invitation_id)?;
+            invitation.open.then_some((invitation_id, secret))
+        });
+        match known {
+            Some((invitation_id, secret)) => self.invitation_link(id, &invitation_id, &secret),
+            None => self.create_invitation(id, "", true),
+        }
+    }
+
+    /// Adds everyone who has proven who they are, and declines all others.
+    /// Returns the names of the new members.
+    pub fn confirm_requests(&mut self, id: &Hash) -> Result<Vec<String>, Error> {
+        self.refresh_organization(id)?;
+        self.require_service(id)?;
+        let org = self.organization(id)?;
+        if org.data.logins.is_none() {
+            // The identity provider can't be reached.
+            return Err(Error::Busy);
+        }
+        let mut accepted = self.requests(id, org);
+        accepted.retain(|request| request.login.is_some());
+        let declined: Vec<(api::Id, api::Id)> = org
+            .data
+            .invitations
+            .iter()
+            .filter_map(|i| Some((i.invitation_id, i.request.as_ref()?.user.user_id)))
+            .filter(|(_, user_id)| accepted.iter().all(|r| r.user_id != user_id.0))
+            .collect();
+        for (invitation_id, user_id) in declined {
+            self.call(&api::DeleteInvitation {
+                org_id: (*id).into(),
+                invitation_id,
+                user_id: Some(user_id),
+            })?;
+        }
+        if accepted.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.change_organization(id, false, None, |state| {
+            for request in &accepted {
+                let is_known = state
+                    .members
+                    .iter()
+                    .any(|m| m.user_id == request.user_id || m.fingerprint == request.fingerprint);
+                if !is_known {
+                    state.members.push(OrgMember {
+                        user_id: request.user_id,
+                        fingerprint: request.fingerprint,
+                        role: OrgRole::Member,
+                    });
+                }
+            }
+            Ok(())
+        })?;
+        self.refresh_organization(id)?;
+        self.save()?;
+        Ok(accepted.into_iter().filter_map(|r| r.login).collect())
     }
 
     // Logins
@@ -1219,7 +1349,7 @@ impl Client {
                 max_age: MAX_LOGIN_AGE,
             };
             if let Ok(claims) = vault_sso::verify(token, keys.as_ref()?, &expected) {
-                names.insert(invitation.invitation_id, claims.name().to_owned());
+                names.insert(request.user.user_id, claims.name().to_owned());
             }
         }
         Some(names)

@@ -195,7 +195,7 @@ In the trusted-device mode, each device has its own device password with the sam
 
 To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it signs a state with the new member. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
 
-SCIM can end access and tells admins who is missing. It cannot make anyone a member. Planned is an optional confirmation service, off by default, that can accept plain members after checking the SSO binding. It never receives vault keys and runs on a different host than the server. Wrapping vault keys is always done by an admin's client.
+SCIM can end access and tells admins who is missing. It cannot make anyone a member. Organizations that do not want to accept everyone by hand can run a confirmation service (`vault confirm`). It adds plain members after checking the SSO binding. Its role allows nothing else, and it never receives vault keys. It should run on a different host than the server. Wrapping vault keys is always done by an admin's client.
 
 ## Emergency access
 

@@ -549,6 +549,9 @@ pub struct OrgInvitation {
     pub invitation_id: Id,
     /// In seconds since 1970.
     pub expires_at: u64,
+    /// Whether many people can use it. Each request is listed separately.
+    #[serde(default)]
+    pub open: bool,
     pub request: Option<JoinRequest>,
 }
 
@@ -617,12 +620,19 @@ pub struct OrgVault {
 pub struct CreateInvitation {
     pub org_id: Hash,
     pub invitation_id: Id,
+    /// For everyone who can log in at the identity provider. Only confirmation
+    /// services can create these.
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteInvitation {
     pub org_id: Hash,
     pub invitation_id: Id,
+    /// Only declines the request of this person.
+    #[serde(default)]
+    pub user_id: Option<Id>,
 }
 
 /// Asks the admin who created the invitation to add the user.

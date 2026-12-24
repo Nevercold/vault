@@ -88,10 +88,10 @@ pub(crate) struct OrgData {
     pub expected: Vec<String>,
     #[serde(default)]
     pub provisioning: bool,
-    /// Names of the people behind requests, by invitation, as verified with the
-    /// identity provider.
+    /// Names of the people behind requests, by user, as verified with the
+    /// identity provider. Missing if it could not be reached.
     #[serde(default)]
-    pub logins: BTreeMap<Id, String>,
+    pub logins: Option<BTreeMap<Id, String>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

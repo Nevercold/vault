@@ -110,6 +110,9 @@ fn everyday_use() {
     first.run(&["restore", "Mail"], &[]);
     assert!(second.run(&["list", "EXAMPLE"], &[]).contains("Mail"));
 
+    let (success, output) = second.try_run(&["confirm", "run"], &[PASSWORD]);
+    assert!(!success && output.contains("not the confirmation service"));
+
     let csv = directory.path().join("import.csv");
     std::fs::write(&csv, "name,password\nBank,x\nShop,y\n").unwrap();
     let csv = csv.to_str().unwrap();

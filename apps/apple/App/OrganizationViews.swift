@@ -19,6 +19,7 @@ extension OrganizationRole {
         case .member: "Member"
         case .admin: "Admin"
         case .owner: "Owner"
+        case .confirmer: "Confirmation Service"
         }
     }
 }
@@ -161,6 +162,7 @@ struct OrganizationView: View {
     @State private var isEditingPeople = false
     @State private var removed: OrganizationMember?
     @State private var newOwner: OrganizationMember?
+    @State private var newService: JoinRequest?
     @State private var opened: OrganizationVault?
 
     private var organization: Organization? {
@@ -230,6 +232,19 @@ struct OrganizationView: View {
         } message: {
             Text("Owners can open all vaults of the organization and remove everyone else, including you.")
         }
+        .alert(
+            "Make \(newService?.email ?? "") a confirmation service?",
+            isPresented: Binding { newService != nil } set: { if !$0 { newService = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Accept as Service") {
+                if let invitation = newService?.invitationId {
+                    run { [id] in try $0.acceptService(id: id, invitationId: invitation) }
+                }
+            }
+        } message: {
+            Text("It can add anyone as a member after their login, without asking you. It gets no access to vaults.")
+        }
         .alert("Leave “\(organization?.name ?? "")”?", isPresented: $isLeaving) {
             Button("Cancel", role: .cancel) {}
             Button("Leave") {
@@ -261,11 +276,15 @@ struct OrganizationView: View {
                         run { [id] in try $0.cancelInvitation(id: id, invitationId: request.invitationId) }
                     }
                     .accessibilityLabel("Decline \(request.email)")
-                    Button("Accept") {
-                        run { [id] in try $0.acceptRequest(id: id, invitationId: request.invitationId) }
+                    if organization.identityProvider == nil || request.login != nil {
+                        Button("Accept") {
+                            run { [id] in try $0.acceptRequest(id: id, invitationId: request.invitationId) }
+                        }
+                        .accessibilityLabel("Accept \(request.email)")
+                    } else if organization.isOwner {
+                        Button("Accept as Service…") { newService = request }
+                            .accessibilityLabel("Accept \(request.email) as a service")
                     }
-                    .accessibilityLabel("Accept \(request.email)")
-                    .disabled(organization.identityProvider != nil && request.login == nil)
                 } label: {
                     Text(request.email)
                     if let login = request.login {
@@ -299,7 +318,7 @@ struct OrganizationView: View {
 
     private func row(for member: OrganizationMember, in organization: Organization) -> some View {
         LabeledContent {
-            if organization.isOwner, !member.isSelf {
+            if organization.isOwner, !member.isSelf, member.role != .confirmer {
                 Picker("Role", selection: Binding { member.role } set: { change(member, to: $0) }) {
                     ForEach([OrganizationRole.member, .admin, .owner], id: \.self) { Text($0.title).tag($0) }
                 }

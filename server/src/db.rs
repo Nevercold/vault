@@ -182,6 +182,17 @@ const MIGRATIONS: &[&str] = &[
             ) AS login_required
         FROM org_members m JOIN orgs ON orgs.id = org_id;
 ",
+    "
+    ALTER TABLE org_invites ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE org_requests (
+        invitation_id BLOB NOT NULL REFERENCES org_invites (id) ON DELETE CASCADE,
+        user_id BLOB NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        code BLOB NOT NULL,
+        id_token TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (invitation_id, user_id)
+    ) STRICT;
+",
 ];
 
 pub struct Database(pub(crate) Connection);

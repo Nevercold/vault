@@ -11,6 +11,8 @@ pub enum OrganizationRole {
     Member,
     Admin,
     Owner,
+    /// A service that adds people after they have logged in. It has no vaults.
+    Confirmer,
 }
 
 impl From<OrgRole> for OrganizationRole {
@@ -19,6 +21,7 @@ impl From<OrgRole> for OrganizationRole {
             OrgRole::Member => OrganizationRole::Member,
             OrgRole::Admin => OrganizationRole::Admin,
             OrgRole::Owner => OrganizationRole::Owner,
+            OrgRole::Confirmer => OrganizationRole::Confirmer,
         }
     }
 }
@@ -29,6 +32,7 @@ impl From<OrganizationRole> for OrgRole {
             OrganizationRole::Member => OrgRole::Member,
             OrganizationRole::Admin => OrgRole::Admin,
             OrganizationRole::Owner => OrgRole::Owner,
+            OrganizationRole::Confirmer => OrgRole::Confirmer,
         }
     }
 }
@@ -280,6 +284,12 @@ impl Session {
     pub fn accept_request(&self, id: &str, invitation_id: &str) -> Result<()> {
         let (id, invitation) = (from_hex(id)?, from_hex(invitation_id)?);
         self.update(|client| client.accept_request(&id, &invitation))
+    }
+
+    /// Makes the account that has used an invitation a confirmation service.
+    pub fn accept_service(&self, id: &str, invitation_id: &str) -> Result<()> {
+        let (id, invitation) = (from_hex(id)?, from_hex(invitation_id)?);
+        self.update(|client| client.accept_service(&id, &invitation))
     }
 
     pub fn preview_invitation(&self, link: &str) -> Result<OrganizationPreview> {

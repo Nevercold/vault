@@ -50,7 +50,7 @@ org_sso = {
 org_member = {
   1: id,                              ; user_id
   2: fingerprint,
-  3: 0 / 1 / 2,                       ; member, admin, owner
+  3: 0 / 1 / 2 / 3,                   ; member, admin, owner, confirmation service
 }
 ```
 
@@ -60,7 +60,7 @@ Rules:
 2. State n+1 references state n in field 4.
 3. The root key may change everything except field 5.
 4. Admins and owners may sign with their identity key. They may only add, change or remove entries that have role 0 before and after.
-5. Members and admins may sign a state that differs only in the absence of their own entry. This is how they leave.
+5. Everyone except owners may sign a state that differs only in the absence of their own entry. This is how they leave. Confirmation services may also sign a state that only has additional entries with role 0.
 6. There is always at least one owner. Fingerprints are unique, and none of them is the root key.
 7. Field 5 changes only as described in section 4.
 
@@ -107,7 +107,7 @@ These rules replace rules 1 to 5 for private vaults:
 2. List n+1 references list n. Its signer has role 2 (`manage`) in list n, or is the root key in the state from field 6 of list n+1.
 3. The number in field 6 never decreases, and the hash is that of the state with this number.
 4. Role 3 does not exist. At least one member has role 2.
-5. All members are in the state named in field 6, with the same fingerprint. Those with role 2 are admins or owners there. In the owners vault, everyone is an owner.
+5. All members are in the state named in field 6, with the same fingerprint, and are not confirmation services. Those with role 2 are admins or owners there. In the owners vault, everyone is an owner.
 6. The signer of the newest list is an admin, an owner or the root key in the newest state the client knows.
 7. The signer of the newest manifest is in the newest state the client knows, in addition to the rules for manifests.
 
@@ -193,6 +193,16 @@ Owners can create a token for the provider, which then manages a list of people 
 
 The token of the provider cannot give anyone access. It can only take it away.
 
+### Confirmation service
+
+An organization can let a service add members, so that no admin has to be there. The service is an ordinary account, used by a program that runs without a user. An owner gives it role 3. It can add members with role 0 and nothing else, and it can never be in a vault. It needs no login itself.
+
+1. The service creates an open invitation. The link has the same form as in section 7, but it does not expire, and many people can use it.
+2. New members send an ID token with their request, as described above. The service checks the token and the code, and signs a state with the new members. It declines all other requests.
+3. People who are members already cannot use an open invitation. Replacing the fingerprint in their entry needs an admin.
+
+Whoever controls the service can add members. They get no vaults until an admin shares one with them, so admins should look at the email address before they do. The service SHOULD run on another host than the server.
+
 ## 9. Required test cases
 
 The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
@@ -206,3 +216,4 @@ The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
 7. A member list with someone who is not in the organization, or with a manager who is not an admin.
 8. A vault of one organization presented with the state of another one.
 9. An owners vault with an admin in it.
+10. A confirmation service that adds an admin, changes or removes a member, or is in a member list of a vault.

@@ -13,6 +13,7 @@ const ADMIN: u8 = 3;
 const MEMBER: u8 = 4;
 const OTHER: u8 = 5;
 const STRANGER: u8 = 6;
+const SERVICE: u8 = 7;
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -193,6 +194,38 @@ fn members_can_only_leave() {
         s.name = "Other".into();
     });
     assert_eq!(f.advance(&renamed, MEMBER), DENIED);
+}
+
+// Case 10
+#[test]
+fn confirmation_services_can_only_add_members() {
+    let mut f = Fixture::new(7);
+    f.first.members.push(person(SERVICE, OrgRole::Confirmer));
+    let add = |role| next(&f.first, |s| s.members.push(person(STRANGER, role)));
+    assert_eq!(f.advance(&add(OrgRole::Member), SERVICE), Ok(()));
+    assert_eq!(f.advance(&add(OrgRole::Admin), SERVICE), DENIED);
+    assert_eq!(f.advance(&add(OrgRole::Confirmer), SERVICE), DENIED);
+    assert_eq!(f.advance(&add(OrgRole::Confirmer), ADMIN), DENIED);
+    assert_eq!(f.advance(&add(OrgRole::Confirmer), ROOT), Ok(()));
+    let replaced = next(&f.first, |s| s.members[3].fingerprint = print(STRANGER));
+    let renamed = next(&add(OrgRole::Member), |s| s.name = "Other".into());
+    let renamed = OrgState {
+        number: 2,
+        previous: Some(f.first.hash()),
+        ..renamed
+    };
+    for state in [remove(&f.first, MEMBER), replaced, renamed] {
+        assert_eq!(f.advance(&state, SERVICE), DENIED);
+    }
+    assert_eq!(f.advance(&remove(&f.first, SERVICE), ADMIN), DENIED);
+    assert_eq!(f.advance(&remove(&f.first, SERVICE), SERVICE), Ok(()));
+
+    let mut shared = Shared::team(&f);
+    shared.push(&f.first, ADMIN, |members| {
+        members.push(vault_member(SERVICE, Role::Read));
+    });
+    let result = shared.open(Some(&f.open()), ADMIN);
+    assert_eq!(result.err(), Some(Error::InvalidMemberList));
 }
 
 // Case 3

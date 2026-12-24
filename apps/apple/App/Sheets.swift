@@ -132,7 +132,9 @@ struct MembersView: View {
 
     private var otherMembers: [OrganizationMember] {
         let members = Set(vault?.members.map(\.userId) ?? [])
-        return organization?.members.filter { !members.contains($0.userId) && !$0.email.isEmpty } ?? []
+        return organization?.members.filter {
+            !members.contains($0.userId) && !$0.email.isEmpty && $0.role != .confirmer
+        } ?? []
     }
 
     /// Only admins can manage vaults of an organization.

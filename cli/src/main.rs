@@ -1,18 +1,22 @@
 mod prompt;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use prompt::Prompt;
 use vault_client::{
-    Characters, Client, Error, ErrorCode, Hash, Id, Item, Kit, RecoveryKey, Report, Role,
+    Characters, Client, Error, ErrorCode, Hash, Id, Item, Kit, OrgRole, RecoveryKey, Report, Role,
     SecretKey, Value, VaultInfo,
 };
 use vault_exchange::{Draft, UrlRule};
 use vault_model::Totp;
 use zeroize::Zeroizing;
+
+/// Pause after an error while the program keeps running.
+const RETRY: Duration = Duration::from_secs(30);
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
@@ -131,6 +135,10 @@ enum Command {
     /// Verify people you want to share vaults with.
     #[command(subcommand)]
     Contact(ContactCommand),
+    /// Add people to an organization after they have logged in at its identity
+    /// provider.
+    #[command(subcommand)]
+    Confirm(ConfirmCommand),
     /// Change the master password.
     Password,
     /// Remove a lost device and replace all keys.
@@ -176,6 +184,14 @@ enum ContactCommand {
         email: String,
     },
     List,
+}
+
+#[derive(Subcommand)]
+enum ConfirmCommand {
+    /// Ask an owner to make this account the confirmation service.
+    Join { link: String },
+    /// Add people until the program is stopped.
+    Run,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -403,6 +419,11 @@ impl Session {
             Command::Import { file, vault } => self.import(&file, vault.as_deref())?,
             Command::Vault(command) => self.vault_command(command)?,
             Command::Contact(command) => self.contact_command(command)?,
+            Command::Confirm(ConfirmCommand::Join { link }) => {
+                self.client.join_as_service(&link)?;
+                println!("An owner of the organization has to accept this account now.");
+            }
+            Command::Confirm(ConfirmCommand::Run) => return self.confirm(),
             Command::Password => {
                 let new = self.prompt.new_secret("New master password")?;
                 vault_client::check_password(&new, self.client.email())?;
@@ -715,6 +736,53 @@ impl Session {
                     .ok_or(Error::NotFound)?;
                 self.client.remove_member(&vault, &contact.person.user_id)?;
                 println!("Removed. Change the passwords in this vault, they may have a copy.");
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs until it is stopped, or until no organization needs it anymore.
+    fn confirm(&mut self) -> Result<()> {
+        let mut shown = BTreeSet::new();
+        loop {
+            let result = self.confirm_once(&mut shown);
+            if self.services().is_empty() {
+                return Err(
+                    "this account is not the confirmation service of an organization".into(),
+                );
+            }
+            if let Err(error) = result {
+                eprintln!("error: {error}");
+                std::thread::sleep(RETRY);
+                continue;
+            }
+            // Ends early if something has changed.
+            if self.client.watcher().wait().is_err() {
+                std::thread::sleep(RETRY);
+            }
+        }
+    }
+
+    fn services(&self) -> Vec<Hash> {
+        let organizations = self.client.organizations().into_iter();
+        organizations
+            .filter(|o| o.available && o.role == Some(OrgRole::Confirmer))
+            .map(|o| o.id)
+            .collect()
+    }
+
+    fn confirm_once(&mut self, shown: &mut BTreeSet<Hash>) -> Result<()> {
+        self.sync(true)?;
+        for id in self.services() {
+            if !shown.contains(&id) {
+                println!(
+                    "Link for new members: {}",
+                    self.client.open_invitation(&id)?
+                );
+                shown.insert(id);
+            }
+            for name in self.client.confirm_requests(&id)? {
+                println!("Added {name}");
             }
         }
         Ok(())

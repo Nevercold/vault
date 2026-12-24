@@ -129,7 +129,7 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::ListOrgVaults>(r, |_, tx, s, c| organizations::recovery(tx, &s.user_id, c));
     r = private::<api::CreateInvitation>(r, |_, tx, s, c| organizations::invite(tx, &s.user_id, c));
     r = private::<api::DeleteInvitation>(r, |_, tx, s, c| {
-        organizations::delete_invitation(tx, &s.user_id, &c.org_id.0, &c.invitation_id.0)
+        organizations::delete_invitation(tx, &s.user_id, c)
     });
     r = private::<api::JoinOrganization>(r, |_, tx, s, c| organizations::join(tx, &s.user_id, c));
 

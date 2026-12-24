@@ -15,6 +15,11 @@ const INVITATION_LIFETIME: i64 = 7 * 24 * 60 * 60;
 /// Open invitations of one admin.
 const MAX_INVITATIONS: i64 = 200;
 const MAX_TOKEN: usize = 32 << 10;
+/// Open invitations are valid until they are deleted.
+const FOREVER: i64 = 253_402_300_799;
+/// Requests that are waiting for a confirmation service.
+const MAX_REQUESTS: i64 = 1000;
+pub(crate) const REQUEST_LIFETIME: i64 = 8 * 24 * 60 * 60;
 
 /// Loads what was verified when it was stored.
 pub(crate) fn load(tx: &Transaction, org_id: &Hash) -> Result<Organization, Error> {
@@ -122,6 +127,12 @@ fn store(
             "DELETE FROM org_invites WHERE org_id = ?1 AND created_by NOT IN
                 (SELECT user_id FROM org_members WHERE org_id = ?1 AND role >= ?2)",
             params![current.org_id, OrgRole::Admin as i64],
+        )?;
+        tx.execute(
+            "DELETE FROM org_requests WHERE user_id IN
+                (SELECT user_id FROM org_members WHERE org_id = ?1)
+                AND invitation_id IN (SELECT id FROM org_invites WHERE org_id = ?1)",
+            [current.org_id],
         )?;
     }
     Ok(())
@@ -240,7 +251,12 @@ pub(crate) fn update(
         vaults::push(tx, user_id, push)?;
     }
     if let Some(invitation) = request.used_invitation {
-        delete_invitation(tx, user_id, &org_id, &invitation.0)?;
+        let request = api::DeleteInvitation {
+            org_id: request.org_id,
+            invitation_id: invitation,
+            user_id: None,
+        };
+        delete_invitation(tx, user_id, request)?;
     }
     Ok(api::Empty {})
 }
@@ -324,10 +340,15 @@ fn invitations(
     user_id: &Id,
 ) -> Result<Vec<api::OrgInvitation>, Error> {
     let mut query = tx.prepare(
-        "SELECT users.id, email, key_bundle, org_invites.id, expires_at, code,
-                id_token
-         FROM org_invites LEFT JOIN users ON users.id = requested_by
-         WHERE org_id = ?1 AND created_by = ?2 AND expires_at > ?3 ORDER BY org_invites.id",
+        "SELECT users.id, email, key_bundle, i.id, expires_at, i.code, i.id_token, is_open
+         FROM org_invites i LEFT JOIN users ON users.id = requested_by
+         WHERE org_id = ?1 AND created_by = ?2 AND expires_at > ?3
+         UNION ALL
+         SELECT users.id, email, key_bundle, i.id, expires_at, r.code, r.id_token, is_open
+         FROM org_requests r JOIN org_invites i ON i.id = invitation_id
+            JOIN users ON users.id = user_id
+         WHERE org_id = ?1 AND created_by = ?2 AND expires_at > ?3
+         ORDER BY 4, 1",
     )?;
     let rows = query.query_map(params![org_id, user_id, now()], |row| {
         let requested: Option<Id> = row.get(0)?;
@@ -342,6 +363,7 @@ fn invitations(
         Ok(api::OrgInvitation {
             invitation_id: row.get::<_, Id>(3)?.into(),
             expires_at: row.get::<_, i64>(4)? as u64,
+            open: row.get(7)?,
             request,
         })
     })?;
@@ -420,21 +442,31 @@ pub(crate) fn invite(
     request: api::CreateInvitation,
 ) -> Result<api::Empty, Error> {
     let org_id = request.org_id.0;
-    require(tx, &org_id, user_id, OrgRole::Admin)?;
-    let open: i64 = tx.query_row(
+    if request.open {
+        let is_service = role(tx, &org_id, user_id)? == OrgRole::Confirmer;
+        ensure(is_service, ErrorCode::Forbidden)?;
+    } else {
+        require(tx, &org_id, user_id, OrgRole::Admin)?;
+    }
+    let count: i64 = tx.query_row(
         "SELECT count(*) FROM org_invites WHERE org_id = ?1 AND created_by = ?2",
         params![org_id, user_id],
         |row| row.get(0),
     )?;
-    ensure(open < MAX_INVITATIONS, ErrorCode::TooManyRequests)?;
+    ensure(count < MAX_INVITATIONS, ErrorCode::TooManyRequests)?;
     let added = tx.execute(
-        "INSERT OR IGNORE INTO org_invites (id, org_id, created_by, expires_at)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT OR IGNORE INTO org_invites (id, org_id, created_by, expires_at, is_open)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             request.invitation_id.0,
             org_id,
             user_id,
-            now() + INVITATION_LIFETIME
+            if request.open {
+                FOREVER
+            } else {
+                now() + INVITATION_LIFETIME
+            },
+            request.open
         ],
     )?;
     ensure(added == 1, ErrorCode::Taken)?;
@@ -454,6 +486,16 @@ pub(crate) fn join(
         token.as_ref().is_none_or(|t| t.len() <= MAX_TOKEN),
         ErrorCode::Invalid,
     )?;
+    let is_open: Option<bool> = tx
+        .query_row(
+            "SELECT is_open FROM org_invites WHERE org_id = ?1 AND id = ?2",
+            params![org_id, request.invitation_id.0],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if is_open == Some(true) {
+        return join_open(tx, user_id, request);
+    }
     let found = tx.execute(
         "UPDATE org_invites SET requested_by = ?3, code = ?4, id_token = ?6
          WHERE org_id = ?1 AND id = ?2 AND expires_at > ?5
@@ -471,12 +513,54 @@ pub(crate) fn join(
     Ok(api::Empty {})
 }
 
+/// Leaves a request for a confirmation service. Members with a new identity
+/// have to ask an admin, because the service cannot change their entry.
+fn join_open(
+    tx: &Transaction,
+    user_id: &Id,
+    request: api::JoinOrganization,
+) -> Result<api::Empty, Error> {
+    let token = request.id_token.ok_or(ErrorCode::LoginRequired)?;
+    let is_member: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = ?1 AND user_id = ?2)",
+        params![request.org_id.0, user_id],
+        |row| row.get(0),
+    )?;
+    ensure(!is_member, ErrorCode::Taken)?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM org_requests WHERE invitation_id = ?1",
+        [request.invitation_id.0],
+        |row| row.get(0),
+    )?;
+    ensure(count < MAX_REQUESTS, ErrorCode::TooManyRequests)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO org_requests (invitation_id, user_id, code, id_token, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            request.invitation_id.0,
+            user_id,
+            request.code.0,
+            token,
+            now()
+        ],
+    )?;
+    Ok(api::Empty {})
+}
+
 pub(crate) fn delete_invitation(
     tx: &Transaction,
     user_id: &Id,
-    org_id: &Hash,
-    invitation_id: &Id,
+    request: api::DeleteInvitation,
 ) -> Result<api::Empty, Error> {
+    let (org_id, invitation_id) = (request.org_id.0, request.invitation_id.0);
+    if let Some(declined) = request.user_id {
+        tx.execute(
+            "DELETE FROM org_requests WHERE user_id = ?4 AND invitation_id IN
+                (SELECT id FROM org_invites WHERE org_id = ?1 AND id = ?2 AND created_by = ?3)",
+            params![org_id, invitation_id, user_id, declined.0],
+        )?;
+        return Ok(api::Empty {});
+    }
     tx.execute(
         "DELETE FROM org_invites WHERE org_id = ?1 AND id = ?2 AND created_by = ?3",
         params![org_id, invitation_id, user_id],
