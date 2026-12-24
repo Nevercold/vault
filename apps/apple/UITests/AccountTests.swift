@@ -24,7 +24,7 @@ final class AccountTests: XCTestCase {
     }
 
     private func removeOldAccount() {
-        guard app.secureTextFields["Master Password"].waitForExistence(timeout: 3) else { return }
+        guard app.secureTextFields["Password"].waitForExistence(timeout: 3) else { return }
         tap(app.buttons["Forgot Password?"])
         tap(app.alerts.buttons["Remove"])
     }
@@ -64,7 +64,7 @@ final class AccountTests: XCTestCase {
         show("sidebar")
         tap(app.buttons["More"])
         tap(app.buttons["Lock"])
-        let field = app.secureTextFields["Master Password"]
+        let field = app.secureTextFields["Password"]
         // The keyboard moves the button.
         type("wrong password\n", into: field)
         XCTAssert(app.staticTexts["The password or key is incorrect."].waitForExistence(timeout: 20))

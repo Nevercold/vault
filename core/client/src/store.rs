@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use vault_crypto::blob_hash;
 use vault_protocol::{Account, Bytes, Emergency, Fixed, Hash, Id, OrgInvitation, User};
 
-use crate::Error;
+use crate::{Error, PasswordKind};
 
 const ACCOUNT: &str = "account.json";
 const PENDING: &str = "pending";
@@ -26,6 +26,8 @@ pub(crate) struct Profile {
     pub local_salt: Fixed<16>,
     /// The `account_key`, encrypted with the master password.
     pub local_wrap: Bytes,
+    #[serde(default)]
+    pub password_kind: PasswordKind,
     /// The `account_key`, encrypted with a key from the system's key store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quick_wrap: Option<Bytes>,
@@ -45,6 +47,7 @@ impl Profile {
             level: 0,
             local_salt: Fixed([0; 16]),
             local_wrap: Bytes::default(),
+            password_kind: PasswordKind::Master,
             quick_wrap: None,
             state: Bytes::default(),
         }
@@ -54,6 +57,16 @@ impl Profile {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct State {
     pub token: Option<Hash>,
+    /// The password of the account, if the user does not know it.
+    #[serde(default)]
+    pub account_password: Option<String>,
+    /// Whether the server refused it. Nobody should lock the account by trying
+    /// again and again.
+    #[serde(default)]
+    pub password_refused: bool,
+    /// New credentials that the server may or may not have accepted.
+    #[serde(default)]
+    pub next_login: Option<NextLogin>,
     pub device_key: Bytes,
     /// The newest verified account.
     pub account: Account,
@@ -66,6 +79,13 @@ pub(crate) struct State {
     pub offer_files: bool,
     #[serde(default)]
     pub organizations: BTreeMap<Hash, OrgData>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct NextLogin {
+    pub kind: PasswordKind,
+    pub password: String,
+    pub secret_key: Fixed<16>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -161,7 +161,7 @@ The link authenticates both sides: the organization through the hash, and the ne
 
 ## 8. Single sign-on
 
-An identity provider proves who someone is. It cannot decrypt anything, so members keep their master password and Secret Key. It does two things:
+An identity provider proves who someone is. It cannot decrypt anything, so members keep their own password and Secret Key. It does two things:
 
 - Admins see who is behind a request to join, without trusting the server.
 - The server only gives the vaults of the organization to members with a recent login.

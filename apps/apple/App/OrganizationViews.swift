@@ -475,7 +475,7 @@ private struct DeleteOrganizationView: View {
             model.sync()
         } content: {
             Section {
-                SecureField("Master Password", text: $password)
+                SecureField("Password", text: $password)
                     .withoutAutoFill()
             } footer: {
                 Text("“\(organization.name)” and all its vaults are deleted for all members. This can’t be undone.")

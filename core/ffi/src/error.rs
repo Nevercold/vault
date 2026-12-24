@@ -26,6 +26,10 @@ pub enum VaultError {
     /// The account has to be removed from this device and set up again.
     #[error("the identity of this account was replaced")]
     IdentityReplaced,
+    /// Another device replaced the password of the account, which only the
+    /// devices know. The account has to be removed here and set up again.
+    #[error("the keys of this account were replaced")]
+    KeysReplaced,
     #[error("the email address is already in use")]
     EmailTaken,
     #[error("the server does not accept new accounts without an invitation")]
@@ -86,6 +90,7 @@ impl From<Error> for VaultError {
             Error::ChangedIdentity => VaultError::ChangedIdentity,
             Error::DeviceRemoved => VaultError::DeviceRemoved,
             Error::IdentityReplaced => VaultError::IdentityReplaced,
+            Error::KeysReplaced => VaultError::KeysReplaced,
             Error::Model(vault_model::Error::TooLarge) => VaultError::TooLarge,
             Error::AccountFork
             | Error::VaultFork(_)

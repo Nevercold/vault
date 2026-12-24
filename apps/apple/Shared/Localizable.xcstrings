@@ -403,16 +403,6 @@
         }
       }
     },
-    "Ask for Master Password After" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Master-Passwort abfragen nach"
-          }
-        }
-      }
-    },
     "AutoFill" : {
       "localizations" : {
         "de" : {
@@ -529,16 +519,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Master-Passwort ändern …"
-          }
-        }
-      }
-    },
-    "Change Password" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passwort ändern"
           }
         }
       }
@@ -3211,58 +3191,6 @@
         }
       }
     },
-    "Your master password is also needed after a restart and when fingerprints are added." : {
-      "localizations" : {
-        "de" : {
-          "variations" : {
-            "device" : {
-              "ipad" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
-                }
-              },
-              "iphone" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Dein Master-Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken gebraucht."
-                }
-              }
-            }
-          }
-        },
-        "en" : {
-          "variations" : {
-            "device" : {
-              "ipad" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Your master password is also needed after a restart and when fingerprints or faces are added."
-                }
-              },
-              "iphone" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Your master password is also needed after a restart and when fingerprints or faces are added."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Your master password is also needed after a restart and when fingerprints are added."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "Your role doesn’t allow this change." : {
       "localizations" : {
         "de" : {
@@ -3339,16 +3267,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gerät bestätigt"
-          }
-        }
-      }
-    },
-    "Enter your master password on the new device to finish." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gib zum Abschluss dein Master-Passwort auf dem neuen Gerät ein."
           }
         }
       }
@@ -4173,16 +4091,6 @@
         }
       }
     },
-    "Also turn this on if someone may know your master password." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Schalte das auch ein, wenn jemand dein Master-Passwort kennen könnte."
-          }
-        }
-      }
-    },
     "You get a new fingerprint. Contacts have to compare it with you before they can share with you again. Members who are not your contacts lose access to your vaults." : {
       "localizations" : {
         "de" : {
@@ -4323,16 +4231,6 @@
         }
       }
     },
-    "Enter your master password to use %@ again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gib dein Master-Passwort ein, um %@ wieder zu verwenden."
-          }
-        }
-      }
-    },
     "Unlock with %@" : {
       "localizations" : {
         "de" : {
@@ -4349,16 +4247,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ verwenden"
-          }
-        }
-      }
-    },
-    "Open Vault and unlock it with your master password. To fill in passwords here, turn on %@ in its settings." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öffne Vault und entsperre es mit deinem Master-Passwort. Schalte dort in den Einstellungen %@ ein, um hier Passwörter auszufüllen."
           }
         }
       }
@@ -5215,16 +5103,6 @@
         }
       }
     },
-    "Members need a login to sync the vaults of the organization. They keep their own master password. Owners don’t need a login, so that a broken provider can’t lock everyone out." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mitglieder müssen sich anmelden, um die Tresore der Organisation zu synchronisieren. Ihr eigenes Master-Passwort behalten sie. Eigentümer brauchen keine Anmeldung, damit ein gestörter Anbieter nicht alle aussperren kann."
-          }
-        }
-      }
-    },
     "Issuer" : {
       "localizations" : {
         "de" : {
@@ -5561,6 +5439,446 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Er kann nach der Anmeldung jeden als Mitglied hinzufügen, ohne dich zu fragen. Auf Tresore bekommt er keinen Zugriff."
+          }
+        }
+      }
+    },
+    "New Password for This Mac" : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Neues Passwort für dieses iPad"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Neues Passwort für dieses iPhone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Neues Passwort für diesen Mac"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "New Password for This iPad"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "New Password for This iPhone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "New Password for This Mac"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Change Password for This Mac…" : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Passwort für dieses iPad ändern …"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Passwort für dieses iPhone ändern …"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Passwort für diesen Mac ändern …"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Change Password for This iPad…"
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Change Password for This iPhone…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Change Password for This Mac…"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Separate Password on Each Device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eigenes Passwort pro Gerät"
+          }
+        }
+      }
+    },
+    "This password only unlocks this Mac. To add a device, you need one that is signed in, or the recovery key." : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses Passwort entsperrt nur dieses iPad. Um ein Gerät hinzuzufügen, brauchst du ein angemeldetes Gerät oder den Wiederherstellungsschlüssel."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses Passwort entsperrt nur dieses iPhone. Um ein Gerät hinzuzufügen, brauchst du ein angemeldetes Gerät oder den Wiederherstellungsschlüssel."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dieses Passwort entsperrt nur diesen Mac. Um ein Gerät hinzuzufügen, brauchst du ein angemeldetes Gerät oder den Wiederherstellungsschlüssel."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This password only unlocks this iPad. To add a device, you need one that is signed in, or the recovery key."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This password only unlocks this iPhone. To add a device, you need one that is signed in, or the recovery key."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This password only unlocks this Mac. To add a device, you need one that is signed in, or the recovery key."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Your master password works on all your devices, together with the Secret Key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Master-Passwort gilt auf allen deinen Geräten, zusammen mit dem Secret Key."
+          }
+        }
+      }
+    },
+    "Continue on the new device to finish." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mach auf dem neuen Gerät weiter."
+          }
+        }
+      }
+    },
+    "The recovery key opens your account if you lose all your devices. Keep the kit offline and in a safe place." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Wiederherstellungsschlüssel öffnet deinen Account, wenn du alle Geräte verlierst. Bewahre das Notfallblatt offline an einem sicheren Ort auf."
+          }
+        }
+      }
+    },
+    "Open Vault and unlock it with your password. To fill in passwords here, turn on %@ in its settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne Vault und entsperre es mit deinem Passwort. Schalte dort in den Einstellungen %@ ein, um hier Passwörter auszufüllen."
+          }
+        }
+      }
+    },
+    "Members need a login to sync the vaults of the organization. They still unlock Vault with their own password. Owners don’t need a login, so that a broken provider can’t lock everyone out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder müssen sich anmelden, um die Tresore der Organisation zu synchronisieren. Vault entsperren sie weiterhin mit ihrem eigenen Passwort. Eigentümer brauchen keine Anmeldung, damit ein gestörter Anbieter nicht alle aussperren kann."
+          }
+        }
+      }
+    },
+    "Enter your password to use %@ again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib dein Passwort ein, um %@ wieder zu verwenden."
+          }
+        }
+      }
+    },
+    "Your keys were replaced on another device. Remove the account from this Mac in the settings, then set it up with that device." : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem iPad und richte ihn dann mit dem anderen Gerät ein."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem iPhone und richte ihn dann mit dem anderen Gerät ein."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deine Schlüssel wurden auf einem anderen Gerät ersetzt. Entferne den Account in den Einstellungen von diesem Mac und richte ihn dann mit dem anderen Gerät ein."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this iPad in the settings, then set it up with that device."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this iPhone in the settings, then set it up with that device."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your keys were replaced on another device. Remove the account from this Mac in the settings, then set it up with that device."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Ask for Password After" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwort abfragen nach"
+          }
+        }
+      }
+    },
+    "Your password is also needed after a restart and when fingerprints are added." : {
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken oder Gesichtern gebraucht."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Dein Passwort wird auch nach einem Neustart und nach dem Hinzufügen von Fingerabdrücken gebraucht."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "device" : {
+              "ipad" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your password is also needed after a restart and when fingerprints or faces are added."
+                }
+              },
+              "iphone" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your password is also needed after a restart and when fingerprints or faces are added."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Your password is also needed after a restart and when fingerprints are added."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Use a Separate Password on Each Device…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eigenes Passwort pro Gerät verwenden …"
+          }
+        }
+      }
+    },
+    "Use a Master Password…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Master-Passwort verwenden …"
+          }
+        }
+      }
+    },
+    "Without a master password, new devices are set up with one that is signed in." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ohne Master-Passwort richtest du neue Geräte mit einem angemeldeten Gerät ein."
+          }
+        }
+      }
+    },
+    "A master password works on all your devices, together with the Secret Key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Master-Passwort gilt auf allen deinen Geräten, zusammen mit dem Secret Key."
+          }
+        }
+      }
+    },
+    "Changes that are not synced yet are lost. You need another device or your recovery key to sign in again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht synchronisierte Änderungen gehen verloren. Um dich wieder anzumelden, brauchst du ein anderes Gerät oder deinen Wiederherstellungsschlüssel."
+          }
+        }
+      }
+    },
+    "Removing a device replaces your keys. You then have to set up your other devices again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Entfernen eines Geräts werden deine Schlüssel ersetzt. Deine anderen Geräte musst du danach neu einrichten."
+          }
+        }
+      }
+    },
+    "Also turn this on if someone may know your password." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schalte das auch ein, wenn jemand dein Passwort kennen könnte."
+          }
+        }
+      }
+    },
+    "Use at least 12 characters that are hard to guess. You have to set up your other devices again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwende mindestens 12 schwer zu erratende Zeichen. Deine anderen Geräte musst du neu einrichten."
+          }
+        }
+      }
+    },
+    "Use at least 12 characters that are hard to guess. Your other devices keep their own passwords." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwende mindestens 12 schwer zu erratende Zeichen. Deine anderen Geräte behalten ihre eigenen Passwörter."
+          }
+        }
+      }
+    },
+    "Change" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändern"
           }
         }
       }

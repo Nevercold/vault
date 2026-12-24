@@ -1,8 +1,9 @@
 //! Setting up a new device with the help of one that is signed in.
 //!
 //! The new device gets the Secret Key, and what it needs to notice when the
-//! server shows it another account or an old state. It never gets the
-//! `account_key`, so the user still has to enter the master password.
+//! server shows it another account or an old state. If there is a master
+//! password, the user still has to enter it. Otherwise the new device also gets
+//! the password of the account, and the user chooses one for the new device.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use vault_state::{AccountState, Hash, Id, Kind, Signed};
 use zeroize::Zeroizing;
 
 use crate::transport::{Http, Transport, call};
-use crate::{Client, Error};
+use crate::{Client, Error, PasswordKind, check_password};
 
 struct Package {
     email: String,
@@ -26,6 +27,8 @@ struct Package {
     state: Hash,
     /// Vaults with their newest manifests.
     vaults: Vec<(Hash, Hash)>,
+    /// If the user does not know it.
+    password: Option<Zeroizing<String>>,
 }
 
 impl Package {
@@ -35,20 +38,31 @@ impl Package {
             .iter()
             .map(|(id, head)| record([Value::Bytes(id.to_vec()), Value::Bytes(head.to_vec())]));
         let package = record([
-            Value::Uint(1),
+            Value::Uint(2),
             Value::Text(self.email.clone()),
             Value::Bytes(self.secret_key.expose().to_vec()),
             Value::Bytes(self.fingerprint.to_vec()),
             Value::Bytes(self.state.to_vec()),
             Value::Array(vaults.collect()),
+            match &self.password {
+                Some(password) => Value::Text(password.to_string()),
+                None => Value::Null,
+            },
         ]);
         Zeroizing::new(package.encode())
     }
 
     fn decode(input: &[u8]) -> Result<Package, Error> {
-        let [version, email, secret_key, fingerprint, state, vaults] =
-            Value::decode(input)?.fields()?;
-        let (1, Value::Text(email)) = (version.uint()?, email) else {
+        let [
+            version,
+            email,
+            secret_key,
+            fingerprint,
+            state,
+            vaults,
+            password,
+        ] = Value::decode(input)?.fields()?;
+        let (2, Value::Text(email)) = (version.uint()?, email) else {
             return Err(Error::Response);
         };
         let vaults = vaults.array()?.into_iter().map(|vault| {
@@ -61,6 +75,11 @@ impl Package {
             fingerprint: fingerprint.fixed()?,
             state: state.fixed()?,
             vaults: vaults.collect::<Result<_, Error>>()?,
+            password: match password {
+                Value::Null => None,
+                Value::Text(password) => Some(password.into()),
+                _ => return Err(Error::Response),
+            },
         })
     }
 }
@@ -109,6 +128,7 @@ impl Client {
             vaults: vaults
                 .map(|vault| (*vault.id(), *vault.state.head()))
                 .collect(),
+            password: self.state.account_password.clone().map(Zeroizing::new),
         };
         let code = PairingCode::generate()?;
         let (sender, message) = PairingSender::new(&code)?;
@@ -194,10 +214,20 @@ impl DeviceRequest {
         Ok(Some(email))
     }
 
+    /// Whether the user chooses a password for this device instead of entering
+    /// the master password.
+    pub fn needs_new_password(&self) -> bool {
+        self.package.as_ref().is_some_and(|p| p.password.is_some())
+    }
+
     /// Can be repeated after a wrong password.
     pub fn sign_in(&self, directory: &Path, password: &str) -> Result<Client, Error> {
         let package = self.package.as_ref().ok_or(Error::NotFound)?;
-        let credential = Credential::Password(PasswordInput::new(&package.secret_key, password)?);
+        if package.password.is_some() {
+            check_password(password, &package.email)?;
+        }
+        let login = package.password.as_deref().map_or(password, String::as_str);
+        let credential = Credential::Password(PasswordInput::new(&package.secret_key, login)?);
         let expected = |fingerprint: &Hash, account: &api::Account| {
             if *fingerprint != package.fingerprint {
                 return Err(Error::ChangedIdentity);
@@ -229,6 +259,10 @@ impl DeviceRequest {
             if !is_known {
                 return Err(Error::VaultFork(*id));
             }
+        }
+        if let Some(account) = &package.password {
+            client.state.account_password = Some(account.to_string());
+            client.profile.password_kind = PasswordKind::Device;
         }
         client.protect(password, &package.secret_key)?;
         Ok(client)

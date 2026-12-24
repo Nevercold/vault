@@ -16,8 +16,9 @@ use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Member};
 use crate::account::NewCredentials;
 use crate::client::ItemWriter;
 use crate::emergency::VAULTS;
+use crate::kit::Passwords;
 use crate::vault::{Keys, LocalVault, seal_item, share_grant};
-use crate::{Client, Error, Kit, check_password};
+use crate::{Client, Error, Kit};
 
 struct Copy {
     vault: LocalVault,
@@ -37,13 +38,13 @@ impl Client {
         new_password: &str,
         kit: &Kit,
     ) -> Result<(), Error> {
-        check_password(new_password, &self.profile.email)?;
+        let passwords = Passwords::new(self.password_kind(), new_password, &self.profile.email)?;
         for _ in 0..3 {
             self.reconnect(old_password, None)?;
             // Someone with the old identity may have damaged vaults on the
             // server. The verified copy on this device counts then.
             let problems: Vec<Hash> = self.sync()?.problems.iter().map(|(id, _)| *id).collect();
-            match self.try_replace_identity(new_password, kit, &problems) {
+            match self.try_replace_identity(&passwords, kit, &problems) {
                 Err(Error::Refused(ErrorCode::Conflict)) => {}
                 other => return other,
             }
@@ -53,7 +54,7 @@ impl Client {
 
     fn try_replace_identity(
         &mut self,
-        password: &str,
+        passwords: &Passwords,
         kit: &Kit,
         problems: &[Hash],
     ) -> Result<(), Error> {
@@ -65,7 +66,7 @@ impl Client {
             user_id: &user_id,
         };
         let (registration, password_request, recovery_request) =
-            NewCredentials::start(password, kit)?;
+            NewCredentials::start(passwords.for_login(), kit)?;
         let started = self.call(&api::CredentialsStart {
             password_request,
             recovery_request,
@@ -114,7 +115,7 @@ impl Client {
         let mut pushes = self.own_grants(&account_key)?;
         pushes.retain(|push| !owned.contains(&push.vault_id.0));
         let mut profile = self.profile.clone();
-        profile.protect(password, &kit.secret_key, &account_key)?;
+        profile.protect(passwords.local, &kit.secret_key, &account_key)?;
         self.call(&api::ReplaceIdentity {
             credentials: credentials.clone(),
             states: states.clone(),
@@ -131,6 +132,7 @@ impl Client {
         self.account_key = account_key;
         self.identity = identity;
         self.chain = chain;
+        self.state.account_password = passwords.account.as_ref().map(|p| p.to_string());
         self.state.device_key = device_key.to_bytes().to_vec().into();
         self.state.account.credentials = credentials;
         self.state.account.states = states;

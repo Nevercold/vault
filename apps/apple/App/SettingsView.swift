@@ -95,7 +95,7 @@ private struct SecuritySettings: View {
                     Toggle("Unlock with \(QuickUnlock.name)", isOn: $usesTouchID)
                         .disabled(!model.isUnlocked)
                     if usesTouchID {
-                        Picker("Ask for Master Password After", selection: $days) {
+                        Picker("Ask for Password After", selection: $days) {
                             Text("1 Day").tag(1)
                             Text("7 Days").tag(7)
                             Text("14 Days").tag(14)
@@ -104,7 +104,7 @@ private struct SecuritySettings: View {
                     }
                     if let message { ErrorLabel(message) }
                 } footer: {
-                    Text("Your master password is also needed after a restart and when fingerprints are added.")
+                    Text("Your password is also needed after a restart and when fingerprints are added.")
                         .foregroundStyle(.secondary)
                 }
                 .onChange(of: usesTouchID, changeTouchID)
@@ -205,6 +205,9 @@ private struct AccountSettings: View {
     @State private var newKeys: NewKeys?
     @State private var isKeyVisible = false
     @State private var isRemoving = false
+    @State private var isChangingPassword = false
+
+    private var kind: PasswordKind { model.snapshot.passwordKind }
 
     var body: some View {
         if let session = model.session {
@@ -212,15 +215,17 @@ private struct AccountSettings: View {
                 Section {
                     LabeledContent("Email", value: session.email())
                     LabeledContent("Server", value: session.server())
-                    LabeledContent("Secret Key") {
-                        if isKeyVisible {
-                            Text(session.secretKey())
-                                .font(.body.monospaced())
-                                .withoutHyphens()
-                                .textSelection(.enabled)
-                        } else {
-                            Button("Show") { isKeyVisible = true }
-                                .accessibilityLabel("Show Secret Key")
+                    if kind == .master {
+                        LabeledContent("Secret Key") {
+                            if isKeyVisible {
+                                Text(session.secretKey())
+                                    .font(.body.monospaced())
+                                    .withoutHyphens()
+                                    .textSelection(.enabled)
+                            } else {
+                                Button("Show") { isKeyVisible = true }
+                                    .accessibilityLabel("Show Secret Key")
+                            }
                         }
                     }
                 }
@@ -231,8 +236,26 @@ private struct AccountSettings: View {
                         .textSelection(.enabled)
                 }
                 Section {
-                    Button("Change Master Password…") { newKeys = .password }
+                    if kind == .master {
+                        Button("Change Master Password…") { newKeys = .password(.master) }
+                    } else {
+                        Button("Change Password for This Mac…") { isChangingPassword = true }
+                    }
                     Button("Remove Account from This Mac…") { isRemoving = true }
+                }
+                Section {
+                    if kind == .master {
+                        Button("Use a Separate Password on Each Device…") { newKeys = .password(.device) }
+                    } else {
+                        Button("Use a Master Password…") { newKeys = .password(.master) }
+                    }
+                } footer: {
+                    Text(
+                        kind == .master
+                            ? "Without a master password, new devices are set up with one that is signed in."
+                            : "A master password works on all your devices, together with the Secret Key."
+                    )
+                    .foregroundStyle(.secondary)
                 }
                 Section {
                     Button("Replace All Keys…") { newKeys = .everything }
@@ -242,6 +265,7 @@ private struct AccountSettings: View {
                 }
             }
             .sheet(item: $newKeys) { NewKeysForm(reason: $0) }
+            .sheet(isPresented: $isChangingPassword) { DevicePasswordForm() }
             .alert("Remove the account from this Mac?", isPresented: $isRemoving) {
                 Button("Cancel", role: .cancel) {}
                 Button("Remove") {
@@ -254,10 +278,48 @@ private struct AccountSettings: View {
                     }
                 }
             } message: {
-                Text("Changes that are not synced yet are lost. You need your Secret Key and password to sign in again.")
+                Text(
+                    kind == .master
+                        ? "Changes that are not synced yet are lost. You need your Secret Key and password to sign in again."
+                        : "Changes that are not synced yet are lost. You need another device or your recovery key to sign in again."
+                )
             }
         } else {
             LockedNotice()
+        }
+    }
+}
+
+private struct DevicePasswordForm: View {
+    @Environment(AppModel.self) private var model
+    @State private var password = ""
+    @State private var newPassword = ""
+    @State private var repeated = ""
+
+    private var isValid: Bool {
+        !password.isEmpty && newPassword == repeated
+            && isStrongPassword(password: newPassword, email: model.session?.email() ?? "")
+    }
+
+    var body: some View {
+        ActionForm(title: "New Password for This Mac", action: "Change", isValid: isValid) {
+            let (old, new) = (password, newPassword)
+            try await model.perform { session in
+                try session.changeDevicePassword(old: old, new: new)
+                QuickUnlock.passwordWasUsed(in: session)
+            }
+        } content: {
+            SecureField("Current Password", text: $password)
+                .withoutAutoFill()
+            Section {
+                SecureField("New Password", text: $newPassword)
+                    .withoutAutoFill()
+                SecureField("Repeat Password", text: $repeated)
+                    .withoutAutoFill()
+            } footer: {
+                Text("Use at least 12 characters that are hard to guess. Your other devices keep their own passwords.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -286,7 +348,11 @@ private struct DeviceSettings: View {
                         }
                     }
                 } footer: {
-                    Text("Removing a device replaces your keys. Your other devices then need the new Secret Key.")
+                    Text(
+                        model.snapshot.passwordKind == .device
+                            ? "Removing a device replaces your keys. You then have to set up your other devices again."
+                            : "Removing a device replaces your keys. Your other devices then need the new Secret Key."
+                    )
                         .foregroundStyle(.secondary)
                 }
             }
@@ -300,13 +366,15 @@ private struct DeviceSettings: View {
 
 /// Why the user needs new keys.
 private enum NewKeys: Identifiable {
-    case password
+    /// With the kind of the new one.
+    case password(PasswordKind)
     case device(DeviceInfo)
     case everything
 
     var id: String {
         switch self {
-        case .password: "password"
+        case .password(.master): "master password"
+        case .password(.device): "device password"
         case .device(let device): device.id
         case .everything: "everything"
         }
@@ -314,7 +382,8 @@ private enum NewKeys: Identifiable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .password: "Change Password"
+        case .password(.master): "New Master Password"
+        case .password(.device): "New Password for This Mac"
         case .device: "Remove Device"
         case .everything: "Replace All Keys"
         }
@@ -342,6 +411,11 @@ private struct NewKeysForm: View {
         if case .everything = reason { true } else { wasUnlocked }
     }
 
+    /// What the new password opens.
+    private var kind: PasswordKind {
+        if case .password(let kind) = reason { kind } else { model.snapshot.passwordKind }
+    }
+
     private var needsNewPassword: Bool { device == nil || replacesIdentity }
 
     private var isValid: Bool {
@@ -357,11 +431,11 @@ private struct NewKeysForm: View {
                     Section {
                         Toggle("Someone may have used it unlocked", isOn: $wasUnlocked)
                     } footer: {
-                        Text("Also turn this on if someone may know your master password.")
+                        Text("Also turn this on if someone may know your password.")
                             .foregroundStyle(.secondary)
                     }
                 }
-                SecureField(needsNewPassword ? "Current Password" : "Master Password", text: $password)
+                SecureField(needsNewPassword ? "Current Password" : "Password", text: $password)
                     .withoutAutoFill()
                 if needsNewPassword {
                     Section {
@@ -370,8 +444,12 @@ private struct NewKeysForm: View {
                         SecureField("Repeat Password", text: $repeated)
                             .withoutAutoFill()
                     } footer: {
-                        Text("Use at least 12 characters that are hard to guess. Your other devices have to sign in again.")
-                            .foregroundStyle(.secondary)
+                        Text(
+                            kind == .master
+                                ? "Use at least 12 characters that are hard to guess. Your other devices have to sign in again."
+                                : "Use at least 12 characters that are hard to guess. You have to set up your other devices again."
+                        )
+                        .foregroundStyle(.secondary)
                     }
                 }
                 if replacesIdentity {
@@ -401,7 +479,7 @@ private struct NewKeysForm: View {
         }
         .sheetSize(width: 440)
         .sheet(item: $kit) { kit in
-            KitView(kit: kit, account: account) { submit(kit) }
+            KitView(kit: kit, account: account, kind: kind) { submit(kit) }
         }
     }
 
@@ -413,7 +491,11 @@ private struct NewKeysForm: View {
         do {
             var kit = try newEmergencyKit()
             // The old Secret Key stays safe when only the password changes.
-            if case .password = reason, let session = model.session { kit.secretKey = session.secretKey() }
+            if case .password(.master) = reason, let session = model.session,
+                model.snapshot.passwordKind == .master
+            {
+                kit.secretKey = session.secretKey()
+            }
             self.kit = kit
         } catch {
             message = error.userMessage
@@ -424,7 +506,7 @@ private struct NewKeysForm: View {
         isWorking = true
         message = nil
         let (old, new, device) = (password, newPassword, device?.id)
-        let replacesIdentity = replacesIdentity
+        let (replacesIdentity, kind) = (replacesIdentity, kind)
         Task {
             do {
                 try await model.perform { session in
@@ -433,7 +515,7 @@ private struct NewKeysForm: View {
                     } else if let device {
                         try session.removeDevice(id: device, password: old, kit: kit)
                     } else {
-                        try session.changePassword(old: old, new: new, kit: kit)
+                        try session.changePassword(old: old, new: new, kind: kind, kit: kit)
                     }
                     QuickUnlock.passwordWasUsed(in: session)
                 }

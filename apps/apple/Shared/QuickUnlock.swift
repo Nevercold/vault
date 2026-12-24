@@ -20,7 +20,7 @@ enum QuickUnlock {
 
         var errorDescription: String? {
             if status == errSecItemNotFound {
-                String(localized: "Enter your master password to use \(QuickUnlock.name) again.")
+                String(localized: "Enter your password to use \(QuickUnlock.name) again.")
             } else {
                 SecCopyErrorMessageString(status, nil) as String?
             }

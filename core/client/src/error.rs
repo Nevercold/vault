@@ -45,6 +45,10 @@ pub enum Error {
     /// again.
     #[error("the identity of this account was replaced")]
     IdentityReplaced,
+    /// Another device replaced the password of the account, which this device
+    /// cannot ask the user for. It has to be set up again.
+    #[error("the keys of this account were replaced")]
+    KeysReplaced,
     /// Another device removed this one from the account.
     #[error("this device was removed from the account")]
     DeviceRemoved,

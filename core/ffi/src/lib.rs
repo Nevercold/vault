@@ -155,6 +155,7 @@ pub struct EmergencyOffer {
 pub struct Snapshot {
     /// The user's own.
     pub fingerprint: String,
+    pub password_kind: PasswordKind,
     pub emergency_contacts: Vec<EmergencyContact>,
     pub emergency_offers: Vec<EmergencyOffer>,
     pub vaults: Vec<Vault>,
@@ -194,6 +195,34 @@ pub struct Account {
     pub server: String,
     pub email: String,
     pub password: String,
+}
+
+/// What the password of the user opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum PasswordKind {
+    /// The account, on every device and together with the Secret Key.
+    #[default]
+    Master,
+    /// Only the copy on this device. Other devices have their own passwords.
+    Device,
+}
+
+impl From<vault_client::PasswordKind> for PasswordKind {
+    fn from(kind: vault_client::PasswordKind) -> Self {
+        match kind {
+            vault_client::PasswordKind::Master => PasswordKind::Master,
+            vault_client::PasswordKind::Device => PasswordKind::Device,
+        }
+    }
+}
+
+impl From<PasswordKind> for vault_client::PasswordKind {
+    fn from(kind: PasswordKind) -> Self {
+        match kind {
+            PasswordKind::Master => vault_client::PasswordKind::Master,
+            PasswordKind::Device => vault_client::PasswordKind::Device,
+        }
+    }
 }
 
 /// The keys a user has to keep. The app lets the user save them before it
@@ -539,6 +568,12 @@ impl DeviceRequest {
         Ok(self.request().wait()?)
     }
 
+    /// Whether the user chooses a password for this device instead of entering
+    /// the master password.
+    pub fn needs_new_password(&self) -> bool {
+        self.request().needs_new_password()
+    }
+
     /// Can be repeated after a wrong password.
     pub fn sign_in(&self, directory: &str, password: &str) -> Result<Arc<Session>> {
         let client = self.request().sign_in(Path::new(directory), password)?;
@@ -660,6 +695,7 @@ fn snapshot(client: &Client) -> Snapshot {
         });
     Snapshot {
         fingerprint: fingerprint(&own),
+        password_kind: client.password_kind().into(),
         emergency_contacts: emergency_contacts.collect(),
         emergency_offers: emergency_offers.collect(),
         vaults,
@@ -684,14 +720,16 @@ impl Session {
     pub fn register(
         directory: &str,
         account: Account,
+        kind: PasswordKind,
         kit: EmergencyKit,
         invite: Option<String>,
     ) -> Result<Arc<Session>> {
-        let client = Client::register(
+        let client = Client::register_with(
             Path::new(directory),
             &account.server,
             &account.email,
             &account.password,
+            kind.into(),
             &kit.parse()?,
             invite.as_deref(),
         )?;
@@ -715,15 +753,17 @@ impl Session {
     pub fn recover(
         directory: &str,
         account: Account,
+        kind: PasswordKind,
         recovery_key: &str,
         kit: EmergencyKit,
     ) -> Result<Arc<Session>> {
-        let client = Client::recover(
+        let client = Client::recover_with(
             Path::new(directory),
             &account.server,
             &account.email,
             &parse_recovery_key(recovery_key)?,
             &account.password,
+            kind.into(),
             &kit.parse()?,
         )?;
         Ok(Session::new(client))
@@ -1051,10 +1091,22 @@ impl Session {
         }))
     }
 
-    /// Changes the master password. The Secret Key in `kit` may stay the same.
-    pub fn change_password(&self, old: &str, new: &str, kit: EmergencyKit) -> Result<()> {
+    /// Changes the password and what it opens. The Secret Key in `kit` may stay
+    /// the same.
+    pub fn change_password(
+        &self,
+        old: &str,
+        new: &str,
+        kind: PasswordKind,
+        kit: EmergencyKit,
+    ) -> Result<()> {
         let kit = kit.parse()?;
-        self.update(|client| client.change_password(old, new, &kit))
+        self.update(|client| client.change_password_kind(old, new, kind.into(), &kit))
+    }
+
+    /// Changes a password that is only for this device.
+    pub fn change_device_password(&self, old: &str, new: &str) -> Result<()> {
+        self.update(|client| client.change_device_password(old, new))
     }
 
     /// Removes a lost device. `kit` needs a new Secret Key.

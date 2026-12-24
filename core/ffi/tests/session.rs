@@ -2,7 +2,7 @@
 
 use vault_client::RegistrationMode;
 use vault_ffi::{
-    Account, Field, FieldValue, Reader, Session, UrlRule, VaultError, account_exists,
+    Account, Field, FieldValue, PasswordKind, Reader, Session, UrlRule, VaultError, account_exists,
     new_emergency_kit, one_time_code,
 };
 use vault_server::{App, Config, Database};
@@ -41,7 +41,14 @@ fn items_survive_the_way_through_the_bindings() {
     };
     assert!(!account_exists(&first).unwrap());
     let kit = new_emergency_kit().unwrap();
-    let session = Session::register(&first, account.clone(), kit.clone(), None).unwrap();
+    let session = Session::register(
+        &first,
+        account.clone(),
+        PasswordKind::Master,
+        kit.clone(),
+        None,
+    )
+    .unwrap();
     assert!(account_exists(&first).unwrap());
 
     let home = session.snapshot().vaults[0].id.clone();

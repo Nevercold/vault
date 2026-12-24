@@ -4,14 +4,18 @@
 
 mod identity_provider;
 
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use identity_provider::IdentityProvider;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
     Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
-    Kit, NewLogin, OrgRole, OrgSso, OrganizationInfo, RegistrationMode, Role, SecretKey,
+    Kit, NewLogin, OrgRole, OrgSso, OrganizationInfo, PasswordKind, RegistrationMode, Role,
+    SecretKey,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -24,7 +28,7 @@ struct Server {
     directory: TempDir,
     database: PathBuf,
     runtime: Option<Runtime>,
-    app: std::sync::Arc<App>,
+    app: Arc<App>,
     url: String,
     issuers: Vec<String>,
 }
@@ -53,7 +57,7 @@ impl Server {
         registration: RegistrationMode,
         address: &str,
         issuers: &[String],
-    ) -> (Runtime, std::sync::Arc<App>, String) {
+    ) -> (Runtime, Arc<App>, String) {
         let config = Config {
             registration,
             behind_proxy: false,
@@ -1189,6 +1193,206 @@ fn a_full_account_can_still_save_passwords() {
     sync(&mut a);
     let b = sign_in(&server, "ada@example.org", &kit.secret_key);
     assert_eq!(text(&b, &home, &id, "password"), "two");
+}
+
+#[test]
+fn devices_can_have_their_own_passwords() {
+    let server = Server::new(RegistrationMode::Open);
+    let kit = Kit::generate().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let client = Client::register_with(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        PASSWORD,
+        PasswordKind::Device,
+        &kit,
+        None,
+    );
+    let mut a = Device {
+        client: client.unwrap(),
+        directory,
+    };
+    let home = a.home().unwrap();
+    let mail = add_login(&mut a, &home, "Mail", "one");
+    sync(&mut a);
+    // The password alone does not open the account.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let result = Client::sign_in(
+        elsewhere.path(),
+        &server.url,
+        "ada@example.org",
+        PASSWORD,
+        &kit.secret_key,
+    );
+    assert!(matches!(result, Err(Error::WrongPassword)));
+
+    let add_device = |from: &mut Client, password: &str| {
+        let request = pair(&server, from);
+        assert!(request.needs_new_password());
+        let directory = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            request.sign_in(directory.path(), "short"),
+            Err(Error::WeakPassword)
+        ));
+        let client = request.sign_in(directory.path(), password).unwrap();
+        Device { client, directory }
+    };
+    let mut b = add_device(&mut a, NEW_PASSWORD);
+    assert_eq!(text(&b, &home, &mail, "password"), "one");
+    assert_eq!(b.password_kind(), PasswordKind::Device);
+
+    // Sessions are renewed without asking.
+    b.log_out().unwrap();
+    sync(&mut b);
+    b.change_device_password(NEW_PASSWORD, "another password 1234 xyz")
+        .unwrap();
+    let Device { directory, client } = b;
+    drop(client);
+    let path = directory.path();
+    assert!(matches!(
+        Client::unlock(path, NEW_PASSWORD),
+        Err(Error::WrongPassword)
+    ));
+    let mut b = Client::unlock(path, "another password 1234 xyz").unwrap();
+    assert!(matches!(
+        b.reconnect(PASSWORD, None),
+        Err(Error::WrongPassword)
+    ));
+    b.reconnect("another password 1234 xyz", None).unwrap();
+
+    // Removing a device replaces the password that all of them know.
+    let lost = add_device(&mut a, NEW_PASSWORD);
+    sync(&mut a);
+    let devices = lost.devices();
+    let lost = devices.iter().find(|(_, own)| *own).unwrap().0;
+    let new_kit = Kit::generate().unwrap();
+    a.remove_devices(&[lost], PASSWORD, &new_kit).unwrap();
+    assert!(matches!(
+        b.sync(),
+        Err(Error::Refused(ErrorCode::Unauthorized))
+    ));
+    let result = b.reconnect("another password 1234 xyz", None);
+    assert!(matches!(result, Err(Error::KeysReplaced)));
+    let c = add_device(&mut a, NEW_PASSWORD);
+    assert_eq!(text(&c, &home, &mail, "password"), "one");
+}
+
+/// Forwards requests, and drops the answer to `path` as long as `drops` is set.
+fn unreliable_connection(server: &Server, path: &'static str, drops: Arc<AtomicBool>) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let target = server.url.strip_prefix("http://").unwrap().to_owned();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (mut client, target, drops) = (stream.unwrap(), target.clone(), drops.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(client.try_clone().unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let lower = line.to_lowercase();
+                    if let Some(value) = lower.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if !lower.starts_with("connection:") {
+                        head += &line;
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let mut upstream = std::net::TcpStream::connect(target).unwrap();
+                let request = format!("{head}connection: close\r\n\r\n");
+                upstream.write_all(request.as_bytes()).unwrap();
+                upstream.write_all(&body).unwrap();
+                let mut answer = Vec::new();
+                upstream.read_to_end(&mut answer).unwrap();
+                let is_dropped = head.lines().next().unwrap().contains(path);
+                if !(is_dropped && drops.load(Ordering::SeqCst)) {
+                    let _ = client.write_all(&answer);
+                }
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn lost_answers_do_not_lock_anyone_out() {
+    let server = Server::new(RegistrationMode::Open);
+    let drops = Arc::new(AtomicBool::new(false));
+    let url = unreliable_connection(&server, "account/credentials/finish", drops.clone());
+    let directory = TempDir::new().unwrap();
+    let (email, kit) = ("ada@example.org", Kit::generate().unwrap());
+    let mut client = Client::register(directory.path(), &url, email, PASSWORD, &kit, None).unwrap();
+    let home = client.home().unwrap();
+    add_login(&mut client, &home, "Mail", "one");
+    client.sync().unwrap();
+
+    // Nobody knows the new password of the account, except for this device.
+    drops.store(true, Ordering::SeqCst);
+    let kit = Kit::generate().unwrap();
+    let result = client.change_password_kind(PASSWORD, PASSWORD, PasswordKind::Device, &kit);
+    assert!(matches!(result, Err(Error::Network(_))));
+    drops.store(false, Ordering::SeqCst);
+    drop(client);
+    let mut client = Client::unlock(directory.path(), PASSWORD).unwrap();
+    assert!(client.sync().is_err());
+    client.reconnect(PASSWORD, None).unwrap();
+    assert_eq!(client.password_kind(), PasswordKind::Device);
+    client.log_out().unwrap();
+    client.sync().unwrap();
+    assert_eq!(titles(&client, &home), ["Mail"]);
+
+    drops.store(true, Ordering::SeqCst);
+    let kit = Kit::generate().unwrap();
+    let result = client.change_password(PASSWORD, NEW_PASSWORD, &kit);
+    assert!(matches!(result, Err(Error::Network(_))));
+    drops.store(false, Ordering::SeqCst);
+    client.reconnect(PASSWORD, None).unwrap();
+    assert_eq!(client.password_kind(), PasswordKind::Master);
+    drop(client);
+    let mut client = Client::unlock(directory.path(), NEW_PASSWORD).unwrap();
+    client.sync().unwrap();
+    assert_eq!(titles(&client, &home), ["Mail"]);
+}
+
+#[test]
+fn users_can_change_what_their_password_opens() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    let mail = add_login(&mut a, &home, "Mail", "one");
+    let kit = Kit::generate().unwrap();
+    a.change_password_kind(PASSWORD, PASSWORD, PasswordKind::Device, &kit)
+        .unwrap();
+    a.log_out().unwrap();
+    sync(&mut a);
+
+    let kit = Kit::generate().unwrap();
+    a.change_password(PASSWORD, PASSWORD, &kit).unwrap();
+    assert_eq!(a.password_kind(), PasswordKind::Master);
+    let d = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(text(&d, &home, &mail, "password"), "one");
+
+    // With the recovery key it works in both ways.
+    let directory = tempfile::tempdir().unwrap();
+    let recovered = Client::recover_with(
+        directory.path(),
+        &server.url,
+        "ada@example.org",
+        &kit.recovery_key,
+        NEW_PASSWORD,
+        PasswordKind::Device,
+        &Kit::generate().unwrap(),
+    );
+    assert_eq!(text(&recovered.unwrap(), &home, &mail, "password"), "one");
 }
 
 #[test]

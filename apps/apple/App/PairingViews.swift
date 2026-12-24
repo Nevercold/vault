@@ -59,7 +59,7 @@ struct AddDeviceView: View {
                     Section {
                         Label("Device Confirmed", systemImage: "checkmark.circle")
                     } footer: {
-                        Text("Enter your master password on the new device to finish.")
+                        Text("Continue on the new device to finish.")
                             .foregroundStyle(.secondary)
                     }
                 case .failed(let message):
@@ -136,7 +136,7 @@ struct DeviceSetupView: View {
     private enum Step {
         case code
         case compare(DeviceRequest)
-        case password(DeviceRequest, email: String)
+        case password(DeviceRequest, email: String, isNew: Bool)
     }
 
     @Environment(AppModel.self) private var model
@@ -144,6 +144,7 @@ struct DeviceSetupView: View {
     @State private var server = ""
     @State private var code = ""
     @State private var password = ""
+    @State private var repeated = ""
     @State private var message: String?
     @State private var isWorking = false
     @State private var width: CGFloat = 0
@@ -156,7 +157,10 @@ struct DeviceSetupView: View {
         switch step {
         case .code: URL(string: serverAddress(server))?.host() != nil && code.filter { $0.isLetter || $0.isNumber }.count == 16
         case .compare: false
-        case .password: !password.isEmpty
+        case .password(_, let email, let isNew):
+            isNew
+                ? isStrongPassword(password: password, email: email) && password == repeated
+                : !password.isEmpty
         }
     }
 
@@ -188,11 +192,20 @@ struct DeviceSetupView: View {
                     Text("Compare this number with the one on your other device and confirm it there.")
                         .foregroundStyle(.secondary)
                 }
-            case .password(_, let email):
+            case .password(_, let email, let isNew):
                 Section {
                     LabeledContent("Email", value: email)
-                    SecureField("Master Password", text: $password)
+                    SecureField(isNew ? "New Password for This Mac" : "Master Password", text: $password)
                         .withoutAutoFill()
+                    if isNew {
+                        SecureField("Repeat Password", text: $repeated)
+                            .withoutAutoFill()
+                    }
+                } footer: {
+                    if isNew {
+                        Text("Use at least 12 characters that are hard to guess, for example several random words.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             if let message { ErrorLabel(message) }
@@ -235,7 +248,7 @@ struct DeviceSetupView: View {
                 switch step {
                 case .code: try await connect()
                 case .compare: break
-                case .password(let request, _): try await signIn(request)
+                case .password(let request, _, _): try await signIn(request)
                 }
             } catch VaultError.NotFound {
                 fail(String(localized: "This code is wrong or has expired. Get a new one on your other device."))
@@ -259,7 +272,7 @@ struct DeviceSetupView: View {
         step = .compare(request)
         while !Task.isCancelled {
             if let email = try await inBackground({ try request.wait() }) {
-                step = .password(request, email: email)
+                step = .password(request, email: email, isNew: request.needsNewPassword())
                 return
             }
         }

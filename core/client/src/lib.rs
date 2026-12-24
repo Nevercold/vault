@@ -27,7 +27,7 @@ pub use client::{Client, ItemWriter, VaultInfo};
 pub use emergency::{EmergencyContact, EmergencyOffer, EmergencySettings};
 pub use error::Error;
 pub use generate::{Characters, generate_passphrase, generate_password};
-pub use kit::{Kit, check_password};
+pub use kit::{Kit, PasswordKind, check_password};
 pub use matching::{UrlRule, url_matches};
 pub use organizations::{
     LOGIN_REDIRECT, OpenInvitation, OrgLogin, OrgPerson, OrgRequest, OrgVaultInfo,

@@ -61,7 +61,7 @@ private struct FillUnlockView: View {
                 Text(message)
             } else if !isAvailable {
                 Text(
-                    "Open Vault and unlock it with your master password. To fill in passwords here, turn on \(QuickUnlock.name) in its settings."
+                    "Open Vault and unlock it with your password. To fill in passwords here, turn on \(QuickUnlock.name) in its settings."
                 )
             }
         } actions: {
@@ -93,7 +93,7 @@ private struct FillUnlockView: View {
                 .accessibilityHidden(true)
             Text("Vault Is Locked")
                 .font(.title2.bold())
-            SecureField("Master Password", text: $password)
+            SecureField("Password", text: $password)
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
                 .onSubmit(unlock)

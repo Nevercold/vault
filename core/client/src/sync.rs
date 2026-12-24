@@ -65,6 +65,20 @@ impl Client {
     /// Exchanges all changes with the server, including new passkeys from the
     /// AutoFill extension.
     pub fn sync(&mut self) -> Result<Report, Error> {
+        if self.state.next_login.is_some() {
+            // `reconnect` finds out which credentials are right.
+            return Err(ErrorCode::Unauthorized.into());
+        }
+        match self.sync_now() {
+            Err(Error::Refused(ErrorCode::Unauthorized)) => {
+                self.renew_session()?;
+                self.sync_now()
+            }
+            result => result,
+        }
+    }
+
+    fn sync_now(&mut self) -> Result<Report, Error> {
         self.take_pending()?;
         self.sync_account()?;
         let mut report = self.sync_vaults()?;

@@ -374,6 +374,8 @@ struct ReconnectView: View {
     @State private var password = ""
     @State private var secretKey = ""
 
+    private var kind: PasswordKind { model.snapshot.passwordKind }
+
     var body: some View {
         ActionForm(title: "Sign In Again", action: "Sign In", isValid: !password.isEmpty) {
             let (password, key) = (password, secretKey.isEmpty ? nil : secretKey)
@@ -384,14 +386,18 @@ struct ReconnectView: View {
             model.sync()
         } content: {
             Section {
-                SecureField("Master Password", text: $password)
+                SecureField("Password", text: $password)
                     .withoutAutoFill()
-                TextField("New Secret Key", text: $secretKey, prompt: Text("Only if it was replaced"))
-                    .literalInput(.key)
-                    .fieldLabel("New Secret Key")
+                if kind == .master {
+                    TextField("New Secret Key", text: $secretKey, prompt: Text("Only if it was replaced"))
+                        .literalInput(.key)
+                        .fieldLabel("New Secret Key")
+                }
             } footer: {
-                Text("If you changed the password on another device, enter the new one.")
-                    .foregroundStyle(.secondary)
+                if kind == .master {
+                    Text("If you changed the password on another device, enter the new one.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

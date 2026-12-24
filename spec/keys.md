@@ -152,24 +152,27 @@ sealed = {
 }
 
 device-package = {
-  1: 1,
+  1: 2,
   2: tstr,                            ; email address
   3: bytes .size 16,                  ; secret_key
   4: fingerprint,                     ; identity of the user
   5: hash,                            ; newest account state
   6: [* { 1: hash, 2: hash }],        ; vault_id and hash of its manifest
+  7: tstr / null,                     ; password of the account, if the user does not know it
 }
 ```
 
 The package is encrypted with HPKE base mode and suite 2 from section 6. `info` is `vault/v1/pairing` and the associated data is the transcript up to step 2.
 
-The package does not contain the `account_key`. The new device signs in with the Secret Key from the package and the master password, which the user enters there. It MUST then check that
+The package does not contain the `account_key`. The new device signs in with the Secret Key from the package and the master password, which the user enters there, or the password in the package. It MUST then check that
 
 1. the identity has the fingerprint from the package,
 2. the account states from the server contain the one from the package, and
 3. every vault from the package is there, and its history contains the manifest from the package.
 
 Otherwise it discards everything. The server could otherwise show it an old state.
+
+Users can have a separate password on each device instead of a master password. The master password in this document is then 32 random bytes as 64 hexadecimal digits. Each device stores it encrypted with the `account_key`, and the package above contains it. The local wrap of a device is made with the password for that device, to which the same rules apply. Nothing else changes, and the server cannot tell the difference. When the credentials are replaced, the devices that are not told the new password have to be set up again. A client MUST store new credentials before it sends them, because the user could not enter them if the answer gets lost.
 
 `quick_key` unlocks the account on one device without the master password. It is 32 random bytes in the key store of the system, which releases it only after biometrics and deletes it when the enrolled fingers or faces change. Clients remove the wrap made with it when the `account_key` changes.
 

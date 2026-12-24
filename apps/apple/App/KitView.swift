@@ -9,6 +9,7 @@ extension EmergencyKit: Identifiable {
 struct KitView: View {
     let kit: EmergencyKit
     let account: Account
+    let kind: PasswordKind
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -45,16 +46,18 @@ struct KitView: View {
                 Text("Save Your Emergency Kit")
                     .font(.title2.bold())
                 Text(
-                    "You need the Secret Key to sign in on other devices. The recovery key opens your account without the password, so keep the kit offline and in a safe place."
+                    kind == .master
+                        ? "You need the Secret Key to sign in on other devices. The recovery key opens your account without the password, so keep the kit offline and in a safe place."
+                        : "The recovery key opens your account if you lose all your devices. Keep the kit offline and in a safe place."
                 )
                 .foregroundStyle(.secondary)
             }
-            KitContents(kit: kit, account: account)
+            KitContents(kit: kit, account: account, kind: kind)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.background.secondary, in: .rect(cornerRadius: 10))
             Button("Save as PDF…", systemImage: "arrow.down.document") {
-                document = KitPage.pdf(kit: kit, account: account).map(DataFile.init)
+                document = KitPage.pdf(kit: kit, account: account, kind: kind).map(DataFile.init)
                 isExporting = document != nil
             }
             Toggle("I saved the kit in a safe place", isOn: $isSaved)
@@ -87,12 +90,13 @@ struct KitView: View {
 private struct KitContents: View {
     let kit: EmergencyKit
     let account: Account
+    let kind: PasswordKind
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             row("Server", account.server)
             row("Email", account.email)
-            row("Secret Key", kit.secretKey, isKey: true)
+            if kind == .master { row("Secret Key", kit.secretKey, isKey: true) }
             row("Recovery Key", kit.recoveryKey, isKey: true)
         }
         .textSelection(.enabled)
@@ -116,14 +120,17 @@ private struct KitContents: View {
 private struct KitPage: View {
     let kit: EmergencyKit
     let account: Account
+    let kind: PasswordKind
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             Text("Emergency Kit").font(.largeTitle.bold())
-            KitContents(kit: kit, account: account)
-            VStack(alignment: .leading, spacing: 30) {
-                Text("Master Password").font(.subheadline)
-                Divider()
+            KitContents(kit: kit, account: account, kind: kind)
+            if kind == .master {
+                VStack(alignment: .leading, spacing: 30) {
+                    Text("Master Password").font(.subheadline)
+                    Divider()
+                }
             }
             Text("Anyone with this page can open your passwords.").font(.callout)
             Spacer()
@@ -135,9 +142,9 @@ private struct KitPage: View {
     }
 
     @MainActor
-    static func pdf(kit: EmergencyKit, account: Account) -> Data? {
+    static func pdf(kit: EmergencyKit, account: Account, kind: PasswordKind) -> Data? {
         let data = NSMutableData()
-        ImageRenderer(content: KitPage(kit: kit, account: account)).render { size, draw in
+        ImageRenderer(content: KitPage(kit: kit, account: account, kind: kind)).render { size, draw in
             var box = CGRect(origin: .zero, size: size)
             guard let consumer = CGDataConsumer(data: data),
                 let context = CGContext(consumer: consumer, mediaBox: &box, nil)

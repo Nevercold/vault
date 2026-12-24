@@ -12,13 +12,14 @@ use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::{Value, record};
 use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Role, Signed};
+use zeroize::Zeroizing;
 
 use crate::client::now;
-use crate::kit::{Kit, check_password};
-use crate::store::{Profile, State, Store};
+use crate::kit::{Kit, PasswordKind, Passwords};
+use crate::store::{NextLogin, Profile, State, Store};
 use crate::transport::{Http, Transport, call};
 use crate::vault::{Change, Keys, LocalVault, own_grant};
-use crate::{Client, Error};
+use crate::{Client, Error, check_password};
 
 const HOME: &str = "Personal";
 
@@ -206,7 +207,39 @@ impl Client {
         kit: &Kit,
         invite: Option<&str>,
     ) -> Result<Client, Error> {
-        check_password(password, email)?;
+        Self::register_with(
+            directory,
+            server,
+            email,
+            password,
+            PasswordKind::Master,
+            kit,
+            invite,
+        )
+    }
+
+    /// Like [`Self::register`], where `password` may be only for this device.
+    pub fn register_with(
+        directory: &Path,
+        server: &str,
+        email: &str,
+        password: &str,
+        kind: PasswordKind,
+        kit: &Kit,
+        invite: Option<&str>,
+    ) -> Result<Client, Error> {
+        let passwords = Passwords::new(kind, password, email)?;
+        Self::create(directory, server, email, &passwords, kit, invite)
+    }
+
+    fn create(
+        directory: &Path,
+        server: &str,
+        email: &str,
+        passwords: &Passwords,
+        kit: &Kit,
+        invite: Option<&str>,
+    ) -> Result<Client, Error> {
         let transport: Arc<dyn Transport> = Arc::new(Http::new(server)?);
         let store = empty_store(directory)?;
         let (user_id, device_id): (Id, Id) = (vault_crypto::random()?, vault_crypto::random()?);
@@ -219,7 +252,7 @@ impl Client {
         };
 
         let (registration, password_request, recovery_request) =
-            NewCredentials::start(password, kit)?;
+            NewCredentials::start(passwords.for_login(), kit)?;
         let started = call(
             &*transport,
             None,
@@ -270,7 +303,8 @@ impl Client {
             user_id.into(),
             device_id.into(),
         );
-        profile.protect(password, &kit.secret_key, &account_key)?;
+        profile.password_kind = passwords.kind;
+        profile.protect(passwords.local, &kit.secret_key, &account_key)?;
         let home_id = *home.id();
         let mut client = Client {
             store,
@@ -281,6 +315,9 @@ impl Client {
             chain,
             state: State {
                 token: None,
+                account_password: passwords.account.as_ref().map(|p| p.to_string()),
+                password_refused: false,
+                next_login: None,
                 device_key: device_key.to_bytes().to_vec().into(),
                 account: api::Account {
                     user_id: user_id.into(),
@@ -300,7 +337,7 @@ impl Client {
         };
         client.describe_vault(&home_id, HOME, true)?;
         // The account exists now. If this fails, a later sync makes up for it.
-        if client.log_in(password).is_ok() {
+        if client.log_in(passwords.for_login()).is_ok() {
             let _ = client.sync();
         }
         client.save()?;
@@ -339,11 +376,34 @@ impl Client {
         new_password: &str,
         kit: &Kit,
     ) -> Result<Client, Error> {
-        check_password(new_password, email)?;
+        let kind = PasswordKind::Master;
+        Self::recover_with(
+            directory,
+            server,
+            email,
+            recovery_key,
+            new_password,
+            kind,
+            kit,
+        )
+    }
+
+    /// Like [`Self::recover`], where the new password may be only for this
+    /// device.
+    pub fn recover_with(
+        directory: &Path,
+        server: &str,
+        email: &str,
+        recovery_key: &RecoveryKey,
+        new_password: &str,
+        kind: PasswordKind,
+        kit: &Kit,
+    ) -> Result<Client, Error> {
+        let passwords = Passwords::new(kind, new_password, email)?;
         let credential = Credential::Recovery(recovery_key.clone());
         let mut client = Self::add_device(directory, server, email, credential, |_, _| Ok(()))?;
         client.sync_all()?;
-        client.replace_keys(new_password, kit, &[])?;
+        client.replace_keys(&passwords, kit, &[])?;
         Ok(client)
     }
 
@@ -387,6 +447,9 @@ impl Client {
             chain,
             state: State {
                 token: Some(login.token),
+                account_password: None,
+                password_refused: false,
+                next_login: None,
                 device_key: device_key.to_bytes().to_vec().into(),
                 account,
                 vaults: BTreeMap::new(),
@@ -444,6 +507,41 @@ impl Client {
         Ok(Level::from_number(self.chain.current().opaque_level)?)
     }
 
+    /// What the password on this device opens.
+    pub fn password_kind(&self) -> PasswordKind {
+        self.profile.password_kind
+    }
+
+    /// The password for the server, after checking the one for this device.
+    fn login_password(&self, password: &str) -> Result<Zeroizing<String>, Error> {
+        match (&self.state.account_password, self.profile.password_kind) {
+            (Some(account), PasswordKind::Device) => {
+                self.profile.unwrap(password)?;
+                Ok(account.clone().into())
+            }
+            _ => Ok(password.to_owned().into()),
+        }
+    }
+
+    /// Starts a new session if that is possible without asking the user.
+    pub(crate) fn renew_session(&mut self) -> Result<(), Error> {
+        let password = self.state.account_password.clone().map(Zeroizing::new);
+        let password = password.ok_or(ErrorCode::Unauthorized)?;
+        if self.state.password_refused {
+            return Err(ErrorCode::Unauthorized.into());
+        }
+        match self.log_in(&password) {
+            Ok(_) => self.save(),
+            Err(Error::WrongPassword) => {
+                // `reconnect` finds out why.
+                self.state.password_refused = true;
+                self.save()?;
+                Err(ErrorCode::Unauthorized.into())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn log_in(&mut self, password: &str) -> Result<Kek, Error> {
         let input = PasswordInput::new(&self.secret_key(), password)?;
         let login = log_in(
@@ -468,17 +566,28 @@ impl Client {
         password: &str,
         secret_key: Option<&SecretKey>,
     ) -> Result<(), Error> {
+        let login_password = self.login_password(password)?;
         let old_secret_key = self.profile.secret_key;
         if let Some(secret_key) = secret_key {
             self.profile.secret_key = (*secret_key.expose()).into();
         }
-        let result = match self.log_in(password) {
+        let result = match self.log_in(&login_password) {
             Ok(kek) => self.refresh_account(password, &kek),
             Err(Error::Refused(ErrorCode::ReconcileRequired)) => self.reconcile(),
             // A restored server may still have the records of an old password.
             Err(Error::WrongPassword) if self.profile.unwrap(password).is_ok() => {
+                if let Some(next) = self.state.next_login.clone()
+                    && self.use_next_login(password, &next)?
+                {
+                    return Ok(());
+                }
                 match self.reconcile() {
-                    Err(Error::Refused(ErrorCode::Forbidden)) => Err(Error::WrongPassword),
+                    Err(Error::Refused(ErrorCode::Forbidden)) => {
+                        Err(match self.profile.password_kind {
+                            PasswordKind::Master => Error::WrongPassword,
+                            PasswordKind::Device => Error::KeysReplaced,
+                        })
+                    }
                     other => other,
                 }
             }
@@ -488,9 +597,41 @@ impl Client {
             self.profile.secret_key = old_secret_key;
             return Err(error);
         }
+        self.state.password_refused = false;
+        self.state.next_login = None;
         // A restored server may have lost files that only this device has.
         self.state.offer_files = true;
         self.save()
+    }
+
+    /// Tries credentials whose answer from the server got lost.
+    fn use_next_login(&mut self, password: &str, next: &NextLogin) -> Result<bool, Error> {
+        let old = self.profile.clone();
+        self.profile.secret_key = next.secret_key;
+        self.profile.password_kind = next.kind;
+        let local = match next.kind {
+            PasswordKind::Master => &next.password,
+            PasswordKind::Device => password,
+        };
+        let result = self
+            .log_in(&next.password)
+            .and_then(|kek| self.refresh_account(local, &kek));
+        if let Err(error) = result {
+            self.profile = old;
+            return match error {
+                Error::WrongPassword => Ok(false),
+                error => Err(error),
+            };
+        }
+        self.state.account_password = match next.kind {
+            PasswordKind::Master => None,
+            PasswordKind::Device => Some(next.password.clone()),
+        };
+        self.state.password_refused = false;
+        self.state.next_login = None;
+        self.state.offer_files = true;
+        self.save()?;
+        Ok(true)
     }
 
     /// Takes over an `account_key` that another device has replaced.
@@ -658,10 +799,32 @@ impl Client {
         new_password: &str,
         kit: &Kit,
     ) -> Result<(), Error> {
-        check_password(new_password, &self.profile.email)?;
+        self.change_password_kind(old_password, new_password, PasswordKind::Master, kit)
+    }
+
+    /// Changes the password and what it opens. All other devices have to be set
+    /// up again if the new one is only for this device.
+    pub fn change_password_kind(
+        &mut self,
+        old_password: &str,
+        new_password: &str,
+        kind: PasswordKind,
+        kit: &Kit,
+    ) -> Result<(), Error> {
+        let passwords = Passwords::new(kind, new_password, &self.profile.email)?;
         self.reconnect(old_password, None)?;
         self.sync_all()?;
-        self.replace_keys(new_password, kit, &[])
+        self.replace_keys(&passwords, kit, &[])
+    }
+
+    /// Changes a password that is only for this device. Nothing else changes.
+    pub fn change_device_password(&mut self, old: &str, new: &str) -> Result<(), Error> {
+        if self.profile.password_kind != PasswordKind::Device {
+            return Err(Error::NotPermitted);
+        }
+        check_password(new, &self.profile.email)?;
+        self.profile.unwrap(old)?;
+        self.protect(new, &self.secret_key())
     }
 
     /// Removes lost devices and replaces everything they knew. `kit` needs a
@@ -675,21 +838,22 @@ impl Client {
     ) -> Result<(), Error> {
         self.reconnect(password, None)?;
         self.sync_all()?;
-        self.replace_keys(password, kit, devices)
+        let passwords = Passwords::new(self.password_kind(), password, &self.profile.email)?;
+        self.replace_keys(&passwords, kit, devices)
     }
 
     /// Replaces the `account_key` and all credentials, and rotates the keys of
     /// all vaults the user manages, in one transaction.
     fn replace_keys(
         &mut self,
-        password: &str,
+        passwords: &Passwords,
         kit: &Kit,
         removed_devices: &[Id],
     ) -> Result<(), Error> {
         let account_key = AccountKey::generate()?;
         let user_id = self.user_id();
         let (registration, password_request, recovery_request) =
-            NewCredentials::start(password, kit)?;
+            NewCredentials::start(passwords.for_login(), kit)?;
         let started = self.call(&api::CredentialsStart {
             password_request,
             recovery_request,
@@ -733,17 +897,37 @@ impl Client {
         }
 
         let mut profile = self.profile.clone();
-        profile.protect(password, &kit.secret_key, &account_key)?;
-        self.call(&api::ReplaceCredentials {
+        profile.password_kind = passwords.kind;
+        profile.protect(passwords.local, &kit.secret_key, &account_key)?;
+        if passwords.account.is_some() || self.state.account_password.is_some() {
+            // The user could not enter it if the answer gets lost.
+            self.state.next_login = Some(NextLogin {
+                kind: passwords.kind,
+                password: passwords.for_login().to_owned(),
+                secret_key: (*kit.secret_key.expose()).into(),
+            });
+            self.save()?;
+        }
+        let result = self.call(&api::ReplaceCredentials {
             credentials: credentials.clone(),
             states: states.clone(),
             pushes,
-        })?;
+        });
+        if let Err(error) = result {
+            if matches!(error, Error::Refused(_)) {
+                self.state.next_login = None;
+                self.save()?;
+            }
+            return Err(error);
+        }
 
         // Passkeys that were added since the sync need the old key.
         let pending = self.read_pending()?;
         self.profile = profile;
         self.account_key = account_key;
+        self.state.account_password = passwords.account.as_ref().map(|p| p.to_string());
+        self.state.password_refused = false;
+        self.state.next_login = None;
         self.state.account.credentials = credentials;
         self.adopt_states(&states)?;
         for (id, prepared) in rotated {

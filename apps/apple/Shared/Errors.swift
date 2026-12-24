@@ -25,6 +25,11 @@ extension Error {
                 localized:
                     "Your keys were replaced on another device. Remove the account from this Mac in the settings, then sign in again."
             )
+        case .KeysReplaced:
+            String(
+                localized:
+                    "Your keys were replaced on another device. Remove the account from this Mac in the settings, then set it up with that device."
+            )
         case .EmailTaken:
             String(localized: "There is already an account with this email address.")
         case .RegistrationClosed:

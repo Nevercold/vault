@@ -10,8 +10,8 @@ enum Place: Hashable {
 
 extension Snapshot {
     static let empty = Snapshot(
-        fingerprint: "", emergencyContacts: [], emergencyOffers: [], vaults: [], organizations: [],
-        pendingOrganizations: [], items: [], contacts: [], devices: [])
+        fingerprint: "", passwordKind: .master, emergencyContacts: [], emergencyOffers: [], vaults: [],
+        organizations: [], pendingOrganizations: [], items: [], contacts: [], devices: [])
 }
 
 extension SyncReport {

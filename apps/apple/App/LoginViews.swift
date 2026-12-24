@@ -60,7 +60,7 @@ struct IdentityProviderView: View {
                 Toggle("Members Log In at an Identity Provider", isOn: $isOn)
             } footer: {
                 Text(
-                    "Members need a login to sync the vaults of the organization. They keep their own master password. Owners don’t need a login, so that a broken provider can’t lock everyone out."
+                    "Members need a login to sync the vaults of the organization. They still unlock Vault with their own password. Owners don’t need a login, so that a broken provider can’t lock everyone out."
                 )
                 .foregroundStyle(.secondary)
             }

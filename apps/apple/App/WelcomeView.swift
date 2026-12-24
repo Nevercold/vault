@@ -80,6 +80,7 @@ struct AccountForm: View {
     @State private var email = ""
     @State private var password = ""
     @State private var repeated = ""
+    @State private var isForDevice = false
     @State private var key = ""
     @State private var invite = ""
     @State private var kit: EmergencyKit?
@@ -95,6 +96,16 @@ struct AccountForm: View {
         case .signIn: "Sign In"
         case .recover: "Reset Password"
         case .pair: "Set Up with Another Device"
+        }
+    }
+
+    private var passwordLabel: LocalizedStringKey {
+        if !needsNewPassword {
+            "Master Password"
+        } else if isForDevice {
+            "New Password for This Mac"
+        } else {
+            "New Master Password"
         }
     }
 
@@ -117,6 +128,8 @@ struct AccountForm: View {
             nil
         }
     }
+
+    private var kind: PasswordKind { isForDevice ? .device : .master }
 
     private var account: Account {
         Account(server: serverAddress(server), email: email, password: password)
@@ -159,7 +172,7 @@ struct AccountForm: View {
                 }
             }
             Section {
-                SecureField(needsNewPassword ? "New Master Password" : "Master Password", text: $password)
+                SecureField(passwordLabel, text: $password)
                     .withoutAutoFill()
                 if needsNewPassword {
                     SecureField("Repeat Password", text: $repeated)
@@ -171,6 +184,18 @@ struct AccountForm: View {
                 } else if needsNewPassword {
                     Text("Nobody can reset this password for you, not even the server.")
                         .foregroundStyle(.secondary)
+                }
+            }
+            if needsNewPassword {
+                Section {
+                    Toggle("Separate Password on Each Device", isOn: $isForDevice)
+                } footer: {
+                    Text(
+                        isForDevice
+                            ? "This password only unlocks this Mac. To add a device, you need one that is signed in, or the recovery key."
+                            : "Your master password works on all your devices, together with the Secret Key."
+                    )
+                    .foregroundStyle(.secondary)
                 }
             }
             if step == .create {
@@ -200,7 +225,7 @@ struct AccountForm: View {
             }
         }
         .sheet(item: $kit) { kit in
-            KitView(kit: kit, account: account) { finish(kit) }
+            KitView(kit: kit, account: account, kind: kind) { finish(kit) }
         }
     }
 
@@ -219,12 +244,16 @@ struct AccountForm: View {
     }
 
     private func finish(_ kit: EmergencyKit) {
-        let (directory, account, key) = (model.directory, account, key)
+        let (directory, account, kind, key) = (model.directory, account, kind, key)
         if step == .recover {
-            run { try Session.recover(directory: directory, account: account, recoveryKey: key, kit: kit) }
+            run {
+                try Session.recover(directory: directory, account: account, kind: kind, recoveryKey: key, kit: kit)
+            }
         } else {
             let invite = invite.isEmpty ? nil : invite.trimmingCharacters(in: .whitespaces)
-            run { try Session.register(directory: directory, account: account, kit: kit, invite: invite) }
+            run {
+                try Session.register(directory: directory, account: account, kind: kind, kit: kit, invite: invite)
+            }
         }
     }
 

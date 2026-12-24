@@ -183,15 +183,15 @@ If all owners are lost, the root key is gone. The app recommends at least two ow
 
 ### Single sign-on
 
-An identity provider proves who someone is. It cannot supply the `account_key`. Three modes are planned. Only the default exists so far:
+An identity provider proves who someone is. It cannot supply the `account_key`. There are three modes. The key server does not exist yet:
 
 | Mode | How it works | Trade-off |
 | --- | --- | --- |
 | SSO and master password (default) | SSO login, unlock with master password and Secret Key | Users keep a second password |
-| SSO and trusted devices | An existing device approves a new one. An admin can approve access to organization vaults only. | Without a second device, the private vault needs the recovery kit |
+| SSO and trusted devices | There is no master password. A device that is signed in approves a new one. | Without another device, the account needs the recovery kit |
 | SSO and key server | A service run by the organization releases the key after login | Not end-to-end encrypted against the organization. Off by default, only for managed accounts without a private vault, clearly labeled |
 
-In the trusted-device mode, each device has its own device password with the same requirements as a master password. Sensitive actions need the recovery key, or a fresh SSO login plus confirmation on a second device.
+In the trusted-device mode, the password of the account is random and only the devices know it. Each device has a password of its own, with the same requirements as a master password, that opens the local copy and confirms sensitive actions. It is useless on any other device. Every user can choose this, also without an organization, and the server does not notice. Someone who has lost all devices and the recovery kit starts over with a new account. An admin can then add it to the organization again and share its vaults. The private vault is lost.
 
 To bind an identity to a key, the app starts the OIDC flow itself, using a client ID reserved for this purpose, and sets the `nonce` to the hash of its public key. The verifier checks the ID token against the identity provider's JWKS, including `aud` and `nonce`, before it signs a state with the new member. The server must never be able to start a login with this client ID. SAML has no equivalent field, so an admin compares fingerprints instead.
 
