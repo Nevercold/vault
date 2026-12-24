@@ -1,19 +1,19 @@
 use crate::{Call, ErrorCode};
 
-/// Returns the body if it is not larger than `max`. CodeQL knows this function
-/// as the check before anything is parsed, see `.github/codeql/extensions`.
-pub fn check_size(body: &[u8], max: usize) -> Result<&[u8], ErrorCode> {
-    if body.len() > max {
-        return Err(ErrorCode::Malformed);
-    }
-    Ok(body)
+/// CodeQL knows this function as the check before anything is parsed, see
+/// `.github/codeql/extensions`.
+pub fn has_valid_size(body: &[u8], max: usize) -> bool {
+    body.len() <= max
 }
 
 /// Reads a request from someone who may not be trusted. Its contents still have
 /// to be checked.
 pub fn parse_request<C: Call>(body: &[u8]) -> Result<C, ErrorCode> {
-    let body = check_size(body, C::MAX_REQUEST)?;
-    serde_json::from_slice(body).map_err(|_| ErrorCode::Malformed)
+    if has_valid_size(body, C::MAX_REQUEST) {
+        serde_json::from_slice(body).map_err(|_| ErrorCode::Malformed)
+    } else {
+        Err(ErrorCode::Malformed)
+    }
 }
 
 #[cfg(test)]

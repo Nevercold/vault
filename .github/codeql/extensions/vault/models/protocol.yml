@@ -2,6 +2,6 @@
 extensions:
   - addsTo:
       pack: codeql/rust-all
-      extensible: barrierModel
+      extensible: barrierGuardModel
     data:
-      - ["vault_protocol::request::check_size", "ReturnValue.Field[core::result::Result::Ok(0)]", "unsafe-deserialization", "manual"]
+      - ["vault_protocol::request::has_valid_size", "Argument[0]", "true", "unsafe-deserialization", "manual"]
