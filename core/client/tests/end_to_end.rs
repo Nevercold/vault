@@ -1631,6 +1631,8 @@ fn members_share_vaults_of_their_organization() {
     assert_eq!(organization(&member).name, "Renamed");
     assert!(!member.may_export(&vault));
     assert!(admin.may_export(&vault));
+    assert_eq!(member.exportable_items().unwrap().1.len(), 1);
+    assert!(admin.exportable_items().unwrap().1.is_empty());
     assert!(member.may_export(&member.home().unwrap()));
 
     // The organization is still there after a restart.

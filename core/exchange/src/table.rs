@@ -71,7 +71,8 @@ pub(crate) fn read(contents: &[u8]) -> Result<Import, Error> {
         for (column, value) in columns.iter().zip(&row) {
             let name = column.trim();
             if field(name).is_none() && !IGNORED.contains(&name.to_lowercase().as_str()) {
-                draft.custom(name, value, false)?;
+                // It may be a PIN or the answer to a security question.
+                draft.custom(name, value, true)?;
             }
         }
         import.drafts.push(draft);
@@ -122,6 +123,8 @@ mod tests {
             .filter(|(name, _)| name.starts_with("custom."))
             .collect();
         assert_eq!(custom.len(), 1);
+        let [_, _, hidden] = custom[0].1.clone().fields().unwrap();
+        assert_eq!(hidden, Value::Uint(1));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{Error, Genesis, Hash, Kind, Manifest, MemberList, Organization, Role, Signed, hash};
+use crate::{
+    Error, Genesis, Hash, Kind, Manifest, MemberList, OrgRole, Organization, Role, Signed, hash,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -53,7 +55,7 @@ impl Vault {
             return Err(Error::WrongSubject);
         }
         check_authority(&manifest, &signer, &list)?;
-        if !is_current(&signer, genesis.organization(organization)?) {
+        if !is_current(&signer, vault_id, genesis.organization(organization)?) {
             return Err(Error::Unconfirmed);
         }
         let head = hash(Kind::Manifest, payload);
@@ -152,7 +154,8 @@ impl Vault {
         }
 
         let list = MemberList::advance(&self.genesis, Some(&self.list), lists, organization)?;
-        let is_current = is_current(&signer, self.genesis.organization(organization)?);
+        let organization = self.genesis.organization(organization)?;
+        let is_current = is_current(&signer, &new.vault_id, organization);
         let (visited, reached) = walk(&self.history, new_hash, new.clone(), headers)?;
         if !reached.contains(&self.head) {
             return Ok(Outcome::Fork {
@@ -214,9 +217,13 @@ fn walk(
 }
 
 /// Whether the signer of a manifest is still in the organization, if there is
-/// one.
-fn is_current(signer: &Hash, organization: Option<&Organization>) -> bool {
-    organization.is_none_or(|o| o.current().role_of(signer).is_some())
+/// one, and still an owner in case of the owners vault.
+fn is_current(signer: &Hash, vault_id: &Hash, organization: Option<&Organization>) -> bool {
+    organization.is_none_or(|organization| {
+        let state = organization.current();
+        let role = state.role_of(signer);
+        role.is_some() && (state.owners_vault != *vault_id || role == Some(OrgRole::Owner))
+    })
 }
 
 fn check_authority(manifest: &Manifest, signer: &Hash, list: &MemberList) -> Result<(), Error> {

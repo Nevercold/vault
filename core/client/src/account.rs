@@ -44,6 +44,13 @@ pub(crate) fn open(
     }
     let states = decode_states(&account.states)?;
     let chain = AccountChain::open(&user_id, &identity.fingerprint(), &states)?;
+    // The server could leave out the newest states.
+    let newest = chain.current();
+    if newest.opaque_record != Some(blob_hash(&account.credentials.password_record.0))
+        || newest.recovery_record != blob_hash(&account.credentials.recovery_record.0)
+    {
+        return Err(Error::AccountFork);
+    }
     Ok((identity, chain))
 }
 
@@ -848,11 +855,20 @@ impl Client {
         password: &str,
         kit: &Kit,
     ) -> Result<(), Error> {
+        self.require_new_secret_key(kit)?;
         self.require_key_login()?;
         self.reconnect(password, None)?;
         self.sync_all()?;
         let passwords = Passwords::new(self.password_kind(), password, &self.profile.email)?;
         self.replace_keys(&passwords, kit, devices)
+    }
+
+    /// A lost device knows the old one.
+    pub(crate) fn require_new_secret_key(&self, kit: &Kit) -> Result<(), Error> {
+        if *kit.secret_key.expose() == self.profile.secret_key.0 {
+            return Err(Error::NotPermitted);
+        }
+        Ok(())
     }
 
     /// Replaces the `account_key` and all credentials, and rotates the keys of

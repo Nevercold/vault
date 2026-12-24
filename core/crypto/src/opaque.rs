@@ -137,7 +137,6 @@ pub struct Login {
 }
 
 /// Result of a successful login on the client.
-#[derive(Debug)]
 pub struct LoggedIn {
     /// Last message for the server.
     pub finalization: Vec<u8>,

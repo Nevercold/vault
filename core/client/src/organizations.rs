@@ -439,6 +439,20 @@ impl Client {
         })
     }
 
+    /// Items of all vaults the user may export, and the names of the other
+    /// vaults.
+    pub fn exportable_items(&self) -> Result<(Vec<&crate::Item>, Vec<String>), Error> {
+        let (mut items, mut left_out) = (Vec::new(), Vec::new());
+        for vault in self.vaults() {
+            if self.may_export(&vault.id) {
+                items.extend(self.items(&vault.id)?.map(|(_, item)| item));
+            } else {
+                left_out.push(vault.name);
+            }
+        }
+        Ok((items, left_out))
+    }
+
     // Sync
 
     pub(crate) fn organization_heads(&self) -> Option<Vec<api::OrgHead>> {

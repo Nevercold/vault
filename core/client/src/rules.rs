@@ -124,6 +124,9 @@ impl Rules {
             .max(self.min_length.unwrap_or(0))
             .min(self.max_length.unwrap_or(MAX_LENGTH))
             .min(MAX_LENGTH);
+        if self.min_length.is_some_and(|min| min > length) {
+            return Ok(None);
+        }
         // Starting over keeps all remaining passwords equally likely.
         for _ in 0..ATTEMPTS {
             let mut password = Zeroizing::new(String::with_capacity(length));

@@ -39,6 +39,7 @@ impl Client {
         kit: &Kit,
     ) -> Result<(), Error> {
         let passwords = Passwords::new(self.password_kind(), new_password, &self.profile.email)?;
+        self.require_new_secret_key(kit)?;
         self.require_key_login()?;
         for _ in 0..3 {
             self.reconnect(old_password, None)?;

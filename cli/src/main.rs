@@ -1,6 +1,7 @@
 mod prompt;
 
 use std::collections::BTreeSet;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,6 +18,7 @@ use zeroize::Zeroizing;
 
 /// Pause after an error while the program keeps running.
 const RETRY: Duration = Duration::from_secs(30);
+const MIN_FILE_PASSWORD: usize = 12;
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
@@ -189,7 +191,11 @@ enum ContactCommand {
 #[derive(Subcommand)]
 enum ConfirmCommand {
     /// Ask an owner to make this account the confirmation service.
-    Join { link: String },
+    Join {
+        /// Asked for if it is missing. Other users of the computer can see
+        /// arguments.
+        link: Option<String>,
+    },
     /// Add people until the program is stopped.
     Run,
 }
@@ -215,10 +221,28 @@ fn main() -> ExitCode {
     match run(Arguments::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            eprintln!("error: {}", printable(&error.to_string()));
             ExitCode::FAILURE
         }
     }
+}
+
+/// Text of other people could contain sequences that control the terminal, and
+/// change what else is on the screen.
+fn printable(text: &str) -> String {
+    let replace = |c: char| match c {
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => char::REPLACEMENT_CHARACTER,
+        c if c.is_control() => char::REPLACEMENT_CHARACTER,
+        c => c,
+    };
+    text.chars().map(replace).collect()
+}
+
+/// Like [`printable`] for text with several lines. They are indented, so that
+/// none of them looks like another field.
+fn printable_lines(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(printable).collect();
+    lines.join("\n  ")
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -420,6 +444,10 @@ impl Session {
             Command::Vault(command) => self.vault_command(command)?,
             Command::Contact(command) => self.contact_command(command)?,
             Command::Confirm(ConfirmCommand::Join { link }) => {
+                let link = match link {
+                    Some(link) => Zeroizing::new(link),
+                    None => self.prompt.secret("Invitation link")?,
+                };
                 self.client.join_as_service(&link)?;
                 println!("An owner of the organization has to accept this account now.");
             }
@@ -520,7 +548,7 @@ impl Session {
         for person in &report.changed_contacts {
             eprintln!(
                 "{} has a new fingerprint. Compare it with them and add them again:\n  {}",
-                person.email,
+                printable(&person.email),
                 fingerprint(&person.fingerprint)
             );
         }
@@ -548,7 +576,7 @@ impl Session {
             if vault.has_changes {
                 notes.push("has unsynced changes".to_owned());
             }
-            println!("  {}  {}", vault.name, notes.join(", "));
+            println!("  {}  {}", printable(&vault.name), notes.join(", "));
         }
         println!("\nDevices");
         for (device, own) in self.client.devices() {
@@ -620,7 +648,8 @@ impl Session {
         rows.sort();
         for (title, username, vault, id) in rows {
             let id: String = id.chars().take(8).collect();
-            println!("{id}  {title}  {username}  [{vault}]");
+            let row = format!("{id}  {title}  {username}  [{vault}]");
+            println!("{}", printable(&row));
         }
         Ok(())
     }
@@ -629,7 +658,12 @@ impl Session {
         let (vault, id) = self.find(name)?;
         let item = self.client.item(&vault, &id)?;
         if let Some(field) = field {
-            println!("{}", item.text(field).ok_or("the item has no such field")?);
+            let text = item.text(field).ok_or("the item has no such field")?;
+            if std::io::stdout().is_terminal() {
+                println!("{}", printable_lines(text));
+            } else {
+                println!("{text}");
+            }
             return Ok(());
         }
         for (name, value) in item.fields() {
@@ -639,7 +673,7 @@ impl Session {
             } else {
                 &text
             };
-            println!("{label}: {text}");
+            println!("{}: {}", printable(&label), printable_lines(text));
         }
         Ok(())
     }
@@ -687,9 +721,12 @@ impl Session {
     }
 
     fn export(&self, file: &PathBuf, plain: bool) -> Result<()> {
-        let mut items = Vec::new();
-        for vault in self.client.vaults() {
-            items.extend(self.client.items(&vault.id)?.map(|(_, item)| item));
+        let (items, left_out) = self.client.exportable_items()?;
+        for vault in left_out {
+            eprintln!(
+                "Without the vault {}, its organization does not allow exports.",
+                printable(&vault)
+            );
         }
         let items = items.into_iter();
         let contents = if plain {
@@ -698,14 +735,22 @@ impl Session {
             vault_exchange::export_plain(items)?
         } else {
             let password = self.prompt.new_secret("Password for the file")?;
+            if password.chars().count() < MIN_FILE_PASSWORD {
+                return Err(format!("use at least {MIN_FILE_PASSWORD} characters").into());
+            }
             Zeroizing::new(vault_exchange::export_encrypted(items, &password)?)
         };
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        std::io::Write::write_all(&mut options.open(file)?, &contents)?;
-        Ok(())
+        let mut output = options.open(file)?;
+        let result = std::io::Write::write_all(&mut output, &contents);
+        if result.is_err() {
+            // Nobody should mistake a part for the whole file.
+            let _ = std::fs::remove_file(file);
+        }
+        Ok(result?)
     }
 
     fn vault_command(&mut self, command: VaultCommand) -> Result<()> {
@@ -782,7 +827,7 @@ impl Session {
                 shown.insert(id);
             }
             for name in self.client.confirm_requests(&id)? {
-                println!("Added {name}");
+                println!("Added {}", printable(&name));
             }
         }
         Ok(())
@@ -793,7 +838,11 @@ impl Session {
             ContactCommand::List => {
                 for contact in self.client.contacts() {
                     let person = contact.person;
-                    println!("{}  {}", person.email, fingerprint(&person.fingerprint));
+                    println!(
+                        "{}  {}",
+                        printable(&person.email),
+                        fingerprint(&person.fingerprint)
+                    );
                 }
             }
             ContactCommand::Add { email } => {

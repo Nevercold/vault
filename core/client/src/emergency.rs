@@ -293,7 +293,11 @@ impl Client {
             .find(|entry| entry.user.user_id.0 == *owner)
             .ok_or(Error::NotFound)?;
         let signed = Signed::decode(&entry.data.0)?;
-        let (access, keys) = EmergencyAccess::open(&signed, &person.fingerprint, &self.identity)?;
+        let (access, keys) = EmergencyAccess::open(
+            &signed,
+            (owner, &person.fingerprint),
+            (&self.user_id(), &self.identity),
+        )?;
 
         // Everything is read before anything is created.
         let mut vaults = Vec::new();

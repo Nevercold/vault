@@ -379,7 +379,12 @@ impl MemberList {
         // Earlier signers may have left. The newest one confirms their lists.
         if let (Some(organization), Some(signer)) = (organization, newest_signer) {
             let state = organization.current();
-            if state.root != signer && state.role_of(&signer) < Some(OrgRole::Admin) {
+            let minimum = if state.owners_vault == genesis.vault_id() {
+                OrgRole::Owner
+            } else {
+                OrgRole::Admin
+            };
+            if state.root != signer && state.role_of(&signer) < Some(minimum) {
                 return Err(Error::Unconfirmed);
             }
         }

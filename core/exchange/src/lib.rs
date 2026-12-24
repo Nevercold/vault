@@ -95,8 +95,13 @@ impl Draft {
         Ok(())
     }
 
+    /// Ignores a passkey that is already there, because an item can't have it
+    /// twice.
     pub fn passkey(&mut self, passkey: &Passkey) {
-        self.fields.push((passkey.field_name(), passkey.to_value()));
+        let name = passkey.field_name();
+        if self.fields.iter().all(|(other, _)| *other != name) {
+            self.fields.push((name, passkey.to_value()));
+        }
     }
 
     pub fn tag(&mut self, name: &str) {

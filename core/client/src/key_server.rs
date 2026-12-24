@@ -179,6 +179,21 @@ impl ManagedSetup {
         &self.organization
     }
 
+    /// Where the account is or will be.
+    pub fn server(&self) -> &str {
+        &self.link.server
+    }
+
+    /// Address of the identity provider.
+    pub fn issuer(&self) -> &str {
+        &self.login.server.issuer
+    }
+
+    /// Address of the key server.
+    pub fn key_server(&self) -> &str {
+        &self.login.server.address
+    }
+
     pub fn url(&self) -> &str {
         self.login.url()
     }

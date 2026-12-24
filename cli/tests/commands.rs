@@ -122,8 +122,22 @@ fn everyday_use() {
     let list = second.run(&["list", "--vault", "Work"], &[]);
     assert_eq!(list.lines().count(), 2, "{list}");
 
+    let title = "a\u{1b}]0;x\u{7}\u{1b}[1A\u{202e}\u{9b}b";
+    first.run(&["vault", "create", title], &[]);
+    first.run(&["add", title, "--username", title], &["x"]);
+    first.run(&["set", title, "notes"], &["\u{1b}[2J"]);
+    for command in [&["list"][..], &["status"], &["show", title]] {
+        let output = first.run(command, &[]);
+        assert!(output.contains("\u{fffd}b"), "{output:?}");
+        let mut characters = output.chars().filter(|c| *c != '\n');
+        assert!(!characters.any(|c| c.is_control() || c == '\u{202e}'));
+    }
+    first.run(&["delete", title], &[]);
+
     let export = directory.path().join("export.age");
     let export = export.to_str().unwrap();
+    let (success, _) = second.try_run(&["export", export], &[PASSWORD, "short"]);
+    assert!(!success && !Path::new(export).exists());
     second.run(&["export", export], &["file password"]);
     let output = second.run(&["--offline", "import", export], &["file password"]);
     assert!(output.contains("Imported 3 items"), "{output}");

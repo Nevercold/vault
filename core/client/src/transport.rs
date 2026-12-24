@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use ureq::tls::{RootCerts, TlsConfig};
+use url::{Host, Url};
 use vault_protocol::{Call, ErrorCode, Failure, Hash, Info, MAX_BODY, RegisterPush};
 
 use crate::Error;
@@ -26,10 +27,7 @@ pub struct Http {
 
 impl Http {
     pub fn new(server: &str) -> Result<Http, Error> {
-        let server = server.trim().trim_end_matches('/');
-        if !server.starts_with("https://") && !is_local(server) {
-            return Err(Error::InsecureServer);
-        }
+        let server = parse_address(server).ok_or(Error::InsecureServer)?;
         let tls = TlsConfig::builder()
             .root_certs(RootCerts::PlatformVerifier)
             .build();
@@ -42,21 +40,27 @@ impl Http {
             .build()
             .new_agent();
         Ok(Http {
-            server: server.to_owned(),
+            server: server.as_str().trim_end_matches('/').to_owned(),
             agent,
         })
     }
 }
 
-/// Unencrypted connections are only allowed within the same machine.
-fn is_local(server: &str) -> bool {
-    let Some(rest) = server.strip_prefix("http://") else {
-        return false;
+/// Unencrypted connections are only allowed within the same machine. Addresses
+/// come from links and QR codes too, so nothing in them may hide the host.
+fn parse_address(server: &str) -> Option<Url> {
+    let url = Url::parse(server.trim()).ok()?;
+    let is_local = match url.host()? {
+        Host::Domain(name) => name == "localhost",
+        Host::Ipv4(address) => address.is_loopback(),
+        Host::Ipv6(address) => address.is_loopback(),
     };
-    ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
-        rest.strip_prefix(host)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':') && !rest.contains('@'))
-    })
+    let is_plain = url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let is_secure = url.scheme() == "https" || url.scheme() == "http" && is_local;
+    (is_plain && is_secure).then_some(url)
 }
 
 impl Transport for Http {
@@ -145,6 +149,7 @@ mod tests {
             "http://localhost:8080/",
             "http://127.0.0.1",
             "http://[::1]:80",
+            "https://example.org:8443/vault/",
         ] {
             assert!(Http::new(server).is_ok(), "{server}");
         }
@@ -154,6 +159,11 @@ mod tests {
             "http://localhost:x@example.org",
             "vault.example.org",
             "ftp://localhost",
+            "https://vault.example.org@example.com",
+            r"https://vault.example.org\@example.com?x",
+            "https://example.org/?x",
+            "https://example.org/#x",
+            "https://",
         ] {
             assert!(Http::new(server).is_err(), "{server}");
         }

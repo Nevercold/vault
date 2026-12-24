@@ -117,18 +117,21 @@ impl EmergencyAccess {
         Ok((access, signer))
     }
 
-    /// Decrypts the keys, in the order of the vaults. `owner` is the verified
-    /// fingerprint of the owner.
+    /// Decrypts the keys, in the order of the vaults. `owner` is the id and the
+    /// verified fingerprint of the owner.
     pub fn open(
         signed: &Signed,
-        owner: &Hash,
-        recipient: &Identity,
+        (owner_id, owner): (&Id, &Hash),
+        (recipient_id, recipient): (&Id, &Identity),
     ) -> Result<(Self, Vec<VaultKey>), Error> {
         let (access, signer, sealed) = Self::decode(signed)?;
         if signer != *owner {
             return Err(vault_state::Error::NotPermitted.into());
         }
-        if access.fingerprint != recipient.fingerprint() {
+        if access.owner != *owner_id
+            || access.contact != *recipient_id
+            || access.fingerprint != recipient.fingerprint()
+        {
             return Err(vault_state::Error::WrongSubject.into());
         }
         let associated_data = Value::Array(access.context().to_vec()).encode();
@@ -175,11 +178,16 @@ mod tests {
             EmergencyAccess::read(&signed).unwrap(),
             (access.clone(), owner.fingerprint())
         );
-        let (opened, opened_keys) =
-            EmergencyAccess::open(&signed, &owner.fingerprint(), &contact).unwrap();
+        let open = |owner_id: Id, owner: &Identity, contact_id: Id, contact: &Identity| {
+            let owner = (&owner_id, &owner.fingerprint());
+            EmergencyAccess::open(&signed, owner, (&contact_id, contact))
+        };
+        let (opened, opened_keys) = open([1; 16], &owner, [2; 16], &contact).unwrap();
         assert_eq!(opened, access);
         assert_eq!(opened_keys[1].expose(), keys[1].expose());
-        assert!(EmergencyAccess::open(&signed, &other.fingerprint(), &contact).is_err());
-        assert!(EmergencyAccess::open(&signed, &owner.fingerprint(), &other).is_err());
+        assert!(open([1; 16], &other, [2; 16], &contact).is_err());
+        assert!(open([1; 16], &owner, [2; 16], &other).is_err());
+        assert!(open([3; 16], &owner, [2; 16], &contact).is_err());
+        assert!(open([1; 16], &owner, [3; 16], &contact).is_err());
     }
 }

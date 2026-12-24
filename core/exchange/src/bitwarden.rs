@@ -433,6 +433,9 @@ mod tests {
         let mut draft = Draft::new("login", "Mail");
         let mut passkey = Passkey::create("example.org", "ada", b"1", 1_700_000_000_123).unwrap();
         draft.passkey(&passkey);
+        let fields = draft.fields.len();
+        draft.passkey(&passkey);
+        assert_eq!(draft.fields.len(), fields);
         passkey.credential_id.truncate(16);
         draft.passkey(&passkey);
         let export = export_plain(items(std::slice::from_ref(&draft)).iter()).unwrap();
