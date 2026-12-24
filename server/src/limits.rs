@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::{Mutex, PoisonError};
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use vault_state::Id;
 
 /// Counts events per key in fixed windows.
 pub(crate) struct RateLimit<K> {
@@ -34,6 +37,56 @@ impl<K: Eq + Hash> RateLimit<K> {
     }
 }
 
+/// Everyone with IPv6 has at least a /64, so its addresses count as one client.
+pub(crate) fn client(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(address) => {
+            Ipv6Addr::from_bits(address.to_bits() & !u128::from(u64::MAX)).into()
+        }
+        address => address,
+    }
+}
+
+/// How many requests of each user wait for something at the moment.
+#[derive(Default)]
+pub(crate) struct Waiting(Mutex<HashMap<Id, usize>>);
+
+pub(crate) struct WaitingGuard {
+    waiting: Arc<Waiting>,
+    user_id: Id,
+}
+
+impl Waiting {
+    pub fn enter(self: &Arc<Self>, user_id: Id, limit: usize) -> Option<WaitingGuard> {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(user_id).or_insert(0);
+        if *count >= limit {
+            return None;
+        }
+        *count += 1;
+        Some(WaitingGuard {
+            waiting: self.clone(),
+            user_id,
+        })
+    }
+}
+
+impl Drop for WaitingGuard {
+    fn drop(&mut self) {
+        let mut counts = self
+            .waiting
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.user_id) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.user_id);
+            }
+        }
+    }
+}
+
 /// Short-lived entries that can be taken once.
 pub(crate) struct Pending<K, V> {
     lifetime: Duration,
@@ -41,7 +94,7 @@ pub(crate) struct Pending<K, V> {
     entries: Mutex<HashMap<K, (Instant, V)>>,
 }
 
-impl<K: Eq + Hash, V> Pending<K, V> {
+impl<K: Clone + Eq + Hash, V> Pending<K, V> {
     pub fn new(lifetime: Duration, capacity: usize) -> Self {
         Pending {
             lifetime,
@@ -50,16 +103,19 @@ impl<K: Eq + Hash, V> Pending<K, V> {
         }
     }
 
-    /// Returns false if there are too many entries.
-    pub fn insert(&self, key: K, value: V) -> bool {
+    /// Drops the oldest entry if there are too many. Refusing new ones would let
+    /// a few clients block everyone else for the whole lifetime.
+    pub fn insert(&self, key: K, value: V) {
         let now = Instant::now();
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         entries.retain(|_, (created, _)| now - *created < self.lifetime);
         if entries.len() >= self.capacity {
-            return false;
+            let oldest = entries.iter().min_by_key(|(_, (created, _))| *created);
+            if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
+                entries.remove(&oldest);
+            }
         }
         entries.insert(key, (now, value));
-        true
     }
 
     pub fn take(&self, key: &K) -> Option<V> {
@@ -85,13 +141,35 @@ mod tests {
     }
 
     #[test]
+    fn a_network_counts_as_one_client() {
+        let client = |address: &str| super::client(address.parse().unwrap());
+        assert_eq!(client("2001:db8::1"), client("2001:db8::ffff:0:0:2"));
+        assert_ne!(client("2001:db8::1"), client("2001:db8:0:1::1"));
+        assert_ne!(client("192.0.2.1"), client("192.0.2.2"));
+        assert_eq!(client("::ffff:192.0.2.1"), client("192.0.2.1"));
+    }
+
+    #[test]
+    fn waiting_requests_are_limited_per_user() {
+        let waiting = Arc::new(Waiting::default());
+        let first = waiting.enter([1; 16], 1);
+        assert!(first.is_some());
+        assert!(waiting.enter([1; 16], 1).is_none());
+        assert!(waiting.enter([2; 16], 1).is_some());
+        drop(first);
+        assert!(waiting.enter([1; 16], 1).is_some());
+        assert!(waiting.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn pending_entries_are_taken_once_and_expire() {
         let pending = Pending::new(Duration::from_millis(50), 1);
-        assert!(pending.insert(1, "x"));
-        assert!(!pending.insert(2, "y"));
+        pending.insert(1, "x");
         assert_eq!(pending.take(&1), Some("x"));
         assert_eq!(pending.take(&1), None);
-        assert!(pending.insert(3, "z"));
+        pending.insert(2, "y");
+        pending.insert(3, "z");
+        assert_eq!(pending.take(&2), None);
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(pending.take(&3), None);
     }

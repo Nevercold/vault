@@ -1,3 +1,4 @@
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -212,6 +213,7 @@ pub struct Database(pub(crate) Connection);
 impl Database {
     /// Opens or creates a database and brings its schema up to date.
     pub fn open(path: &Path) -> Result<Self, Error> {
+        create_private(path)?;
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(10))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -241,6 +243,17 @@ impl Database {
         )?;
         Ok(changed == 1)
     }
+}
+
+/// Creates an empty file that only this user can read, if there is none.
+/// SQLite uses the same mode for the files next to it.
+pub(crate) fn create_private(path: &Path) -> Result<(), Error> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    Ok(())
 }
 
 fn migrate(connection: &mut Connection) -> Result<(), Error> {

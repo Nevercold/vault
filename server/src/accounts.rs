@@ -34,8 +34,8 @@ impl Session {
     pub fn find(tx: &Transaction, token: &[u8; 32]) -> Result<Session, Error> {
         let token_hash = sha256(token);
         tx.query_row(
-            "SELECT user_id, fresh_until > ?2 FROM sessions
-             WHERE token_hash = ?1 AND expires_at > ?2",
+            "SELECT user_id, fresh_until > ?2 FROM sessions JOIN users ON id = user_id
+             WHERE token_hash = ?1 AND expires_at > ?2 AND status != 'blocked'",
             params![token_hash, now()],
             |row| {
                 Ok(Session {
@@ -93,6 +93,15 @@ fn status(tx: &Transaction, user_id: &Id) -> Result<String, Error> {
     .ok_or(ErrorCode::NotFound.into())
 }
 
+/// Unknown accounts look like those that are not pending.
+fn is_pending(tx: &Transaction, user_id: &Id) -> Result<bool, Error> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND status = 'pending')",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn records(tx: &Transaction, user_id: &Id) -> Result<(Vec<u8>, Vec<u8>), Error> {
     Ok(tx.query_row(
         "SELECT password_record, recovery_record FROM users WHERE id = ?1",
@@ -146,17 +155,25 @@ fn append_states(
 ) -> Result<AccountState, Error> {
     let fingerprint = fingerprint(tx, &session.user_id)?;
     let stored = stored_states(tx, &session.user_id)?;
-    let old = AccountChain::open(&session.user_id, &fingerprint, &decode_all(&stored)?)?;
+    let mut chain = AccountChain::open(&session.user_id, &fingerprint, &decode_all(&stored)?)?;
+    let old = chain.current().clone();
+    let states = decode_all(new)?;
     // A state with a known number was created without seeing the newest one.
-    for signed in decode_all(new)? {
+    for signed in &states {
         let (payload, _) = signed.verify(Kind::AccountState)?;
         let number = AccountState::decode(payload)?.number;
-        ensure(number > old.current().number, ErrorCode::Conflict)?;
+        ensure(number > old.number, ErrorCode::Conflict)?;
     }
-    let all = [stored, new.to_vec()].concat();
-    let state = replace_states(tx, &session.user_id, &fingerprint, &all)?;
+    chain.advance(&states)?;
+    for (number, state) in (old.number as i64 + 1..).zip(new) {
+        tx.execute(
+            "INSERT INTO account_states (user_id, number, data) VALUES (?1, ?2, ?3)",
+            params![session.user_id, number, state.0],
+        )?;
+    }
+    let state = chain.current().clone();
 
-    let mut removed = old.current().devices.clone();
+    let mut removed = old.devices;
     removed.retain(|device| state.devices.iter().all(|d| d.id != device.id));
     if !removed.is_empty() {
         session.require_fresh()?;
@@ -190,14 +207,28 @@ fn check_credentials(user_id: &Id, new: &api::Credentials) -> Result<Hash, Error
 impl App {
     pub(crate) fn register_start(
         &self,
+        tx: &Transaction,
         request: api::RegisterStart,
     ) -> Result<api::RegisterStarted, Error> {
         ensure(
             self.config.registration != api::RegistrationMode::Closed,
             ErrorCode::RegistrationClosed,
         )?;
+        let requested = request.user_id.0;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1)",
+            [requested],
+            |row| row.get(0),
+        )?;
+        // The answer for an existing account would let anyone test passwords
+        // without the limit for logins. This one is useless, but looks alike.
+        let user_id = if exists {
+            self.keyed_id(&[b"register\0", &requested])?
+        } else {
+            requested
+        };
         self.registration_responses(
-            &request.user_id.0,
+            &user_id,
             &request.password_request,
             &request.recovery_request,
         )
@@ -270,7 +301,7 @@ impl App {
             ErrorCode::Invalid,
         )?;
         for vault in request.vaults {
-            vaults::create(tx, &user_id, vault, None)?;
+            vaults::create(tx, self.config.storage_limit, &user_id, vault)?;
         }
         Ok(api::Empty {})
     }
@@ -302,7 +333,11 @@ impl App {
             .optional()?;
         let (user_id, level, record) = match &user {
             Some((id, level, record)) => (*id, *level as u64, Some(record.as_slice())),
-            None => (self.fake_user_id(&email)?, Level::CURRENT as u64, None),
+            None => (
+                self.keyed_id(&[email.as_bytes()])?,
+                Level::CURRENT as u64,
+                None,
+            ),
         };
         let (state, response) =
             self.opaque
@@ -312,10 +347,7 @@ impl App {
             user_id: user.map(|(id, ..)| id),
             state,
         };
-        ensure(
-            self.logins.insert(login_id, attempt),
-            ErrorCode::TooManyRequests,
-        )?;
+        self.logins.insert(login_id, attempt);
         Ok(api::LoginStarted {
             login_id: login_id.into(),
             user_id: user_id.into(),
@@ -324,12 +356,14 @@ impl App {
         })
     }
 
-    /// Stable, so that repeated requests for an unknown address look like
-    /// those for an account.
-    fn fake_user_id(&self, email: &str) -> Result<Id, Error> {
+    /// An id that only this server can derive. It is stable, so that repeated
+    /// requests for an unknown address look like those for an account.
+    fn keyed_id(&self, input: &[&[u8]]) -> Result<Id, Error> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.enumeration_key)
             .map_err(|e| Error::Internal(e.to_string()))?;
-        mac.update(email.as_bytes());
+        for part in input {
+            mac.update(part);
+        }
         let digest: Hash = mac.finalize().into_bytes().into();
         digest
             .first_chunk()
@@ -364,12 +398,9 @@ impl App {
         request: api::ReconcileStart,
     ) -> Result<api::ReconcileStarted, Error> {
         let user_id = request.user_id.0;
-        ensure(status(tx, &user_id)? == "pending", ErrorCode::Forbidden)?;
+        ensure(is_pending(tx, &user_id)?, ErrorCode::Forbidden)?;
         let nonce: Hash = random()?;
-        ensure(
-            self.challenges.insert(nonce, user_id),
-            ErrorCode::TooManyRequests,
-        )?;
+        self.challenges.insert(nonce, user_id);
         Ok(api::ReconcileStarted {
             server_id: self.server_id.into(),
             nonce: nonce.into(),
@@ -384,7 +415,7 @@ impl App {
         request: api::ReconcileFinish,
     ) -> Result<Result<api::Reconciled, ErrorCode>, Error> {
         let user_id = request.user_id.0;
-        ensure(status(tx, &user_id)? == "pending", ErrorCode::Forbidden)?;
+        ensure(is_pending(tx, &user_id)?, ErrorCode::Forbidden)?;
 
         let signed = Signed::decode(&request.challenge.0)?;
         let (payload, signer) = signed.verify(Kind::ServerChallenge)?;
@@ -407,6 +438,8 @@ impl App {
         if !starts_with(&request.states, &stored)? {
             // The device may simply have an older state than the server.
             ensure(!starts_with(&stored, &request.states)?, ErrorCode::Conflict)?;
+            // Only a valid chain of the account proves that there are two.
+            AccountChain::open(&user_id, &fingerprint, &decode_all(&request.states)?)?;
             tx.execute(
                 "UPDATE users SET status = 'blocked' WHERE id = ?1",
                 [user_id],
@@ -510,6 +543,7 @@ pub(crate) fn credentials_start(
 
 pub(crate) fn replace_credentials(
     tx: &Transaction,
+    limit: u64,
     session: &Session,
     request: api::ReplaceCredentials,
 ) -> Result<api::Empty, Error> {
@@ -534,7 +568,7 @@ pub(crate) fn replace_credentials(
         forget_old_keys(tx, session)?;
     }
     for push in request.pushes {
-        vaults::push(tx, &session.user_id, push)?;
+        vaults::push(tx, limit, &session.user_id, push)?;
     }
     Ok(api::Empty {})
 }
@@ -546,7 +580,8 @@ fn store_credentials(
     new: &api::Credentials,
 ) -> Result<(), Error> {
     tx.execute(
-        "UPDATE users SET status = 'active', level = ?2, password_record = ?3,
+        "UPDATE users SET
+            status = CASE status WHEN 'pending' THEN 'active' ELSE status END, level = ?2, password_record = ?3,
             password_wrap = ?4, recovery_record = ?5, recovery_wrap = ?6, identity = ?7,
             key_bundle = ?8, fingerprint = ?9
          WHERE id = ?1",
@@ -585,6 +620,7 @@ fn forget_old_keys(tx: &Transaction, session: &Session) -> Result<(), Error> {
 
 pub(crate) fn replace_identity(
     tx: &Transaction,
+    limit: u64,
     session: &Session,
     request: api::ReplaceIdentity,
 ) -> Result<api::Empty, Error> {
@@ -604,9 +640,9 @@ pub(crate) fn replace_identity(
     )?;
     store_credentials(tx, &user_id, &new_fingerprint, &new)?;
     forget_old_keys(tx, session)?;
-    vaults::replace_owned(tx, &user_id, request.vaults)?;
+    vaults::replace_owned(tx, limit, &user_id, request.vaults)?;
     for push in request.pushes {
-        vaults::push(tx, &user_id, push)?;
+        vaults::push(tx, limit, &user_id, push)?;
     }
     Ok(api::Empty {})
 }

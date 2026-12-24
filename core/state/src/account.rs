@@ -3,6 +3,9 @@ use std::collections::BTreeSet;
 use crate::cbor::{Value, optional, record};
 use crate::{Error, Hash, Id, Kind, Signed, hash};
 
+const MAX_DEVICES: usize = 200;
+const MAX_PUBLIC_KEY: usize = 128;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: Id,
@@ -99,7 +102,11 @@ impl AccountState {
             min_format: min_format.uint()?,
             devices,
         };
-        if !state.devices.is_sorted_by(|a, b| a.id < b.id) {
+        let mut keys = state.devices.iter().map(|device| &device.public_key);
+        if !state.devices.is_sorted_by(|a, b| a.id < b.id)
+            || state.devices.len() > MAX_DEVICES
+            || keys.any(|key| key.len() > MAX_PUBLIC_KEY)
+        {
             return Err(Error::InvalidAccountState);
         }
         Ok(state)

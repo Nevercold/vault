@@ -14,6 +14,11 @@ use crate::app::ensure;
 /// could save a password after filling the storage with attachments.
 const SMALL: u64 = 256 * 1024;
 
+/// Signed states, member lists, grants and headers of one account. They do not
+/// count towards the limit, so that a full account can still remove a device.
+/// Normal use stays far below this.
+const MAX_METADATA: u64 = 128 << 20;
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Usage {
     /// What the vaults refer to.
@@ -21,6 +26,7 @@ struct Usage {
     /// Also counts what is deleted after the retention period, or was uploaded
     /// and is not referred to yet.
     total: u64,
+    metadata: u64,
 }
 
 /// Who a vault counts for.
@@ -31,16 +37,18 @@ pub(crate) enum Payer {
 }
 
 impl Payer {
-    fn limit(&self, tx: &Transaction, limit: u64) -> Result<u64, Error> {
+    /// How many accounts share the limit. The states of an organization can
+    /// name anyone, so only those that exist count.
+    fn accounts(&self, tx: &Transaction) -> Result<u64, Error> {
         let Payer::Organization(id) = self else {
-            return Ok(limit);
+            return Ok(1);
         };
         let members: i64 = tx.query_row(
-            "SELECT count(*) FROM org_members WHERE org_id = ?1",
+            "SELECT count(*) FROM org_members JOIN users ON id = user_id WHERE org_id = ?1",
             [id],
             |row| row.get(0),
         )?;
-        Ok(limit.saturating_mul(members as u64))
+        Ok(members as u64)
     }
 }
 
@@ -66,9 +74,23 @@ fn usage(tx: &Transaction, payer: &Payer) -> Result<Usage, Error> {
         owned,
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let metadata: i64 = tx.query_row(
+        "WITH v AS (SELECT id FROM vaults WHERE org_id = ?1
+            UNION SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)
+         SELECT COALESCE(SUM(size), 0) FROM (
+            SELECT length(payload) AS size FROM headers WHERE vault_id IN v
+            UNION ALL SELECT length(data) FROM member_lists WHERE vault_id IN v
+            UNION ALL SELECT length(data) FROM grants WHERE vault_id IN v
+            UNION ALL SELECT length(data) FROM account_states WHERE user_id = ?1
+            UNION ALL SELECT length(data) FROM org_states WHERE org_id = ?1
+            UNION ALL SELECT length(data) FROM org_approvals WHERE org_id = ?1)",
+        owned,
+        |row| row.get(0),
+    )?;
     Ok(Usage {
         current: (lists + current) as u64,
         total: (lists + total) as u64,
+        metadata: metadata as u64,
     })
 }
 
@@ -104,8 +126,13 @@ pub(crate) fn limited<T>(
     let before = usage(tx, payer)?;
     let result = f()?;
     let after = usage(tx, payer)?;
-    let limit = payer.limit(tx, limit)?;
-    ensure(is_allowed(limit, before, after), ErrorCode::StorageFull)?;
+    let accounts = payer.accounts(tx)?;
+    let metadata_allowed = after.metadata <= before.metadata
+        || after.metadata <= MAX_METADATA.saturating_mul(accounts);
+    ensure(
+        metadata_allowed && is_allowed(limit.saturating_mul(accounts), before, after),
+        ErrorCode::StorageFull,
+    )?;
     Ok(result)
 }
 
@@ -134,6 +161,7 @@ mod tests {
         let usage = |(current, total)| Usage {
             current: current * MB,
             total: total * MB,
+            metadata: 0,
         };
         is_allowed(100 * MB, usage(before), usage(after))
     }
@@ -159,6 +187,7 @@ mod tests {
         let full = Usage {
             current: 100 * MB,
             total: 120 * MB,
+            metadata: 0,
         };
         let more = Usage {
             total: full.total + 5000,

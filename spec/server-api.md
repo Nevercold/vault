@@ -9,7 +9,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - `GET /api/info` returns version, supported API versions, capabilities, the registration mode and the address of the relay for notifications. `GET /healthz` checks the database.
 - Every other call is a `POST` to `/api/v1/<path>` with a JSON body. Field names are the ones in `core/protocol`. Byte strings are unpadded base64url.
 - Calls marked with S need `Authorization: Bearer <token>`. The token is derived from the login on both sides as described in [keys](keys.md) and never transmitted in a response. Only the reconcile call returns a random one.
-- Bodies are limited to 32 MiB, blobs to 2 MiB.
+- Bodies are limited to 32 MiB, blobs to 2 MiB. Calls without a session and `changes` are limited to 4 MiB.
 - Errors have a status other than 200 and the body `{"error": "<code>"}`.
 - Each call runs in one database transaction.
 
@@ -50,11 +50,15 @@ The message types are defined in `core/protocol`, which client and server share.
 - Email addresses are trimmed and converted to lower case.
 - The server checks that the account states form a valid chain and that the newest one contains the hashes of the stored OPAQUE records.
 - A new state MUST have a higher number than the newest stored one. Otherwise the call fails with `conflict`.
+- An account state has at most 200 devices.
 - Removing a device from the account state ends its sessions and needs a fresh login.
+- Sessions of blocked accounts are not accepted.
 - `account/credentials/finish` needs a fresh login. It contains all vault pushes that belong to the rotation, so either everything changes or nothing. If the password wrap differs from the stored one, all other sessions end and all wraps under the old `account_key` are deleted.
 - With the registration mode `organizations`, `register/finish` accepts the id of an open invitation instead of a code, if the organization has an identity provider.
 - `account/identity` needs a fresh login, and new registrations from `account/credentials/start`. It contains a new chain of account states and a replacement for every vault the user owns, together with the manifest that was copied. If the user owns other vaults or one of them has changed, the call fails with `conflict`. The new vaults take over the blobs they refer to, which were uploaded to the old ones. All other sessions end.
 - For unknown email addresses `login/start` returns a stable fake `user_id` and the current level. The login then fails in the second step like one with a wrong password.
+- `register/start` does not reveal whether a `user_id` is taken. The call then works with another id, so nobody can test the password of an account with it.
+- `reconcile/start` answers `forbidden` for unknown ids, like for accounts that are not `pending`.
 - `register/finish` does reveal whether an address is registered. Servers in the invite mode check the invite first.
 
 Sessions last 30 days. The server stores the SHA-256 of the token.
@@ -79,7 +83,7 @@ The server applies the rules from the [state model](state-model.md) with the sam
 | Its state is | Result |
 | --- | --- |
 | an ancestor of the new manifest | store it, if the signature and the member list are valid |
-| the new manifest | store only the grants and the blob references |
+| the new manifest | store only the grants and, if the user may write, the blob references |
 | anything else | `conflict` |
 
 Any member may push. What counts is who signed the manifest. This way a member with read access can bring a restored server up to date.
@@ -87,8 +91,8 @@ Any member may push. What counts is who signed the manifest. This way a member w
 - `item_list` MUST match the hash in the manifest.
 - `blobs` names uploaded blobs that the new list refers to. All of them MUST exist.
 - `released` names blobs that are no longer used. The server deletes them after 30 days. It ignores the field if the user may not write.
-- A user may store grants for themselves. Grants for others need the role `manage`. Grants for users who are not members are dropped.
-- Grants of older key epochs are deleted.
+- A user may store grants for themselves. Grants for others need the role `manage`, and never replace one that a user has made for their own devices. Grants for users who are not members are dropped.
+- Grants have at most 8 KiB. Those of older key epochs are deleted, and new ones for another epoch than the one of the manifest are dropped.
 
 The server cannot read item lists, so it cannot check whether `blobs` and `released` are complete. A wrong value by a writer only harms a vault they could overwrite anyway.
 
@@ -147,6 +151,7 @@ The states, invitations and keys are described in [organizations](organizations.
 
 - Without a recent login, calls for the vaults of an organization with an identity provider fail with `login_required`.
 - `organization/update` fails with `conflict` if the last state in the request is not the newest one afterwards.
+- Approvals are only stored for states of the chain and for the current proposal, and only if they are from an owner in the state before.
 - People who are not in the newest state have no access to vaults of the organization, even if they are still in a member list.
 - Owners have access to the ciphertext of all vaults.
 - The hash of the newest states is part of `changes`.
@@ -161,7 +166,7 @@ A server can notify devices when a contact asks for emergency access, or when so
 | `push/set` | Server, S | Stores or deletes the handle of the device |
 | `push/send` | Relay | Notifies the devices of up to 100 handles. Returns those that will never work again. |
 
-The handle is the address, encrypted with a key that only the relay has. All notifications are the same and say nothing about the reason. The server deletes the handle when the session of the device ends.
+The handle is the address, encrypted with a key that only the relay has. It has at most 512 characters of base64url. A user can have 100 of them, and another one fails with `too_many_requests`. All notifications are the same and say nothing about the reason. The server deletes the handle when the session of the device ends.
 
 ## 8. Limits
 
@@ -169,14 +174,20 @@ The handle is the address, encrypted with a key that only the relay has. All not
 | --- | --- |
 | Logins per email address | 10 per minute |
 | Calls without a session per client address | 60 per minute |
+| Open `changes` calls per user | 50 |
+| States, member lists, manifests, grants and approvals per account | 128 MiB |
 
-The admin can also limit the storage of each account. The item lists and blobs of a vault count for its owner. The members of an organization share the sum of their limits for its vaults. Requests that add up to 256 KiB may exceed the limit by 10 percent, so that passwords can be saved when attachments have filled it. Blobs that are not referred to only count towards a second limit, which is twice as high and includes everything. A request that needs no additional space always succeeds.
+IPv6 addresses count as the same client if their first 64 bits are the same.
+
+The admin can also limit the storage of each account. The item lists and blobs of a vault count for its owner. The members of an organization who have joined with an account share the sum of their limits for its vaults. Requests that add up to 256 KiB may exceed the limit by 10 percent, so that passwords can be saved when attachments have filled it. Blobs that are not referred to only count towards a second limit, which is twice as high and includes everything. A request that needs no additional space always succeeds.
 
 The server takes the client address from `X-Forwarded-For` only if it is configured to run behind a proxy. It then uses the last entry, which is the one the proxy added.
 
 ## 9. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
+
+A backup can bring back what someone has ended since. The server therefore also forgets requests for emergency access, tokens for SCIM, logins at identity providers, invite codes and queued notifications.
 
 The device signs this object with the type `server-challenge`:
 

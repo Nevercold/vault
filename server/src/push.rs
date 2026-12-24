@@ -13,7 +13,8 @@ use crate::accounts::Session;
 use crate::app::{ensure, now};
 use crate::{App, Error};
 
-const MAX_HANDLE: usize = 1024;
+/// The handles of a user always fit into one request to the relay.
+const MAX_HANDLE: usize = 512;
 const RETRY: Duration = Duration::from_secs(60);
 /// Nobody needs a notification after that.
 const LIFETIME: i64 = 24 * 60 * 60;
@@ -30,7 +31,17 @@ pub(crate) fn set(
         return Ok(api::Empty {});
     };
     ensure(app.config.push_relay.is_some(), ErrorCode::NotFound)?;
-    ensure(handle.len() <= MAX_HANDLE, ErrorCode::Invalid)?;
+    let valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    ensure(
+        handle.len() <= MAX_HANDLE && handle.bytes().all(valid),
+        ErrorCode::Invalid,
+    )?;
+    let others: i64 = tx.query_row(
+        "SELECT count(*) FROM push_handles WHERE user_id = ?1 AND device_id != ?2",
+        params![session.user_id, device_id],
+        |row| row.get(0),
+    )?;
+    ensure(others < api::MAX_PUSH as i64, ErrorCode::TooManyRequests)?;
     tx.execute(
         "INSERT OR REPLACE INTO push_handles (user_id, device_id, handle) VALUES (?1, ?2, ?3)",
         params![session.user_id, device_id, handle],
@@ -100,7 +111,9 @@ impl Relay {
     fn send_all(&self, app: &App) -> Result<(), Error> {
         loop {
             let next = app.transaction(|tx| {
-                let mut query = tx.prepare("SELECT user_id, created_at FROM push_queue LIMIT 1")?;
+                let mut query = tx.prepare(
+                    "SELECT user_id, created_at FROM push_queue ORDER BY created_at LIMIT 1",
+                )?;
                 let mut rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
                 let next: Option<(Id, i64)> = rows.next().transpose()?;
                 let Some((user_id, created_at)) = next else {
@@ -124,7 +137,10 @@ impl Relay {
             app.transaction(|tx| {
                 tx.execute("DELETE FROM push_queue WHERE user_id = ?1", [user_id])?;
                 for handle in gone {
-                    tx.execute("DELETE FROM push_handles WHERE handle = ?1", [handle])?;
+                    tx.execute(
+                        "DELETE FROM push_handles WHERE user_id = ?1 AND handle = ?2",
+                        params![user_id, handle],
+                    )?;
                 }
                 Ok(())
             })?;
@@ -142,6 +158,11 @@ impl Relay {
         let request = self.agent.post(&url).content_type("application/json");
         let mut response = request.send(&body).map_err(|e| internal(&e))?;
         let status = response.status().as_u16();
+        if matches!(status, 400 | 413 | 422) {
+            // Trying again would not help, and others are waiting.
+            tracing::warn!("the relay refused a notification with {status}");
+            return Ok(Vec::new());
+        }
         if status != 200 {
             return Err(internal(&format!("the relay answered with {status}")));
         }

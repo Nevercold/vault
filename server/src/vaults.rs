@@ -11,7 +11,11 @@ use vault_state::{
 
 use crate::accounts::{decode_all, read_user};
 use crate::app::{ensure, now};
+use crate::storage::{self, Payer};
 use crate::{Error, emergency, organizations};
+
+/// The largest ones are shares, with an encrypted key and a signature.
+const MAX_GRANT: usize = 8 << 10;
 
 /// Contacts with emergency access can read a vault without being a member.
 fn require_read(tx: &Transaction, vault_id: &Hash, user_id: &Id) -> Result<(), Error> {
@@ -82,7 +86,7 @@ fn load(tx: &Transaction, vault_id: &Hash) -> Result<Vault, Error> {
 }
 
 /// The organization that a new vault belongs to.
-pub(crate) fn organization_id(request: &api::CreateVault) -> Result<Option<Hash>, Error> {
+fn organization_id(request: &api::CreateVault) -> Result<Option<Hash>, Error> {
     let genesis = Signed::decode(&request.genesis.0)?;
     Ok(Genesis::verify(&genesis, &request.vault_id.0)?.organization)
 }
@@ -92,22 +96,34 @@ fn organization(tx: &Transaction, genesis: &Genesis) -> Result<Option<Organizati
     id.map(|id| organizations::load(tx, id)).transpose()
 }
 
-/// Creates a vault. It takes over the blobs it needs from the vault it
-/// replaces.
 pub(crate) fn create(
+    tx: &Transaction,
+    limit: u64,
+    user_id: &Id,
+    request: api::CreateVault,
+) -> Result<api::Empty, Error> {
+    let payer = match organization_id(&request)? {
+        Some(id) => Payer::Organization(id),
+        None => Payer::User(*user_id),
+    };
+    storage::limited(tx, limit, &payer, || insert(tx, user_id, request, None))
+}
+
+/// Adds a vault. It takes over the blobs it needs from the vault it replaces.
+fn insert(
     tx: &Transaction,
     user_id: &Id,
     request: api::CreateVault,
     replaced: Option<&Hash>,
 ) -> Result<api::Empty, Error> {
     let vault_id = request.vault_id.0;
+    let org_id = organization_id(&request)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM vaults WHERE id = ?1)",
         [vault_id],
         |row| row.get(0),
     )?;
     ensure(!exists, ErrorCode::Taken)?;
-    let org_id = organization_id(&request)?;
     let organization = org_id.map(|id| organizations::load(tx, &id)).transpose()?;
     let push = request.push;
     let vault = Vault::open(
@@ -150,6 +166,7 @@ pub(crate) fn create(
 /// Puts new vaults in the place of all vaults the user owns.
 pub(crate) fn replace_owned(
     tx: &Transaction,
+    limit: u64,
     user_id: &Id,
     vaults: Vec<api::ReplaceVault>,
 ) -> Result<(), Error> {
@@ -168,23 +185,37 @@ pub(crate) fn replace_owned(
         .collect();
     ensure(known.len() == vaults.len(), ErrorCode::Invalid)?;
     ensure(owned == known, ErrorCode::Conflict)?;
-    for vault in vaults {
-        let old = vault.old.vault_id.0;
-        create(tx, user_id, vault.new, Some(&old))?;
-        tx.execute("DELETE FROM vaults WHERE id = ?1", [old])?;
-    }
-    Ok(())
+    storage::limited(tx, limit, &Payer::User(*user_id), || {
+        for vault in vaults {
+            let old = vault.old.vault_id.0;
+            ensure(organization_id(&vault.new)?.is_none(), ErrorCode::Invalid)?;
+            insert(tx, user_id, vault.new, Some(&old))?;
+            tx.execute("DELETE FROM vaults WHERE id = ?1", [old])?;
+        }
+        Ok(())
+    })
 }
 
+/// Any member may bring the server up to date. Whether the change is allowed
+/// depends on who signed it.
 pub(crate) fn push(
     tx: &Transaction,
+    limit: u64,
     user_id: &Id,
     request: api::PushVault,
 ) -> Result<api::Empty, Error> {
+    let role = role(tx, &request.vault_id.0, user_id)?;
+    let payer = storage::payer(tx, &request.vault_id.0)?;
+    storage::limited(tx, limit, &payer, || accept(tx, user_id, role, request))
+}
+
+fn accept(
+    tx: &Transaction,
+    user_id: &Id,
+    role: Role,
+    request: api::PushVault,
+) -> Result<api::Empty, Error> {
     let vault_id = request.vault_id.0;
-    // Any member may bring the server up to date. Whether the change is
-    // allowed depends on who signed it.
-    let role = role(tx, &vault_id, user_id)?;
     let push = request.push;
     let mut vault = load(tx, &vault_id)?;
     let organization = organization(tx, vault.genesis())?;
@@ -198,8 +229,14 @@ pub(crate) fn push(
     match outcome {
         Outcome::Advanced => store(tx, user_id, role, &vault_id, &vault, known_list, push),
         Outcome::Unchanged => {
-            refer_to_blobs(tx, &vault_id, &push.blobs)?;
-            store_grants(tx, user_id, role, &vault_id, push.grants)?;
+            // Nobody signed the references, so they need the right to write.
+            // Others may send them, but they have no effect.
+            if role >= Role::Write {
+                release_blobs(tx, &vault_id, &push.released)?;
+                refer_to_blobs(tx, &vault_id, &push.blobs)?;
+            }
+            let epoch = vault.manifest().ok_or(ErrorCode::Invalid)?.key_epoch;
+            store_grants(tx, user_id, role, &vault_id, epoch, push.grants)?;
             Ok(api::Empty {})
         }
         Outcome::ServerBehind | Outcome::Fork { .. } => Err(ErrorCode::Conflict.into()),
@@ -222,7 +259,8 @@ fn store(
 ) -> Result<api::Empty, Error> {
     let manifest = vault.manifest().ok_or(ErrorCode::Invalid)?;
     ensure(
-        blob_hash(&push.item_list.0) == manifest.items_root,
+        blob_hash(&push.item_list.0) == manifest.items_root
+            && i64::try_from(manifest.key_epoch).is_ok(),
         ErrorCode::Invalid,
     )?;
     tx.execute(
@@ -262,12 +300,7 @@ fn store(
 
     // Released first, so that a blob in both lists is kept.
     if role >= Role::Write {
-        for released in &push.released {
-            tx.execute(
-                "UPDATE blobs SET released_at = ?3 WHERE vault_id = ?1 AND hash = ?2",
-                params![vault_id, released.0, now()],
-            )?;
-        }
+        release_blobs(tx, vault_id, &push.released)?;
     }
     refer_to_blobs(tx, vault_id, &push.blobs)?;
     // After a rotation, nothing is encrypted with the old keys anymore.
@@ -275,7 +308,7 @@ fn store(
         "DELETE FROM grants WHERE vault_id = ?1 AND key_epoch < ?2",
         params![vault_id, manifest.key_epoch as i64],
     )?;
-    store_grants(tx, user_id, role, vault_id, push.grants)?;
+    store_grants(tx, user_id, role, vault_id, manifest.key_epoch, push.grants)?;
     if let Some(org_id) = vault.genesis().organization {
         let expected = OrgRecovery {
             org_id,
@@ -311,6 +344,18 @@ fn store_recovery(
     ensure(exists, ErrorCode::Invalid)
 }
 
+/// Lets blobs be deleted after the retention period.
+fn release_blobs(tx: &Transaction, vault_id: &Hash, hashes: &[api::Hash]) -> Result<(), Error> {
+    for hash in hashes {
+        tx.execute(
+            "UPDATE blobs SET released_at = ?3
+             WHERE vault_id = ?1 AND hash = ?2 AND released_at IS NULL",
+            params![vault_id, hash.0, now()],
+        )?;
+    }
+    Ok(())
+}
+
 /// Keeps blobs that were uploaded before.
 fn refer_to_blobs(tx: &Transaction, vault_id: &Hash, hashes: &[api::Hash]) -> Result<(), Error> {
     for hash in hashes {
@@ -328,9 +373,14 @@ fn store_grants(
     user_id: &Id,
     role: Role,
     vault_id: &Hash,
+    epoch: u64,
     grants: Vec<api::Grant>,
 ) -> Result<(), Error> {
     for grant in grants {
+        ensure(grant.data.0.len() <= MAX_GRANT, ErrorCode::Invalid)?;
+        if grant.key_epoch != epoch {
+            continue;
+        }
         let own = grant.user_id.0 == *user_id;
         let kind = match grant.kind {
             GrantKind::Own => "own",
@@ -340,18 +390,21 @@ fn store_grants(
             own || (grant.kind == GrantKind::Share && role >= Role::Manage),
             ErrorCode::Forbidden,
         )?;
-        // Grants for people who are not members are dropped.
+        // Grants for people who are not members are dropped. Only they
+        // themselves can replace their own grant.
         tx.execute(
             "INSERT INTO grants (vault_id, user_id, key_epoch, kind, data)
              SELECT ?1, ?2, ?3, ?4, ?5
              WHERE EXISTS (SELECT 1 FROM members WHERE vault_id = ?1 AND user_id = ?2)
-             ON CONFLICT DO UPDATE SET kind = excluded.kind, data = excluded.data",
+             ON CONFLICT DO UPDATE SET kind = excluded.kind, data = excluded.data
+             WHERE kind != 'own' OR ?6",
             params![
                 vault_id,
                 grant.user_id.0,
                 grant.key_epoch as i64,
                 kind,
-                grant.data.0
+                grant.data.0,
+                own
             ],
         )?;
     }
@@ -475,21 +528,25 @@ pub(crate) fn blobs(
 /// Any member may upload, because any of them may have to repair the server.
 pub(crate) fn upload(
     tx: &Transaction,
+    limit: u64,
     user_id: &Id,
     request: api::UploadBlobs,
 ) -> Result<api::Empty, Error> {
     let vault_id = request.vault_id.0;
-    role(tx, &vault_id, user_id)?;
-    for blob in &request.blobs {
-        ensure(blob.0.len() <= api::MAX_BLOB, ErrorCode::Invalid)?;
-        tx.execute(
-            "INSERT INTO blobs (vault_id, hash, data, released_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT DO UPDATE SET released_at = excluded.released_at
-             WHERE released_at IS NOT NULL",
-            params![vault_id, blob_hash(&blob.0), blob.0, now()],
-        )?;
-    }
-    Ok(api::Empty {})
+    let may_write = role(tx, &vault_id, user_id)? >= Role::Write;
+    storage::limited(tx, limit, &storage::payer(tx, &vault_id)?, || {
+        for blob in &request.blobs {
+            ensure(blob.0.len() <= api::MAX_BLOB, ErrorCode::Invalid)?;
+            // Members who only read cannot delay the deletion of old blobs.
+            tx.execute(
+                "INSERT INTO blobs (vault_id, hash, data, released_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET released_at = excluded.released_at
+                 WHERE released_at IS NOT NULL AND ?5",
+                params![vault_id, blob_hash(&blob.0), blob.0, now(), may_write],
+            )?;
+        }
+        Ok(api::Empty {})
+    })
 }
 
 pub(crate) fn missing(

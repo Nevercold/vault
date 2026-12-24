@@ -10,7 +10,7 @@ use vault_protocol::{ErrorCode, RegistrationMode};
 use vault_sso::Verifier;
 use vault_state::{Hash, Id};
 
-use crate::limits::{Pending, RateLimit};
+use crate::limits::{Pending, RateLimit, Waiting};
 use crate::pairings::Pairings;
 use crate::{Database, Error, backup, db, organizations};
 
@@ -46,6 +46,7 @@ pub struct App {
     pub(crate) verifier: Verifier,
     pub(crate) attempts_by_email: RateLimit<String>,
     pub(crate) attempts_by_address: RateLimit<IpAddr>,
+    pub(crate) waiting: Arc<Waiting>,
     database: Mutex<Database>,
     /// Notified after every transaction that wrote something.
     changes: watch::Sender<()>,
@@ -67,6 +68,7 @@ impl App {
             verifier: Verifier::default(),
             attempts_by_email: RateLimit::new(10, minute),
             attempts_by_address: RateLimit::new(60, minute),
+            waiting: Arc::default(),
             database: Mutex::new(database),
             changes: watch::Sender::new(()),
         }))

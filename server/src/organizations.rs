@@ -1,6 +1,8 @@
 //! Organizations. Their states are signed by members, and clients verify them
 //! again. The server makes sure that everyone sees the same ones.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use vault_protocol as api;
@@ -9,7 +11,7 @@ use vault_state::{Hash, Id, Kind, OrgGenesis, OrgRole, OrgState, Organization, S
 
 use crate::accounts::{Session, decode_all, fingerprint, read_user};
 use crate::app::{ensure, now};
-use crate::{Error, logins, provisioning, push, vaults};
+use crate::{Config, Error, logins, provisioning, push, vaults};
 
 const INVITATION_LIFETIME: i64 = 7 * 24 * 60 * 60;
 /// Open invitations of one admin.
@@ -97,7 +99,6 @@ fn store(
             )?;
         }
     }
-    store_approvals(tx, &current.org_id, approvals)?;
     if current.number > known {
         tx.execute(
             "DELETE FROM org_members WHERE org_id = ?1",
@@ -135,16 +136,59 @@ fn store(
             [current.org_id],
         )?;
     }
-    Ok(())
+    store_approvals(tx, organization, approvals)
 }
 
-fn store_approvals(tx: &Transaction, org_id: &Hash, approvals: &[api::Bytes]) -> Result<(), Error> {
+/// Stores the approvals by owners, and drops those for states that never became
+/// part of the organization. Everyone gets them, so others have no place there.
+fn store_approvals(
+    tx: &Transaction,
+    organization: &Organization,
+    approvals: &[api::Bytes],
+) -> Result<(), Error> {
+    let org_id = organization.current().org_id;
+    let proposal: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT data FROM org_proposals WHERE org_id = ?1",
+            [org_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let proposal = proposal
+        .map(|data| {
+            let signed = Signed::decode(&data)?;
+            Ok::<_, Error>(OrgState::decode(signed.verify(Kind::OrgState)?.0)?)
+        })
+        .transpose()?;
+    // The owners in the state before each one can approve it.
+    let approvers: HashMap<Hash, &OrgState> = organization
+        .states()
+        .zip(organization.states().skip(1).chain(&proposal))
+        .map(|(previous, state)| (state.hash(), previous))
+        .collect();
     for approval in approvals {
         let (state, signer) = vault_state::verify_approval(&Signed::decode(&approval.0)?)?;
+        let previous = approvers.get(&state);
+        if previous.and_then(|p| p.role_of(&signer)) != Some(OrgRole::Owner) {
+            continue;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO org_approvals (org_id, state, signer, data)
              VALUES (?1, ?2, ?3, ?4)",
             params![org_id, state, signer, approval.0],
+        )?;
+    }
+    let mut query = tx.prepare("SELECT DISTINCT state FROM org_approvals WHERE org_id = ?1")?;
+    let stored: Vec<Hash> = query
+        .query_map([org_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for state in stored
+        .iter()
+        .filter(|state| !approvers.contains_key(*state))
+    {
+        tx.execute(
+            "DELETE FROM org_approvals WHERE org_id = ?1 AND state = ?2",
+            params![org_id, state],
         )?;
     }
     Ok(())
@@ -152,7 +196,7 @@ fn store_approvals(tx: &Transaction, org_id: &Hash, approvals: &[api::Bytes]) ->
 
 pub(crate) fn create(
     tx: &Transaction,
-    issuers: &[String],
+    config: &Config,
     user_id: &Id,
     request: api::CreateOrganization,
 ) -> Result<api::Empty, Error> {
@@ -175,7 +219,7 @@ pub(crate) fn create(
         &decode_all(&request.approvals)?,
         Some(&newest),
     )?;
-    logins::check_issuer(issuers, organization.current().sso.as_ref())?;
+    logins::check_issuer(&config.sso_issuers, organization.current().sso.as_ref())?;
     let member = organization.current().member(user_id);
     ensure(
         member.is_some_and(|m| m.role == OrgRole::Owner),
@@ -187,7 +231,7 @@ pub(crate) fn create(
     )?;
     store(tx, &organization, 0, &request.states, &request.approvals)?;
     for vault in request.vaults {
-        vaults::create(tx, user_id, vault, None)?;
+        vaults::create(tx, config.storage_limit, user_id, vault)?;
     }
     Ok(api::Empty {})
 }
@@ -196,7 +240,7 @@ pub(crate) fn create(
 /// depends on who signed it.
 pub(crate) fn update(
     tx: &Transaction,
-    issuers: &[String],
+    config: &Config,
     user_id: &Id,
     request: api::UpdateOrganization,
 ) -> Result<api::Empty, Error> {
@@ -236,7 +280,7 @@ pub(crate) fn update(
     }
     let sso = &organization.current().sso;
     if *sso != known_sso {
-        logins::check_issuer(issuers, sso.as_ref())?;
+        logins::check_issuer(&config.sso_issuers, sso.as_ref())?;
         // Subjects are only unique for one provider.
         tx.execute("DELETE FROM org_logins WHERE org_id = ?1", [org_id])?;
     }
@@ -248,7 +292,7 @@ pub(crate) fn update(
         &request.approvals,
     )?;
     for push in request.pushes {
-        vaults::push(tx, user_id, push)?;
+        vaults::push(tx, config.storage_limit, user_id, push)?;
     }
     if let Some(invitation) = request.used_invitation {
         let request = api::DeleteInvitation {
@@ -458,7 +502,8 @@ pub(crate) fn approve(
 ) -> Result<api::Empty, Error> {
     let org_id = request.org_id.0;
     require(tx, &org_id, user_id, OrgRole::Owner)?;
-    let current = load(tx, &org_id)?.current().clone();
+    let organization = load(tx, &org_id)?;
+    let current = organization.current();
     let signed = Signed::decode(&request.state.0)?;
     let (payload, signer) = signed.verify(Kind::OrgState)?;
     let state = OrgState::decode(payload)?;
@@ -475,7 +520,7 @@ pub(crate) fn approve(
         "INSERT OR REPLACE INTO org_proposals (org_id, data) VALUES (?1, ?2)",
         params![org_id, request.state.0],
     )?;
-    store_approvals(tx, &org_id, &[request.approval])?;
+    store_approvals(tx, &organization, &[request.approval])?;
     Ok(api::Empty {})
 }
 

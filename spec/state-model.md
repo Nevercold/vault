@@ -197,6 +197,7 @@ account_state = {
 - Signed by the user's identity key. `number` increases by exactly 1, and field 4 references the previous state.
 - The OPAQUE level and the minimum format version never decrease.
 - A removed `device_id` MUST NOT return. A device that comes back gets a new one.
+- A state has at most 200 devices, and their public keys at most 128 bytes.
 - Diverged states are not merged automatically. The user decides on an unlocked device. Anything removed on one side stays removed.
 
 ### Replacing the identity key
@@ -221,7 +222,7 @@ A user replaces the identity key when someone else may have it, for example beca
 - `pending` to `reconciled`: a device answers the challenge (`server-challenge`: server ID, nonce, `user_id`, `device_id`), its account state is equal to or descends from the server's, and the OPAQUE records match the hashes in it or have been registered again.
 - `pending` to `blocked`: a device presents a state where neither it nor the server's is an ancestor of the other.
 - A device whose identity key is not the one the server knows is rejected and the account stays `pending`. The key may have been replaced after the backup or before it. Only the admin can tell.
-- The admin can move `pending` and `blocked` accounts to `reconciled` after verifying the person. This is logged and reported to the account's devices.
+- The admin can move `pending` and `blocked` accounts to `reconciled` after verifying the person. The devices of the account are not told.
 
 Restore mode protects against stale credentials after an honest restore. Only sections 4 to 9 protect against a malicious server.
 

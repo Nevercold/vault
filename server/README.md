@@ -25,9 +25,9 @@ Without Docker, run `cargo run --release --package vault-server -- serve`.
 | --- | --- | --- |
 | `VAULT_LISTEN` | `127.0.0.1:8080` | Address and port |
 | `VAULT_DATA` | `data` | Directory of the database |
-| `VAULT_REGISTRATION` | `invite` | `open`, `invite`, `organizations` or `closed`. With `organizations`, an invitation of an organization that has an identity provider also works. |
+| `VAULT_REGISTRATION` | `invite` | `open`, `invite`, `organizations` or `closed`. With `organizations`, an invitation of an organization that has an identity provider also works. Such an invitation admits any number of accounts, and every account can create an organization, so everyone with an account can let others in. |
 | `VAULT_BEHIND_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
-| `VAULT_STORAGE_LIMIT` | `2048` | MiB each account can store, `0` for no limit |
+| `VAULT_STORAGE_LIMIT` | `2048` | MiB each account can store, `0` for no limit. Signed states and keys have a limit of their own, which is always 128 MiB. |
 | `VAULT_SSO_ISSUERS` | none | Addresses of identity providers that organizations may use, separated by commas |
 | `VAULT_PUSH_RELAY` | none | Address of the relay for notifications on iPhones and iPads. There are none without it. |
 | `VAULT_BACKUP_RECIPIENT` | none | Public age key. There are no backups without it. |
@@ -49,6 +49,8 @@ Check from time to time that you can decrypt a backup. This needs the private ke
 vault-server verify --identity backup-key.txt vault-1767225600.db.age
 ```
 
+This does not prove who created the file, because the key for encryption is public. Only restore backups from a place that nobody else can write to.
+
 To restore, stop the server, move the old database away and run:
 
 ```
@@ -56,6 +58,8 @@ vault-server restore --identity backup-key.txt vault-1767225600.db.age
 ```
 
 After that, nobody can sign in until one of their devices has connected and shown its newest state. This prevents an old password from working again. If someone has lost all their devices, verify who they are and run `vault-server release <email>`.
+
+The server also forgets what a backup must not bring back. Contacts have to ask for emergency access again, organizations need a new token for SCIM, their members log in at the identity provider once more, and unused invite codes are gone.
 
 ### To a bucket
 

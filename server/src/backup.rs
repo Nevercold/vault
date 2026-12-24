@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -23,6 +24,7 @@ fn other(error: impl std::fmt::Display) -> Error {
 
 /// Writes a consistent copy of the database.
 pub(crate) fn snapshot(database: &Database, path: &Path) -> Result<(), Error> {
+    db::create_private(path)?;
     let path = path.to_str().ok_or_else(|| other("path is not UTF-8"))?;
     database.0.execute("VACUUM INTO ?1", [path])?;
     Ok(())
@@ -166,7 +168,11 @@ pub fn decrypt(backup: &Path, identity_file: &Path, target: &Path) -> Result<(),
         .map_err(other)?
         .decrypt(std::iter::once(&identity as &dyn age::Identity))
         .map_err(other)?;
-    let mut file = File::options().write(true).create_new(true).open(target)?;
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(target)?;
     io::copy(&mut reader, &mut file)?;
     file.sync_all()?;
     check(target)
@@ -175,8 +181,13 @@ pub fn decrypt(backup: &Path, identity_file: &Path, target: &Path) -> Result<(),
 /// Puts a decrypted backup in place. All accounts have to be reconciled by
 /// one of their devices before anyone can log in again.
 pub fn restore(backup: &Path, identity_file: &Path, database: &Path) -> Result<(), Error> {
-    if database.exists() {
-        return Err(other(format!("{} already exists", database.display())));
+    // SQLite would apply what is left of an old database to the new one.
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = database.as_os_str().to_owned();
+        path.push(suffix);
+        if Path::new(&path).exists() {
+            return Err(other(format!("{} exists", Path::new(&path).display())));
+        }
     }
     let temporary = database.with_extension("restore");
     let result = (|| {
@@ -184,7 +195,15 @@ pub fn restore(backup: &Path, identity_file: &Path, database: &Path) -> Result<(
         let restored = Database::open(&temporary)?;
         restored.0.execute_batch(
             "UPDATE users SET status = 'pending' WHERE status = 'active';
-             DELETE FROM sessions;",
+             DELETE FROM sessions;
+             -- What was refused or replaced after the backup must not be valid
+             -- again. Contacts have to ask again, and people have to log in at
+             -- their identity provider.
+             UPDATE emergency SET requested_at = NULL;
+             UPDATE orgs SET provisioning_token = NULL;
+             DELETE FROM org_logins;
+             DELETE FROM invites;
+             DELETE FROM push_queue;",
         )?;
         // Leaves a single file that can be moved.
         restored.0.pragma_update(None, "journal_mode", "DELETE")?;

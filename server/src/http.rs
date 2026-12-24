@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::{HeaderMap, header};
 use axum::response::Json;
-use axum::routing::{get, post};
+use axum::routing::{MethodRouter, get, post};
 use rusqlite::Transaction;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -17,10 +17,16 @@ use vault_protocol::{Call, ErrorCode};
 use crate::accounts::{self, Session};
 use crate::app::ensure;
 use crate::storage::Payer;
-use crate::{App, Error, emergency, logins, organizations, provisioning, push, storage, vaults};
+use crate::{
+    App, Error, emergency, limits, logins, organizations, provisioning, push, storage, vaults,
+};
 
 /// How long a request for changes stays open.
 const POLL: Duration = Duration::from_secs(25);
+/// Requests for changes that one user can keep open, about one per device.
+const MAX_WAITING: usize = 50;
+/// For calls without a session, and those that stay open.
+const MAX_SMALL_BODY: usize = 4 << 20;
 
 pub(crate) type Reply<T> = Result<Json<T>, Error>;
 pub(crate) type Routes = Router<Arc<App>>;
@@ -44,11 +50,11 @@ pub fn router(app: Arc<App>) -> Router {
     let mut r = Router::new()
         .route("/api/info", get(info))
         .route("/healthz", get(health))
-        .route(api::WaitForChanges::PATH, post(wait_for_changes))
-        .route(api::ReceivePairing::PATH, post(receive_pairing))
+        .route(api::WaitForChanges::PATH, small(post(wait_for_changes)))
+        .route(api::ReceivePairing::PATH, small(post(receive_pairing)))
         .route(api::LogInToOrganization::PATH, post(log_in));
 
-    r = public::<api::RegisterStart>(r, |app, _, c| app.register_start(c).map(Ok));
+    r = public::<api::RegisterStart>(r, |app, tx, c| app.register_start(tx, c).map(Ok));
     r = public::<api::RegisterFinish>(r, |app, tx, c| app.register_finish(tx, c).map(Ok));
     r = public::<api::LoginStart>(r, |app, tx, c| app.login_start(tx, c).map(Ok));
     r = public::<api::LoginFinish>(r, |app, tx, c| app.login_finish(tx, c).map(Ok));
@@ -67,39 +73,36 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::SetPush>(r, push::set);
     r = private::<api::Logout>(r, |_, tx, s, _| accounts::logout(tx, s));
     r = private::<api::GetAccount>(r, |_, tx, s, _| accounts::get(tx, s));
-    r = private::<api::AppendStates>(r, |_, tx, s, c| accounts::append(tx, s, c));
-    r = private::<api::CredentialsStart>(r, |app, _, s, c| accounts::credentials_start(app, s, c));
-    r = private::<api::ReplaceCredentials>(r, |_, tx, s, c| {
-        accounts::replace_credentials(tx, s, c)
+    r = private::<api::AppendStates>(r, |app, tx, s, c| {
+        storage::limited(
+            tx,
+            app.config.storage_limit,
+            &Payer::User(s.user_id),
+            || accounts::append(tx, s, c),
+        )
     });
-    r = private::<api::ReplaceIdentity>(r, |_, tx, s, c| accounts::replace_identity(tx, s, c));
+    r = private::<api::CredentialsStart>(r, |app, _, s, c| accounts::credentials_start(app, s, c));
+    r = private::<api::ReplaceCredentials>(r, |app, tx, s, c| {
+        accounts::replace_credentials(tx, app.config.storage_limit, s, c)
+    });
+    r = private::<api::ReplaceIdentity>(r, |app, tx, s, c| {
+        accounts::replace_identity(tx, app.config.storage_limit, s, c)
+    });
     r = private::<api::FindUser>(r, |_, tx, _, c| accounts::find(tx, c));
     r = private::<api::ListVaults>(r, |_, tx, s, _| vaults::list(tx, &s.user_id));
     r = private::<api::CreateVault>(r, |app, tx, s, c| {
-        let payer = match vaults::organization_id(&c)? {
-            Some(id) => Payer::Organization(id),
-            None => Payer::User(s.user_id),
-        };
-        storage::limited(tx, app.config.storage_limit, &payer, || {
-            vaults::create(tx, &s.user_id, c, None)
-        })
+        vaults::create(tx, app.config.storage_limit, &s.user_id, c)
     });
     r = private::<api::Pull>(r, |_, tx, s, c| vaults::pull(tx, &s.user_id, c));
     r = private::<api::PushVault>(r, |app, tx, s, c| {
-        let payer = storage::payer(tx, &c.vault_id.0)?;
-        storage::limited(tx, app.config.storage_limit, &payer, || {
-            vaults::push(tx, &s.user_id, c)
-        })
+        vaults::push(tx, app.config.storage_limit, &s.user_id, c)
     });
     r = private::<api::DeleteVault>(r, |_, tx, s, c| vaults::delete(tx, &s.user_id, c));
     r = private::<api::FetchBlobs>(r, |_, tx, s, c| vaults::blobs(tx, &s.user_id, c));
 
     r = private::<api::FindMissingBlobs>(r, |_, tx, s, c| vaults::missing(tx, &s.user_id, c));
     r = private::<api::UploadBlobs>(r, |app, tx, s, c| {
-        let payer = storage::payer(tx, &c.vault_id.0)?;
-        storage::limited(tx, app.config.storage_limit, &payer, || {
-            vaults::upload(tx, &s.user_id, c)
-        })
+        vaults::upload(tx, app.config.storage_limit, &s.user_id, c)
     });
     r = private::<api::ListMembers>(r, |_, tx, s, c| vaults::members(tx, &s.user_id, c));
 
@@ -115,16 +118,13 @@ pub fn router(app: Arc<App>) -> Router {
     r = private::<api::CreateOrganization>(r, |app, tx, s, c| {
         let payer = Payer::Organization(c.org_id.0);
         storage::limited(tx, app.config.storage_limit, &payer, || {
-            organizations::create(tx, &app.config.sso_issuers, &s.user_id, c)
+            organizations::create(tx, &app.config, &s.user_id, c)
         })
     });
     r = private::<api::UpdateOrganization>(r, |app, tx, s, c| {
         let payer = Payer::Organization(c.org_id.0);
-        if c.pushes.is_empty() {
-            return organizations::update(tx, &app.config.sso_issuers, &s.user_id, c);
-        }
         storage::limited(tx, app.config.storage_limit, &payer, || {
-            organizations::update(tx, &app.config.sso_issuers, &s.user_id, c)
+            organizations::update(tx, &app.config, &s.user_id, c)
         })
     });
     r = private::<api::DeleteOrganization>(r, |_, tx, s, c| organizations::delete(tx, s, c));
@@ -141,6 +141,10 @@ pub fn router(app: Arc<App>) -> Router {
     r.merge(provisioning::routes())
         .layer(DefaultBodyLimit::max(api::MAX_BODY))
         .with_state(app)
+}
+
+fn small(route: MethodRouter<Arc<App>>) -> MethodRouter<Arc<App>> {
+    route.layer(DefaultBodyLimit::max(MAX_SMALL_BODY))
 }
 
 type Public<C> =
@@ -169,7 +173,7 @@ where
         })
         .await
     };
-    router.route(C::PATH, post(handler))
+    router.route(C::PATH, small(post(handler)))
 }
 
 /// Adds a call that needs a session.
@@ -181,10 +185,10 @@ where
     let handler = move |State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes| async move {
         let token = token(&headers)?;
         blocking(app, move |app| {
-            app.transaction(|tx| {
-                let session = Session::find(tx, &token)?;
-                f(app, tx, &session, parse(&body)?)
-            })
+            // Large bodies take a while, so nobody else waits for this one.
+            app.transaction(|tx| Session::find(tx, &token).map(drop))?;
+            let call = parse(&body)?;
+            app.transaction(|tx| f(app, tx, &Session::find(tx, &token)?, call))
         })
         .await
     };
@@ -220,11 +224,8 @@ fn client_address(app: &App, peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
         let value = headers.get_all("x-forwarded-for").iter().next_back()?;
         value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
     };
-    app.config
-        .behind_proxy
-        .then(forwarded)
-        .flatten()
-        .unwrap_or(peer.ip())
+    let address = app.config.behind_proxy.then(forwarded).flatten();
+    limits::client(address.unwrap_or(peer.ip()))
 }
 
 async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
@@ -293,6 +294,14 @@ async fn wait_for_changes(
     body: Bytes,
 ) -> Reply<api::Changed> {
     let token = token(&headers)?;
+    let Json(user_id) = blocking(app.clone(), move |app| {
+        app.transaction(|tx| Ok(Session::find(tx, &token)?.user_id))
+    })
+    .await?;
+    let _waiting = app
+        .waiting
+        .enter(user_id, MAX_WAITING)
+        .ok_or(ErrorCode::TooManyRequests)?;
     let mut known = parse::<api::WaitForChanges>(&body)?;
     known.vaults.sort_by_key(|head| head.vault_id);
     if let Some(organizations) = &mut known.organizations {

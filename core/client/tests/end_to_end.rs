@@ -21,6 +21,7 @@ use vault_client::{
     Invitation, Kit, ManagedSetup, NewLogin, OrgRole, OrgSso, OrganizationInfo, PasswordKind,
     RegistrationMode, Role, SecretKey, Transport,
 };
+use vault_crypto::opaque::{Credential, Login};
 use vault_crypto::{Identity, KeyBundle, Share, VaultKey};
 use vault_model::ItemList;
 use vault_protocol as api;
@@ -91,6 +92,12 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         runtime.spawn(vault_server::serve(app.clone(), listener));
         (runtime, app, url)
+    }
+
+    /// Reads a number from the database.
+    fn count(&self, query: &str) -> i64 {
+        let connection = rusqlite::Connection::open(&self.database).unwrap();
+        connection.query_row(query, [], |row| row.get(0)).unwrap()
     }
 
     /// Creates a backup and returns what is needed to restore it.
@@ -674,6 +681,12 @@ fn devices_are_notified_when_a_contact_asks_for_access() {
     let handle = |token: &str| vault_client::push_handle(&relay, token.into(), true).unwrap();
     let first = handle("AB12");
     assert!(!first.contains("AB12") && !first.contains("ab12"));
+    for handle in ["\u{1}".to_owned(), "A".repeat(600)] {
+        assert!(matches!(
+            a.set_push(Some(handle)),
+            Err(Error::Refused(ErrorCode::Invalid))
+        ));
+    }
     a.set_push(Some(first)).unwrap();
     b.request_emergency_access(&ada.user_id).unwrap();
     let request = push_service.next().unwrap();
@@ -2550,4 +2563,163 @@ fn an_invited_person_cannot_take_the_place_of_an_owner() {
     let members = organization(&ada).members;
     let owner = members.iter().find(|m| m.user_id == target).unwrap();
     assert_eq!(owner.fingerprint, ben.fingerprint());
+}
+
+// Clients that do not follow the rules
+
+#[test]
+fn passwords_can_only_be_tested_by_logging_in() {
+    let server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    let (_ada, _) = register(&server, "ada@example.org");
+    let key = Kit::generate().unwrap().recovery_key;
+    let (_, request) = Login::start(Credential::Recovery(key)).unwrap();
+    // Both requests start with the same element, and so do the answers if the
+    // server uses the same key for them.
+    let element = |bytes: &[u8]| -> [u8; 32] { *bytes.first_chunk().unwrap() };
+    let log_in = |email: &str| {
+        let call = api::LoginStart {
+            email: email.into(),
+            slot: api::Slot::Password,
+            request: request.clone().into(),
+        };
+        let answer = hostile.call(&call).unwrap();
+        (answer.user_id, element(&answer.response.0))
+    };
+    let start = |user_id: api::Id| {
+        let blinded: api::Bytes = element(&request).to_vec().into();
+        let call = api::RegisterStart {
+            user_id,
+            password_request: blinded.clone(),
+            recovery_request: blinded,
+        };
+        element(&hostile.call(&call).unwrap().password_response.0)
+    };
+    let (user_id, expected) = log_in("ada@example.org");
+    assert_ne!(start(user_id), expected);
+    assert_eq!(start(user_id), start(user_id));
+    let (unknown, expected) = log_in("eve@example.org");
+    assert_eq!(start(unknown), expected);
+
+    // Neither does the call for restored servers tell them apart.
+    for user_id in [user_id, unknown] {
+        let result = hostile.call(&api::ReconcileStart { user_id });
+        assert_eq!(result.err(), Some(ErrorCode::Forbidden));
+    }
+}
+
+#[test]
+fn restored_servers_forget_requests_for_emergency_access() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let (mut b, _) = register(&server, "bob@example.org");
+    introduce(&mut a, &mut b);
+    let ada = b.find_person("ada@example.org").unwrap().user_id;
+    let bob = a.find_person("bob@example.org").unwrap().user_id;
+    let settings = EmergencySettings {
+        days: 0,
+        vaults: vec![a.home().unwrap()],
+    };
+    a.set_emergency_access(&bob, Some(settings)).unwrap();
+    sync(&mut b);
+    b.request_emergency_access(&ada).unwrap();
+    let backup = server.back_up();
+    a.refuse_emergency_access(&bob).unwrap();
+
+    server.restore(&backup);
+    b.reconnect(PASSWORD, None).unwrap();
+    sync(&mut b);
+    assert!(matches!(
+        b.use_emergency_access(&ada),
+        Err(Error::Refused(ErrorCode::NotFound))
+    ));
+    b.request_emergency_access(&ada).unwrap();
+    b.use_emergency_access(&ada).unwrap();
+}
+
+#[test]
+fn people_who_only_read_cannot_keep_blobs() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let (mut b, _) = register(&server, "bob@example.org");
+    introduce(&mut a, &mut b);
+    let family = a.create_vault("Family").unwrap();
+    add_login(&mut a, &family, "Router", "x");
+    a.share_vault(&family, "bob@example.org", Role::Read)
+        .unwrap();
+    sync(&mut a);
+    sync(&mut b);
+
+    let vault_id: api::Hash = family.into();
+    let pull = api::Pull {
+        vault_id,
+        known: None,
+        list_number: 0,
+    };
+    let current = hostile.call(&pull).unwrap();
+    let own = current.grants[0].clone();
+    let push = |blobs, grants| api::PushVault {
+        vault_id,
+        push: api::Push {
+            manifest: current.manifest.clone(),
+            headers: Vec::new(),
+            lists: Vec::new(),
+            item_list: current.item_list.clone(),
+            blobs,
+            released: Vec::new(),
+            grants,
+            recovery: None,
+        },
+    };
+    let blob = vec![7; 1000];
+    let hash = vault_crypto::blob_hash(&blob);
+    let upload = api::UploadBlobs {
+        vault_id,
+        blobs: vec![blob.into()],
+    };
+    hostile.call(&upload).unwrap();
+    hostile.call(&push(vec![hash.into()], Vec::new())).unwrap();
+    let kept = "SELECT count(*) FROM blobs WHERE length(data) = 1000 AND released_at IS NULL";
+    assert_eq!(server.count(kept), 0);
+
+    // Grants for epochs that do not exist would never be deleted.
+    let grants = server.count("SELECT count(*) FROM grants");
+    let other = api::Grant {
+        key_epoch: own.key_epoch + 1,
+        ..own.clone()
+    };
+    hostile.call(&push(Vec::new(), vec![other])).unwrap();
+    assert_eq!(server.count("SELECT count(*) FROM grants"), grants);
+    let large = api::Grant {
+        data: vec![0; 10_000].into(),
+        ..own
+    };
+    let result = hostile.call(&push(Vec::new(), vec![large]));
+    assert_eq!(result.err(), Some(ErrorCode::Invalid));
+}
+
+#[test]
+fn only_owners_leave_approvals() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let [mut owner, _admin, mut member] = team(&server);
+    let id = organization(&owner).id;
+    sync(&mut member);
+    let state = [7; 32];
+    let approval = Identity::generate()
+        .unwrap()
+        .sign(Kind::OrgRootApproval, vault_state::root_approval(&state));
+    let update = api::UpdateOrganization {
+        org_id: id.into(),
+        states: Vec::new(),
+        approvals: vec![approval.encode().into()],
+        pushes: Vec::new(),
+        used_invitation: None,
+    };
+    hostile.call(&update).unwrap();
+    assert_eq!(server.count("SELECT count(*) FROM org_approvals"), 0);
+    sync(&mut owner);
 }

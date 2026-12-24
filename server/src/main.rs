@@ -1,5 +1,7 @@
+use std::fs::DirBuilder;
 use std::io::{IsTerminal, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -121,8 +123,9 @@ fn main() -> ExitCode {
 fn run(arguments: Arguments) -> Result<(), Error> {
     let data = arguments.data;
     let path = data.join("vault.db");
+    let create_directory = || DirBuilder::new().recursive(true).mode(0o700).create(&data);
     let open = || {
-        std::fs::create_dir_all(&data)?;
+        create_directory()?;
         Database::open(&path)
     };
     match arguments.command {
@@ -150,7 +153,7 @@ fn run(arguments: Arguments) -> Result<(), Error> {
             Ok(())
         }
         Command::Restore(stored) => {
-            std::fs::create_dir_all(&data)?;
+            create_directory()?;
             backup::restore(&stored.backup, &stored.identity, &path)?;
             println!("Restored. Accounts are locked until one of their devices has connected.");
             Ok(())

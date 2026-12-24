@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use serde_json::Value;
 use tokio::runtime::Runtime;
 use vault_client::{Http, Transport};
+use vault_protocol::{Call, ErrorCode, Failure};
 
 /// Gets the last part of the path, the request and the answer.
 type Change = Box<dyn FnMut(&str, &mut Value, &mut dyn FnMut(&Value) -> Value) -> Value + Send>;
@@ -16,6 +17,7 @@ type Change = Box<dyn FnMut(&str, &mut Value, &mut dyn FnMut(&Value) -> Value) -
 struct Shared {
     server: Arc<Http>,
     change: Arc<Mutex<Option<Change>>>,
+    token: Arc<Mutex<Option<String>>>,
 }
 
 pub struct HostileServer {
@@ -26,6 +28,9 @@ pub struct HostileServer {
 
 impl Shared {
     fn answer(&self, path: &str, token: Option<&str>, body: &[u8]) -> (u16, Vec<u8>) {
+        if let Some(token) = token {
+            *self.token.lock().unwrap() = Some(token.to_owned());
+        }
         let mut request: Value = serde_json::from_slice(body).unwrap_or_default();
         let mut status = 200;
         let mut forward = |request: &Value| {
@@ -69,6 +74,7 @@ impl HostileServer {
         let shared = Shared {
             server: Arc::new(Http::new(server).unwrap()),
             change: Arc::default(),
+            token: Arc::default(),
         };
         let router = axum::Router::new()
             .fallback(answer)
@@ -100,6 +106,19 @@ impl HostileServer {
         change: impl FnMut(&str, &mut Value, &mut dyn FnMut(&Value) -> Value) -> Value + Send + 'static,
     ) {
         *self.shared.change.lock().unwrap() = Some(Box::new(change));
+    }
+
+    /// Sends a request of its own with the token that was used last.
+    pub fn call<C: Call>(&self, call: &C) -> Result<C::Response, ErrorCode> {
+        let token = self.shared.token.lock().unwrap().clone();
+        let body = serde_json::to_vec(call).unwrap();
+        let server = &self.shared.server;
+        let (status, answer) = server.send(C::PATH, token.as_deref(), Some(&body)).unwrap();
+        if status == 200 {
+            Ok(serde_json::from_slice(&answer).unwrap())
+        } else {
+            Err(serde_json::from_slice::<Failure>(&answer).unwrap().error)
+        }
     }
 
     pub fn behave(&self) {
