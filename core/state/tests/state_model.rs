@@ -293,6 +293,78 @@ fn readers_cannot_write() {
     assert_eq!(result, Err(Error::NotPermitted));
 }
 
+#[test]
+fn member_lists_have_to_be_in_order() {
+    let f = Fixture::new();
+    let forge = |number, previous| MemberList {
+        number,
+        previous,
+        members: vec![member(WRITER, Role::Owner)],
+        ..f.list.clone()
+    };
+    let open = |lists: &[Signed]| {
+        Vault::open(
+            &f.genesis.vault_id(),
+            &Signed::sign(Kind::VaultGenesis, f.genesis.encode(), &key(OWNER)),
+            lists,
+            &sign(&f.first(), OWNER),
+            &[],
+            None,
+        )
+        .map(drop)
+    };
+    let planted = sign_list(&forge(0, None), WRITER);
+    let result = open(&[f.signed_list(), planted.clone()]);
+    assert_eq!(result, Err(Error::InvalidMemberList));
+    assert!(open(&[planted, f.signed_list()]).is_err());
+    let twice = open(&[f.signed_list(), f.signed_list()]);
+    assert_eq!(twice, Err(Error::DivergedMemberLists));
+
+    // An older one after valid new ones, on a device that knows the vault.
+    let first = f.first();
+    let second = f.next_list(f.list.members.clone());
+    let third = MemberList {
+        number: 3,
+        previous: Some(second.hash()),
+        ..second.clone()
+    };
+    let fork = Manifest {
+        items_root: [1; 32],
+        ..first.clone()
+    };
+    let lists = [
+        sign_list(&second, OWNER),
+        sign_list(&third, OWNER),
+        sign_list(&forge(2, Some(f.list.hash())), WRITER),
+    ];
+    let result = f
+        .open(&first)
+        .accept(&sign(&fork, WRITER), &[], &lists, None);
+    assert_eq!(result, Err(Error::DivergedMemberLists));
+}
+
+#[test]
+fn stored_member_lists_are_verified_again() {
+    let f = Fixture::new();
+    let second = f.next_list(f.list.members.clone());
+    let reload = |lists: &[Signed], newest: &MemberList| {
+        let head = Manifest {
+            list_number: newest.number,
+            list_hash: newest.hash(),
+            ..f.first()
+        };
+        let (hash, headers) = (head.hash(), [head.encode()]);
+        Vault::reload(f.genesis.clone(), lists, hash, &headers).map(drop)
+    };
+    let lists = [f.signed_list(), sign_list(&second, OWNER)];
+    assert_eq!(reload(&lists, &second), Ok(()));
+    let newest = reload(&lists, &f.list);
+    assert_eq!(newest, Err(Error::DivergedMemberLists));
+    assert!(reload(&lists[1..], &second).is_err());
+    let forged = [f.signed_list(), sign_list(&second, WRITER)];
+    assert_eq!(reload(&forged, &second), Err(Error::NotPermitted));
+}
+
 // Case 5
 
 #[test]

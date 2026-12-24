@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+mod hostile_server;
 mod identity_provider;
 mod push_service;
 
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use hostile_server::HostileServer;
 use identity_provider::IdentityProvider;
 use push_service::PushService;
 use tempfile::TempDir;
@@ -19,7 +21,11 @@ use vault_client::{
     Invitation, Kit, ManagedSetup, NewLogin, OrgRole, OrgSso, OrganizationInfo, PasswordKind,
     RegistrationMode, Role, SecretKey, Transport,
 };
+use vault_crypto::{Identity, KeyBundle, Share, VaultKey};
+use vault_model::ItemList;
+use vault_protocol as api;
 use vault_server::{App, Config, Database, backup};
+use vault_state::{Kind, Manifest, Member, MemberList, Signed};
 
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "seven purple lamps in winter";
@@ -2250,4 +2256,177 @@ fn identity_providers_can_end_access() {
     assert_eq!(owner.set_provisioning(&id, false).unwrap(), None);
     assert_eq!(scim("GET", "Users", "").0, 401);
     assert!(organization(&owner).expected.is_empty());
+}
+
+// Servers that attack their clients
+
+/// A history of a vault that the server has made up. It names a key of the
+/// server as the owner and is newer than the real one.
+fn forged_vault(
+    vault: &Hash,
+    victim: &Member,
+    bundle: &KeyBundle,
+) -> (api::Bytes, api::VaultState) {
+    let (server, key) = (Identity::generate().unwrap(), VaultKey::generate().unwrap());
+    let mut members = vec![
+        Member {
+            user_id: [9; 16],
+            fingerprint: server.fingerprint(),
+            role: Role::Owner,
+        },
+        Member {
+            role: Role::Write,
+            ..victim.clone()
+        },
+    ];
+    members.sort_by_key(|m| m.user_id);
+    let list = MemberList {
+        vault_id: *vault,
+        number: 0,
+        previous: None,
+        members,
+        organization: None,
+    };
+    let (item_list, items_root) = ItemList::default().seal(&key, vault, 1).unwrap();
+    let manifest = Manifest {
+        vault_id: *vault,
+        seq: 1,
+        key_epoch: 2,
+        parents: Vec::new(),
+        items_root,
+        list_number: 0,
+        list_hash: list.hash(),
+    };
+    let share = Share::create(&server, bundle, vault, 2, Role::Write, &key).unwrap();
+    let state = api::VaultState {
+        genesis: api::Bytes::default(),
+        lists: Vec::new(),
+        manifest: server
+            .sign(Kind::Manifest, manifest.encode())
+            .encode()
+            .into(),
+        headers: Vec::new(),
+        item_list: item_list.into(),
+        grants: vec![api::Grant {
+            user_id: victim.user_id.into(),
+            key_epoch: 2,
+            kind: api::GrantKind::Share,
+            data: share.encode().into(),
+        }],
+    };
+    let list = server.sign(Kind::MemberList, list.encode());
+    (list.encode().into(), state)
+}
+
+#[test]
+fn servers_cannot_plant_a_member_list() {
+    let server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    let (mut a, kit) = register(&server, "ada@example.org");
+    let home = a.home().unwrap();
+    add_login(&mut a, &home, "Mail", "secret");
+    sync(&mut a);
+
+    let victim = a.vaults()[0].members.members[0].clone();
+    let found = Arc::new(std::sync::Mutex::new(None));
+    let shared = found.clone();
+    hostile.change_answers(move |name, answer| {
+        if name == "account/get" {
+            let account: api::Account = serde_json::from_value(answer.clone()).unwrap();
+            let bundle = Signed::decode(&account.credentials.key_bundle.0).unwrap();
+            let (user_id, signer) = (victim.user_id, victim.fingerprint);
+            let bundle = KeyBundle::verify(&bundle, &user_id, &signer, 1).unwrap();
+            *shared.lock().unwrap() = Some(forged_vault(&home, &victim, &bundle));
+        }
+        if name == "vault/pull" {
+            let forged = shared.lock().unwrap();
+            let list = serde_json::to_value(&forged.as_ref().unwrap().0).unwrap();
+            answer["lists"].as_array_mut().unwrap().push(list);
+        }
+    });
+    let directory = TempDir::new().unwrap();
+    let email = "ada@example.org";
+    let client = Client::sign_in(
+        directory.path(),
+        &hostile.url,
+        email,
+        PASSWORD,
+        &kit.secret_key,
+    );
+    assert!(client.unwrap().vaults().is_empty());
+
+    // After a restart, the server shows the history that goes with the list.
+    let pushed = Arc::new(AtomicBool::new(false));
+    let was_pushed = pushed.clone();
+    let (_, forged) = found.lock().unwrap().take().unwrap();
+    hostile.handle(move |name, request, forward| {
+        if name == "vault/push" {
+            was_pushed.store(true, Ordering::SeqCst);
+        }
+        let mut answer = forward(request);
+        if name == "vault/pull" {
+            let genesis = answer["genesis"].take();
+            answer = serde_json::to_value(&forged).unwrap();
+            answer["genesis"] = genesis;
+        }
+        answer
+    });
+    let mut client = Client::unlock(directory.path(), PASSWORD).unwrap();
+    assert!(!client.sync().unwrap().problems.is_empty());
+    assert!(!pushed.load(Ordering::SeqCst));
+
+    // Nothing is left of it with an honest server.
+    hostile.behave();
+    sync(&mut client);
+    assert_eq!(titles(&client, &home), ["Mail"]);
+}
+
+#[test]
+fn servers_cannot_bring_back_old_states_of_an_organization() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let [mut owner, mut second, _member] = team(&server);
+    let id = organization(&owner).id;
+    let lost = own_id(&second);
+    owner
+        .set_organization_role(&id, &lost, OrgRole::Owner)
+        .unwrap();
+    sync(&mut second);
+    let states = Arc::new(std::sync::Mutex::new(serde_json::Value::Null));
+    let known = states.clone();
+    hostile.handle(move |name, request, forward| {
+        if name == "organization/get" {
+            request["known"] = 0.into();
+            let answer = forward(request);
+            *known.lock().unwrap() = answer["states"].clone();
+            return answer;
+        }
+        forward(request)
+    });
+    second.rename_organization(&id, "Known to both").unwrap();
+    sync(&mut owner);
+    let old = states.lock().unwrap().as_array().unwrap().last().cloned();
+    hostile.behave();
+
+    owner.remove_organization_member(&id, &lost).unwrap();
+    owner.rename_organization(&id, "Newest").unwrap();
+    let newest = organization(&owner);
+    assert!(newest.members.iter().all(|m| m.user_id != lost));
+    let old = serde_json::Value::from(vec![old.unwrap()]);
+    hostile.change_answers(move |name, answer| {
+        if name == "organization/get" {
+            answer["states"] = old.clone();
+        }
+    });
+    owner.sync().unwrap();
+    let Device { directory, client } = owner;
+    drop(client);
+    let mut owner = Client::unlock(directory.path(), PASSWORD).unwrap();
+    assert_eq!(organization(&owner).name, "Newest");
+    assert_eq!(organization(&owner).members, newest.members);
+
+    hostile.behave();
+    sync(&mut owner);
+    owner.rename_organization(&id, "Even newer").unwrap();
 }

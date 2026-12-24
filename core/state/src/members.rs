@@ -194,6 +194,9 @@ impl MemberList {
             organization,
         };
 
+        if list.number == 0 {
+            return Err(Error::InvalidMemberList);
+        }
         let sorted = list.members.is_sorted_by(|a, b| a.user_id < b.user_id);
         let fingerprints: BTreeSet<_> = list.members.iter().map(|m| m.fingerprint).collect();
         let count = |role| list.members.iter().filter(|m| m.role == role).count();
@@ -327,9 +330,11 @@ impl MemberList {
         Ok(next)
     }
 
-    /// Verifies `lists`, in ascending order, and returns the newest one. Lists
-    /// that are older than `known` are skipped. `organization` is only used for
-    /// vaults that belong to one.
+    /// Verifies `lists` and returns the newest one. They have to be in strictly
+    /// ascending order, so the last one is always the result if it is newer
+    /// than `known`. Lists that are older than `known` are skipped. Without
+    /// `known`, the lists have to be the complete chain. `organization` is only
+    /// used for vaults that belong to one.
     pub(crate) fn advance(
         genesis: &Genesis,
         known: Option<&MemberList>,
@@ -344,10 +349,12 @@ impl MemberList {
         };
         let mut current = known.cloned();
         let mut newest_signer = None;
+        let mut last = 0;
         for signed in lists {
             let Some(list) = &current else {
                 let first = MemberList::verify_first(signed, genesis)?;
                 check(&first)?;
+                last = first.number;
                 current = Some(first);
                 newest_signer = Some(genesis.owner);
                 continue;
@@ -357,9 +364,11 @@ impl MemberList {
             if next.vault_id != list.vault_id {
                 return Err(Error::WrongSubject);
             }
-            if next.number == list.number && next != *list {
+            let is_other = next.number == list.number && next != *list;
+            if next.number <= last || is_other {
                 return Err(Error::DivergedMemberLists);
             }
+            last = next.number;
             if next.number > list.number {
                 let next = list.verify_successor(next, &signer, organization)?;
                 check(&next)?;
@@ -375,5 +384,29 @@ impl MemberList {
             }
         }
         current.ok_or(Error::MissingMemberList)
+    }
+
+    /// Verifies the complete chain of a vault from storage. In vaults of an
+    /// organization, only the order and the first signer are checked again: the
+    /// organization may be gone, and later signers may have left it.
+    pub(crate) fn reload(genesis: &Genesis, lists: &[Signed]) -> Result<MemberList, Error> {
+        if genesis.organization.is_none() {
+            return MemberList::advance(genesis, None, lists, None);
+        }
+        let (first, rest) = lists.split_first().ok_or(Error::MissingMemberList)?;
+        let mut current = MemberList::verify_first(first, genesis)?;
+        for signed in rest {
+            let next = MemberList::decode(signed.verify(Kind::MemberList)?.0)?;
+            if next.vault_id != current.vault_id {
+                return Err(Error::WrongSubject);
+            }
+            if Some(next.number) != current.number.checked_add(1)
+                || next.previous != Some(current.hash())
+            {
+                return Err(Error::DivergedMemberLists);
+            }
+            current = next;
+        }
+        Ok(current)
     }
 }

@@ -434,8 +434,15 @@ impl Organization {
     }
 
     /// Rebuilds an organization from storage. All states must have been
-    /// verified before they were stored.
+    /// verified before they were stored. Only their order is checked again.
     pub fn from_trusted(genesis: OrgGenesis, mut states: Vec<OrgState>) -> Result<Self, Error> {
+        let mut previous = None;
+        for (number, state) in (1..).zip(&states) {
+            if state.number != number || state.previous != previous {
+                return Err(Error::DivergedOrganization);
+            }
+            previous = Some(state.hash());
+        }
         let current = states.pop().ok_or(Error::MissingOrganizationState)?;
         Ok(Organization {
             genesis,
@@ -471,8 +478,8 @@ impl Organization {
         self.states().find(|s| s.number == number)
     }
 
-    /// Adopts all of `states`, in ascending order, or none of them. States that
-    /// are already known have to be the same.
+    /// Adopts all of `states`, in strictly ascending order, or none of them.
+    /// States that are already known have to be the same.
     pub fn advance(
         &mut self,
         states: &[Signed],
@@ -502,10 +509,15 @@ impl Organization {
         };
 
         let mut result = self.clone();
+        let mut last = 0;
         for (next, signer) in states {
             if next.org_id != result.current.org_id {
                 return Err(Error::WrongSubject);
             }
+            if next.number <= last {
+                return Err(Error::DivergedOrganization);
+            }
+            last = next.number;
             if next.number <= result.current.number {
                 if result.state(next.number) != Some(&next) {
                     return Err(Error::DivergedOrganization);

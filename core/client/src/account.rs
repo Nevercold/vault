@@ -702,10 +702,9 @@ impl Client {
         if self.server_is_behind(&account)? {
             return self.repair_account(&account);
         }
+        // Only the new ones. Nobody checks the signatures of the others again.
         let new = account.states.get(self.state.account.states.len()..);
-        self.chain
-            .advance(&decode_states(new.unwrap_or_default())?)?;
-        self.state.account.states = account.states;
+        self.adopt_states(new.unwrap_or_default())?;
         self.check_own_device()
     }
 
@@ -901,7 +900,7 @@ impl Client {
             let prepared = vault.prepare(&self.store, &self.identity, change, now())?;
             let mut grants = vault.shares(&self.identity, &prepared, &self.member_keys(id)?)?;
             grants.push(vault.own_grant(&prepared, &keys)?);
-            let mut push = vault.push(&prepared, grants);
+            let mut push = vault.push(&prepared, grants)?;
             self.upload_missing(id, &mut push)?;
             pushes.push(api::PushVault {
                 vault_id: (*id).into(),

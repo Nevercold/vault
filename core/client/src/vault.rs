@@ -383,10 +383,9 @@ impl LocalVault {
     pub fn load(store: &Store, vault_id: &Hash, data: &VaultData) -> Result<LocalVault, Error> {
         let genesis = Genesis::verify(&Signed::decode(&data.genesis.0)?, vault_id)?;
         let lists = decode_all(&data.lists)?;
-        let list = decode_list(lists.last().ok_or(Error::DamagedStorage)?)?;
         let manifest = Signed::decode(&data.manifest.0)?;
         let head = hash(Kind::Manifest, manifest.verify(Kind::Manifest)?.0);
-        let state = Vault::from_trusted(genesis, list, head, &payloads(&data.headers))?;
+        let state = Vault::reload(genesis, &lists, head, &payloads(&data.headers))?;
         let manifest = state.manifest().ok_or(Error::DamagedStorage)?;
         let keys: BTreeMap<u64, VaultKey> = data
             .keys
@@ -810,9 +809,12 @@ impl LocalVault {
         })
     }
 
-    /// The request for a prepared change on top of the last known state.
-    pub fn push(&self, prepared: &Prepared, grants: Vec<api::Grant>) -> api::Push {
-        api::Push {
+    /// The request for a prepared change on top of the last known state. Fails
+    /// if other devices would not accept the change, so that nothing leaves
+    /// this device then.
+    pub fn push(&self, prepared: &Prepared, grants: Vec<api::Grant>) -> Result<api::Push, Error> {
+        self.accept_prepared(&mut self.state.clone(), prepared)?;
+        Ok(api::Push {
             manifest: prepared.signed.encode().into(),
             headers: Vec::new(),
             lists: prepared.lists.iter().map(|l| l.encode().into()).collect(),
@@ -821,6 +823,20 @@ impl LocalVault {
             released: prepared.released.clone(),
             grants,
             recovery: prepared.recovery.clone(),
+        })
+    }
+
+    fn accept_prepared(&self, state: &mut Vault, prepared: &Prepared) -> Result<(), Error> {
+        let outcome = state.accept(
+            &prepared.signed,
+            &prepared.headers,
+            &prepared.lists,
+            self.organization.as_deref(),
+        )?;
+        if outcome == Outcome::Advanced {
+            Ok(())
+        } else {
+            Err(Error::DamagedStorage)
         }
     }
 
@@ -830,7 +846,7 @@ impl LocalVault {
         prepared: &Prepared,
         grants: Vec<api::Grant>,
     ) -> Result<api::Push, Error> {
-        let mut push = self.push(prepared, grants);
+        let mut push = self.push(prepared, grants)?;
         push.headers = self.header_payloads();
         push.lists = self.lists.clone();
         for list in &prepared.lists {
@@ -874,15 +890,9 @@ impl LocalVault {
 
     /// Makes a change permanent after the server has accepted it.
     pub fn adopt(&mut self, store: &Store, prepared: Prepared) -> Result<(), Error> {
-        let outcome = self.state.accept(
-            &prepared.signed,
-            &prepared.headers,
-            &prepared.lists,
-            self.organization.as_deref(),
-        )?;
-        if outcome != Outcome::Advanced {
-            return Err(Error::DamagedStorage);
-        }
+        let mut state = self.state.clone();
+        self.accept_prepared(&mut state, &prepared)?;
+        self.state = state;
         self.add_lists(&prepared.lists)?;
         self.manifest = prepared.signed.encode().into();
         self.item_list = prepared.sealed_list.into();

@@ -66,8 +66,26 @@ impl Vault {
         })
     }
 
-    /// Rebuilds a vault from storage. Everything passed here must have been
-    /// verified before it was stored. `headers` has to include the head.
+    /// Rebuilds a vault from storage and verifies the complete chain of member
+    /// lists again. The headers must have been verified before they were stored,
+    /// and have to include the head.
+    pub fn reload(
+        genesis: Genesis,
+        lists: &[Signed],
+        head: Hash,
+        headers: &[Vec<u8>],
+    ) -> Result<Vault, Error> {
+        let list = MemberList::reload(&genesis, lists)?;
+        let vault = Vault::from_trusted(genesis, list, head, headers)?;
+        let manifest = vault.manifest().ok_or(Error::MissingHeader)?;
+        if manifest.list_number != vault.list.number || manifest.list_hash != vault.list.hash() {
+            return Err(Error::DivergedMemberLists);
+        }
+        Ok(vault)
+    }
+
+    /// Rebuilds a vault from the newest list. Everything passed here must have
+    /// been verified before it was stored. `headers` has to include the head.
     pub fn from_trusted(
         genesis: Genesis,
         list: MemberList,

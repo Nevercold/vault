@@ -85,7 +85,7 @@ Rules for private vaults:
 4. There is always exactly one owner. Clients reject any change to the owner's entry. An owner with a new identity key moves to a new vault, see section 9.
 5. Fingerprints are unique within a list.
 
-The server keeps all lists, because a new device verifies the chain from list 1. Vaults of an [organization](organizations.md) have another field and other rules.
+The server keeps all lists, because a new device verifies the chain from list 1. A client MUST reject an answer whose lists are not in strictly ascending order, and MUST NOT store a list it has not verified. When it loads a vault from its own storage, it verifies the chain again. Vaults of an [organization](organizations.md) have another field and other rules.
 
 ## 5. Manifest (`manifest`)
 
@@ -151,13 +151,15 @@ Example: the server is at 40, A at 48 and B at 50, all on one line. A brings the
 
 ### Fork
 
-The client shows the fork to the user. If it may write, and the signers of both heads may write according to the newest member list, it merges:
+If the client may write, and the signers of both heads may write according to the newest member list, it merges without asking:
 
 1. Find the last common ancestor and merge the items per field.
 2. Sign a manifest with both heads as `parents`. M2 to M4 apply.
 3. If the `key_epoch`s differ, the higher one is used. Items from the other side are re-encrypted with its `vault_key`.
 
-If the signer of one head may no longer write, that side is not merged. The user is shown the difference instead.
+Otherwise nothing is merged, and the client reports the fork to the user.
+
+Before a client sends a manifest of its own, it applies the rules of section 6 to it. Encrypted keys must not leave the device with a change that others would reject.
 
 Diverged member lists are never merged automatically. The owner signs a new list, and new shares pause until then (O3).
 
@@ -237,6 +239,7 @@ The cases are implemented in `core/state/tests/state_model.rs`. Encoded objects 
 8. A manifest with a wrong `vault_id`, a wrong `seq`, a decreasing `key_epoch` or a decreasing list number.
 9. Non-canonical CBOR: duplicate keys, trailing bytes, unknown keys.
 10. An account state with a returning `device_id` or a lower OPAQUE level.
+11. Member lists out of order, with the number 0 or sent twice, from the server and from storage.
 
 ## 12. Open questions
 

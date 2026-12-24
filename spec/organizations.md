@@ -65,7 +65,7 @@ Rules:
 6. There is always at least one owner. Fingerprints are unique, and none of them is the root key.
 7. Field 5 changes only as described in section 4.
 
-Clients and the server keep all states. A client never replaces a state it knows by another one with the same number. If it is shown one, the server or an owner is misbehaving, and the client stops all changes in the organization.
+Clients and the server keep all states. A client MUST reject an answer whose states are not in strictly ascending order, and only stores those it has verified. A client never replaces a state it knows by another one with the same number. If it is shown one, the server or an owner is misbehaving, and the client stops all changes in the organization.
 
 A chain has two advantages over certificates: a removal is a state like any other and needs no revocation list that a server could withhold, and vaults can refer to a certain state.
 
@@ -220,3 +220,4 @@ The cases for sections 2 to 5 are in `core/state/tests/organizations.rs`.
 8. A vault of one organization presented with the state of another one.
 9. An owners vault with an admin in it.
 10. A confirmation service that adds an admin, changes or removes a member, or is in a member list of a vault.
+11. States out of order, from the server and from storage.

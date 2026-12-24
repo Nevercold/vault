@@ -252,6 +252,38 @@ fn different_states_with_the_same_number_are_detected() {
 }
 
 #[test]
+fn states_have_to_be_in_order() {
+    let f = Fixture::new(7);
+    let second = remove(&f.first, MEMBER);
+    let (first, signed) = (sign_state(&f.first, ROOT), sign_state(&second, ADMIN));
+    for states in [
+        vec![signed.clone(), first.clone()],
+        vec![first.clone(), first],
+        vec![signed.clone(), signed],
+    ] {
+        let result = f.open().advance(&states, &[], None);
+        assert_eq!(result, Err(Error::DivergedOrganization));
+    }
+
+    // Also when they come from storage.
+    let load = |states: &[&OrgState]| {
+        let states = states.iter().map(|s| (*s).clone()).collect();
+        let organization = Organization::from_trusted(f.genesis.clone(), states);
+        organization.map(|o| o.current().number)
+    };
+    assert_eq!(load(&[&f.first, &second]), Ok(2));
+    let other = next(&remove(&f.first, OTHER), |s| s.number = 2);
+    for states in [
+        &[&f.first, &second, &f.first][..],
+        &[&second],
+        &[&f.first, &f.first],
+        &[&f.first, &other],
+    ] {
+        assert_eq!(load(states), Err(Error::DivergedOrganization));
+    }
+}
+
+#[test]
 fn a_failed_change_adopts_nothing() {
     let f = Fixture::new(7);
     let mut organization = f.open();

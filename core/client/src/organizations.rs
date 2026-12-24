@@ -471,26 +471,29 @@ impl Client {
         })?;
         let states = decode_all(&remote.states)?;
         let approvals = decode_all(&remote.approvals)?;
-        let (organization, mut all) = match known {
+        let (organization, genesis, mut all) = match known {
             Some(known) => {
                 let mut organization = (*known.state).clone();
                 organization.advance(&states, &approvals, Some(confirmed))?;
-                (organization, known.data.states.clone())
+                let data = &known.data;
+                (organization, data.genesis.clone(), data.states.clone())
             }
             None => {
                 let genesis = Signed::decode(&remote.genesis.0)?;
                 let organization =
                     Organization::open(id, &genesis, &states, &approvals, Some(confirmed))?;
-                (organization, Vec::new())
+                (organization, remote.genesis, Vec::new())
             }
         };
-        all.extend(remote.states);
+        // The answer may start with states that are already known.
+        let first_new = states.len() + all.len() - organization.states().count();
+        all.extend(remote.states.into_iter().skip(first_new));
         let sso = organization.current().sso.as_ref();
         let logins = self.verify_logins(id, sso, &remote.invitations);
         let org = Org {
             state: Arc::new(organization),
             data: OrgData {
-                genesis: remote.genesis,
+                genesis,
                 states: all,
                 approvals: remote.approvals,
                 users: remote.users,
@@ -788,7 +791,7 @@ impl Client {
             let prepared = vault.prepare(&self.store, &self.identity, change, now())?;
             let mut grants = vault.shares(&self.identity, &prepared, &keys)?;
             grants.push(vault.own_grant(&prepared, &self.keys())?);
-            let mut push = vault.push(&prepared, grants);
+            let mut push = vault.push(&prepared, grants)?;
             self.upload_missing(&vault_id, &mut push)?;
             pushes.push(api::PushVault {
                 vault_id: vault_id.into(),

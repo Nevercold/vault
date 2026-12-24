@@ -368,7 +368,7 @@ impl Client {
         prepared: Prepared,
         grants: Vec<api::Grant>,
     ) -> Result<(), Error> {
-        let mut push = self.vault(id)?.push(&prepared, grants);
+        let mut push = self.vault(id)?.push(&prepared, grants)?;
         self.upload_missing(id, &mut push)?;
         self.send(id, push)?;
         if let Some(vault) = self.vaults.get_mut(id) {
