@@ -307,7 +307,7 @@ fn sign_in(
         &account.server,
         &account.email,
         Credential::Password(input),
-        |_, _| Ok(()),
+        |_| Ok(()),
     )?;
     client.sync()?;
     client.state.account_password = Some(login.password.clone());

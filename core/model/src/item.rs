@@ -9,6 +9,31 @@ use crate::{Clock, ClockSource, Error};
 /// Number of older writes kept per field.
 pub const HISTORY: usize = 20;
 
+fn is_written_once(name: &str) -> bool {
+    name.starts_with("passkey.")
+}
+
+/// Drops the writes that do not count. The result only depends on the set of
+/// writes, not on their order of arrival.
+fn limit(name: &str, writes: &mut BTreeMap<Clock, Value>) {
+    if is_written_once(name) {
+        let first = |removed: bool| {
+            let mut writes = writes.iter();
+            writes
+                .find(|(_, value)| (**value == Value::Null) == removed)
+                .map(|(clock, _)| *clock)
+        };
+        let (written, removed) = (first(false), first(true));
+        writes.retain(|clock, _| {
+            Some(*clock) == removed
+                || Some(*clock) == written && removed.is_none_or(|removed| *clock < removed)
+        });
+    }
+    while writes.len() > HISTORY + 1 {
+        writes.pop_first();
+    }
+}
+
 /// An item as a set of writes per field. Merging is a set union, so all
 /// devices converge.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,7 +77,7 @@ impl Item {
     /// Writes a field. `clock` has to come from a source that observed this
     /// item.
     pub fn set(&mut self, name: &str, value: Value, clock: Clock) -> Result<(), Error> {
-        if name.starts_with("passkey.") && value != Value::Null && self.fields.contains_key(name) {
+        if is_written_once(name) && value != Value::Null && self.fields.contains_key(name) {
             return Err(Error::PasskeyExists);
         }
         let latest = self.fields.get(name).and_then(|w| w.keys().next_back());
@@ -94,6 +119,7 @@ impl Item {
         Ok(())
     }
 
+    /// Also applies the rules for the writes of each field, whoever made them.
     pub fn merge(&mut self, other: &Item) {
         for (name, writes) in &other.fields {
             for (clock, value) in writes {
@@ -110,9 +136,7 @@ impl Item {
                 writes.insert(clock, value);
             }
         }
-        while writes.len() > HISTORY + 1 {
-            writes.pop_first();
-        }
+        limit(name, writes);
     }
 
     pub fn observe(&self, source: &mut ClockSource, now_millis: u64) {
@@ -169,6 +193,7 @@ impl Item {
             if !sorted || writes.is_empty() || writes.len() > HISTORY + 1 {
                 return Err(Error::InvalidItem);
             }
+            limit(&name, &mut writes);
             fields.insert(name, writes);
         }
         Ok(Item { fields })

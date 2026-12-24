@@ -33,7 +33,7 @@ write = { 1: u, 2: u, 3: id, 4: value }              ; millis, counter, device_i
 
 ### Merge
 
-The merge of two versions is the union of their writes, cut to the 21 newest per field. If two writes have the same clock and different values, the one with the larger encoding in byte order is kept. The merge is commutative, associative and idempotent, so all devices reach the same result in any order.
+The merge of two versions is the union of their writes, cut to the 21 newest per field. For [passkeys](#passkeys), other writes are kept. If two writes have the same clock and different values, the one with the larger encoding in byte order is kept. The merge is commutative, associative and idempotent, so all devices reach the same result in any order.
 
 ### Field names
 
@@ -65,7 +65,9 @@ passkey = {
 }
 ```
 
-A `passkey` field is written once and can then only be removed. New credential ids are 32 random bytes. The key is ECDSA with P-256 and SHA-256 (ES256). Clients refuse to create a passkey if the website does not accept that.
+A `passkey` field is written once and can then only be removed. If there are more writes, only the first value and the first `null` count, and the value only if it is older than the `null`. Clients drop all others when they read or merge an item. Someone who may write to the vault can still remove a passkey or the whole item.
+
+If several vaults have a passkey with the same credential id and RP ID, a client uses the one in the home vault, then one in a vault without other members. New credential ids are 32 random bytes. The key is ECDSA with P-256 and SHA-256 (ES256). Clients refuse to create a passkey if the website does not accept that.
 
 - The signature counter is always 0, because several devices use the same passkey.
 - The flags are user present, user verified, backup eligible and backed up. Clients unlock the account for every request, so the user is verified.

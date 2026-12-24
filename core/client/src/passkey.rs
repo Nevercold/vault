@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 use crate::client::{Client, ItemWriter, now};
-use crate::vault::ABOUT;
+use crate::vault::{ABOUT, LocalVault};
 
 /// The vault for something new, and the item if it belongs to an existing one.
 /// Without a target it is a new item in the home vault.
@@ -185,15 +185,18 @@ impl Pending {
     }
 }
 
+fn passkeys(vault: &LocalVault) -> impl Iterator<Item = Passkey> {
+    vault
+        .items()
+        .filter(|(_, _, deleted_at)| deleted_at.is_none())
+        .flat_map(|(_, item, _)| item.fields())
+        .filter_map(|(name, value)| Passkey::from_field(name, value))
+}
+
 impl Client {
     /// Passkeys of all items that are not deleted.
     pub fn passkeys(&self) -> impl Iterator<Item = Passkey> {
-        self.vaults
-            .values()
-            .flat_map(|vault| vault.items())
-            .filter(|(_, _, deleted_at)| deleted_at.is_none())
-            .flat_map(|(_, item, _)| item.fields())
-            .filter_map(|(name, value)| Passkey::from_field(name, value))
+        self.vaults.values().flat_map(passkeys)
     }
 
     /// Saves a new passkey. Also works for a client that can only read.
@@ -244,8 +247,20 @@ impl Client {
         }
     }
 
-    pub fn passkey(&self, credential_id: &[u8]) -> Option<Passkey> {
-        self.passkeys().find(|p| p.credential_id == credential_id)
+    /// The passkey for a request of a website. Members of a shared vault could
+    /// add another one with the same id, so vaults that only the user has
+    /// access to come first, starting with the home vault.
+    pub fn passkey(&self, credential_id: &[u8], rp_id: &str) -> Option<Passkey> {
+        let home = self.home();
+        let mut vaults: Vec<_> = self.vaults.values().collect();
+        vaults.sort_by_key(|vault| {
+            let is_shared = vault.state.members().members.len() > 1;
+            (Some(*vault.id()) != home, is_shared)
+        });
+        vaults
+            .into_iter()
+            .flat_map(passkeys)
+            .find(|p| p.credential_id == credential_id && p.rp_id == rp_id)
     }
 
     /// Takes over new passkeys and logins from other processes.

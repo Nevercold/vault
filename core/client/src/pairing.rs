@@ -17,6 +17,7 @@ use vault_state::{AccountState, Hash, Id, Kind, Signed};
 use zeroize::Zeroizing;
 
 use crate::transport::{Http, Transport, call};
+use crate::vault::descends_from;
 use crate::{Client, Error, PasswordKind, check_password};
 
 struct Package {
@@ -81,6 +82,34 @@ impl Package {
                 _ => return Err(Error::Response),
             },
         })
+    }
+
+    /// Whether the server shows the account and the vaults as the other device
+    /// knows them, or newer ones.
+    fn check(&self, client: &Client) -> Result<(), Error> {
+        if client.fingerprint() != self.fingerprint {
+            return Err(Error::ChangedIdentity);
+        }
+        let is_known = client.state.account.states.iter().any(|state| {
+            Signed::decode(&state.0)
+                .and_then(|s| AccountState::decode(s.verify(Kind::AccountState)?.0))
+                .is_ok_and(|state| state.hash() == self.state)
+        });
+        if !is_known {
+            return Err(Error::AccountFork);
+        }
+        for (id, head) in &self.vaults {
+            let remote = client.pull(id, None).map_err(|error| match error {
+                Error::Refused(ErrorCode::NotFound | ErrorCode::LoginRequired) => {
+                    Error::VaultFork(*id)
+                }
+                other => other,
+            })?;
+            if !descends_from(&remote, head)? {
+                return Err(Error::VaultFork(*id));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -228,29 +257,15 @@ impl DeviceRequest {
         }
         let login = package.password.as_deref().map_or(password, String::as_str);
         let credential = Credential::Password(PasswordInput::new(&package.secret_key, login)?);
-        let expected = |fingerprint: &Hash, account: &api::Account| {
-            if *fingerprint != package.fingerprint {
-                return Err(Error::ChangedIdentity);
-            }
-            let is_known = account.states.iter().any(|state| {
-                Signed::decode(&state.0)
-                    .and_then(|s| AccountState::decode(s.verify(Kind::AccountState)?.0))
-                    .is_ok_and(|state| state.hash() == package.state)
-            });
-            if is_known {
-                Ok(())
-            } else {
-                Err(Error::AccountFork)
-            }
-        };
         let mut client = Client::add_device(
             directory,
             &self.server,
             &package.email,
             credential,
-            expected,
+            |client| package.check(client),
         )?;
         client.sync()?;
+        // The server could have answered differently before.
         for (id, head) in &package.vaults {
             let is_known = client
                 .vaults

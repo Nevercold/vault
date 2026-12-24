@@ -11,7 +11,7 @@ use vault_model::ClockSource;
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::{Value, record};
-use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Role, Signed};
+use vault_state::{AccountChain, AccountState, Device, Id, Kind, Role, Signed};
 use zeroize::Zeroizing;
 
 use crate::client::now;
@@ -363,7 +363,7 @@ impl Client {
         secret_key: &SecretKey,
     ) -> Result<Client, Error> {
         let credential = Credential::Password(PasswordInput::new(secret_key, password)?);
-        let mut client = Self::add_device(directory, server, email, credential, |_, _| Ok(()))?;
+        let mut client = Self::add_device(directory, server, email, credential, |_| Ok(()))?;
         client.sync()?;
         client.protect(password, secret_key)?;
         Ok(client)
@@ -411,20 +411,20 @@ impl Client {
     ) -> Result<Client, Error> {
         let passwords = Passwords::new(kind, new_password, email)?;
         let credential = Credential::Recovery(recovery_key.clone());
-        let mut client = Self::add_device(directory, server, email, credential, |_, _| Ok(()))?;
+        let mut client = Self::add_device(directory, server, email, credential, |_| Ok(()))?;
         client.sync_all()?;
         client.replace_keys(&passwords, kit, &[])?;
         Ok(client)
     }
 
     /// Logs in and adds this device to the account. Nothing is stored yet.
-    /// `check` gets the fingerprint and the account before anything changes.
+    /// `check` runs before the account changes.
     pub(crate) fn add_device(
         directory: &Path,
         server: &str,
         email: &str,
         credential: Credential,
-        check: impl FnOnce(&Hash, &api::Account) -> Result<(), Error>,
+        check: impl FnOnce(&Client) -> Result<(), Error>,
     ) -> Result<Client, Error> {
         let transport: Arc<dyn Transport> = Arc::new(Http::new(server)?);
         let store = empty_store(directory)?;
@@ -441,7 +441,6 @@ impl Client {
         };
         let account_key = AccountKey::unwrap(&wrap.0, &login.kek, &login.user_id, kind)?;
         let (identity, chain) = open(&account, &account_key)?;
-        check(&identity.fingerprint(), &account)?;
         let device_key = DeviceKey::generate()?;
         let mut client = Client {
             store,
@@ -473,6 +472,7 @@ impl Client {
             key_ticket: None,
             clock: ClockSource::new(device_id),
         };
+        check(&client)?;
         let mut next = client.next_state();
         next.devices.push(Device {
             id: device_id,

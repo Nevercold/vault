@@ -414,8 +414,7 @@ impl Reader {
     ) -> Result<PasskeyAssertion> {
         let passkey = self
             .client()
-            .passkey(&credential_id)
-            .filter(|passkey| passkey.rp_id == rp_id)
+            .passkey(&credential_id, rp_id)
             .ok_or(VaultError::NotFound)?;
         let assertion = passkey
             .sign(&client_data_hash)

@@ -87,7 +87,7 @@ key_bundle = {                        ; signed, type "key-bundle"
 The fingerprint users compare covers only the Ed25519 key. The key bundle ties the encryption keys to it.
 
 - The signer MUST have the fingerprint the client has pinned or verified for this user.
-- `number` MUST NOT be lower than the highest one seen for this fingerprint. Otherwise the server could bring back a replaced key.
+- `number` MUST NOT be lower than the highest one seen for this fingerprint. Otherwise the server could bring back a replaced key. So far clients only create bundles with number 1, and new encryption keys always come with a new identity. A client that creates higher numbers has to store the highest one with the contact.
 - Unknown suites are ignored. At least one known suite MUST be present.
 - A client computes its own public keys from its private keys.
 - A new identity key is not announced with a signature by the old one. Clients notice that the key bundle on the server has another fingerprint than the contact, stop sharing with this contact, and ask the user to compare fingerprints again. See [state model](state-model.md#replacing-the-identity-key).
@@ -174,7 +174,7 @@ The package does not contain the `account_key`. The new device signs in with the
 2. the account states from the server contain the one from the package, and
 3. every vault from the package is there, and its history contains the manifest from the package.
 
-Otherwise it discards everything. The server could otherwise show it an old state.
+Otherwise it discards everything. The server could otherwise show it an old state. The new device checks this before it adds itself to the account, and the vaults again after it has verified them.
 
 Users can have a separate password on each device instead of a master password. The master password in this document is then 32 random bytes as 64 hexadecimal digits. Each device stores it encrypted with the `account_key`, and the package above contains it. The local wrap of a device is made with the password for that device, to which the same rules apply. Nothing else changes, and the server cannot tell the difference. When the credentials are replaced, the devices that are not told the new password have to be set up again. A client MUST store new credentials before it sends them, because the user could not enter them if the answer gets lost.
 

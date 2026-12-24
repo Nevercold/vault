@@ -326,6 +326,8 @@ fn servers_cannot_show_old_states_to_a_new_device() {
         Err(Error::VaultFork(vault)) if vault == home
     ));
     assert!(!Client::exists(directory.path()).unwrap());
+    // The device has not become a part of the account.
+    assert_eq!(server.count("SELECT count(*) FROM account_states"), 1);
 }
 
 #[test]
@@ -960,7 +962,11 @@ fn a_new_identity_replaces_own_vaults() {
             .collect();
         assert_eq!(files.len(), 1);
         assert!(attached(client, &new, &id, &files[0].id).unwrap() == contents);
-        assert!(client.passkey(&passkey.credential_id).is_some());
+        assert!(
+            client
+                .passkey(&passkey.credential_id, &passkey.rp_id)
+                .is_some()
+        );
     };
     check(&a);
 
@@ -1207,7 +1213,11 @@ fn passkeys_get_from_the_extension_into_the_account() {
         let passkey = Client::new_passkey("example.org", "ada", b"1").unwrap();
         let mut reader = Client::read(&directory, PASSWORD).unwrap();
         reader.add_passkey(passkey.clone(), target).unwrap();
-        assert!(reader.passkey(&passkey.credential_id).is_some());
+        assert!(
+            reader
+                .passkey(&passkey.credential_id, "example.org")
+                .is_some()
+        );
         passkey
     };
 
@@ -1239,7 +1249,7 @@ fn passkeys_get_from_the_extension_into_the_account() {
     let third = create(None);
     kit.recovery_key = Kit::generate().unwrap().recovery_key;
     a.change_password(PASSWORD, NEW_PASSWORD, &kit).unwrap();
-    assert!(a.passkey(&third.credential_id).is_some());
+    assert!(a.passkey(&third.credential_id, "example.org").is_some());
 
     // Taken over when the app is unlocked.
     let Device { directory, client } = a;
@@ -1253,7 +1263,53 @@ fn passkeys_get_from_the_extension_into_the_account() {
     let files = std::fs::read_dir(directory.path().join("pending")).unwrap();
     assert_eq!(files.count(), 1);
     let client = Client::unlock(directory.path(), NEW_PASSWORD).unwrap();
-    assert!(client.passkey(&passkey.credential_id).is_some());
+    assert!(
+        client
+            .passkey(&passkey.credential_id, "example.com")
+            .is_some()
+    );
+}
+
+#[test]
+fn own_passkeys_come_before_those_in_shared_vaults() {
+    let server = Server::new(RegistrationMode::Open);
+    let (mut a, _) = register(&server, "ada@example.org");
+    let (mut b, _) = register(&server, "bob@example.org");
+    introduce(&mut a, &mut b);
+    let id = Client::new_passkey("example.org", "ada", b"1")
+        .unwrap()
+        .credential_id;
+    let save = |client: &mut Client, vault: &Hash, rp_id: &str| {
+        let mut passkey = Client::new_passkey(rp_id, "ada", b"1").unwrap();
+        passkey.credential_id = id.clone();
+        client
+            .create_item(vault, |item| {
+                item.set_text("type", "login")?;
+                item.set(&passkey.field_name(), passkey.to_value())
+            })
+            .unwrap();
+        passkey
+    };
+
+    // The ids are random, so some of these vaults come before the others.
+    for name in ["One", "Two", "Three", "Four", "Five"] {
+        let shared = a.create_vault(name).unwrap();
+        a.share_vault(&shared, "bob@example.org", Role::Write)
+            .unwrap();
+        sync(&mut b);
+        save(&mut b, &shared, "example.org");
+        sync(&mut b);
+    }
+    sync(&mut a);
+    assert_eq!(a.passkeys().count(), 5);
+    let home = a.home().unwrap();
+    save(&mut a, &home, "example.net");
+    let work = a.create_vault("Work").unwrap();
+    let own = save(&mut a, &work, "example.org");
+    assert_eq!(a.passkey(&id, "example.org"), Some(own));
+    let own = save(&mut a, &home, "example.org");
+    assert_eq!(a.passkey(&id, "example.org"), Some(own));
+    assert_eq!(a.passkey(&id, "example.com"), None);
 }
 
 #[test]

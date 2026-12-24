@@ -69,6 +69,35 @@ fn passkeys_are_only_created_or_removed() {
 }
 
 #[test]
+fn others_cannot_replace_passkeys_either() {
+    let name = "passkey.0a";
+    let write = |value: Value, millis| {
+        let mut item = Item::new();
+        item.set(name, value, clock(millis, 2)).unwrap();
+        item
+    };
+    let original = write(text("key"), 5);
+    let mut item = original.clone();
+    item.merge(&write(text("other"), 9));
+    assert_eq!(item, original);
+
+    // Someone else may not have applied the rule before they sent the item.
+    let mut raw = Item::new();
+    raw.set("passkez.0a", text("key"), clock(5, 2)).unwrap();
+    raw.set("passkez.0a", text("other"), clock(9, 2)).unwrap();
+    let mut encoded = raw.encode();
+    let position = encoded.windows(7).position(|w| w == b"passkez").unwrap();
+    encoded[position + 6] = b'y';
+    assert_eq!(Item::decode(&encoded), Ok(original));
+
+    item.merge(&write(Value::Null, 7));
+    item.merge(&write(text("other"), 9));
+    assert_eq!(item.get(name), None);
+    let old: Vec<_> = item.history(name).map(|(_, value)| value).collect();
+    assert_eq!(old, [&text("key")]);
+}
+
+#[test]
 fn history_is_limited() {
     let mut item = Item::new();
     for n in 0..50 {
@@ -254,7 +283,8 @@ fn attachment_blocks_are_bound_to_their_position() {
 }
 
 fn items() -> impl Strategy<Value = Item> {
-    let write = (0..3u8, 0..40u64, 0..3u8, 0..4u8);
+    let names = prop::sample::select(vec!["f0", "f1", "passkey.0a"]);
+    let write = (names, 0..40u64, 0..3u8, 0..4u8);
     prop::collection::vec(write, 0..60).prop_map(|writes| {
         let mut item = Item::new();
         for (name, millis, device, value) in writes {
@@ -264,9 +294,7 @@ fn items() -> impl Strategy<Value = Item> {
             } else {
                 text(&value.to_string())
             };
-            single
-                .set(&format!("f{name}"), value, clock(millis, device))
-                .unwrap();
+            single.set(name, value, clock(millis, device)).unwrap();
             item.merge(&single);
         }
         item

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use vault_crypto::{
@@ -993,6 +993,33 @@ pub(crate) fn verify_new(
     Ok(open(Some(
         &earlier.ok_or(vault_state::Error::Unconfirmed)?,
     ))?)
+}
+
+/// Whether a state of a vault descends from an earlier one. Does not check who
+/// signed the states, so the vault still has to be opened.
+pub(crate) fn descends_from(remote: &api::VaultState, earlier: &Hash) -> Result<bool, Error> {
+    let newest = Signed::decode(&remote.manifest.0)?;
+    let (newest, _) = newest.verify(Kind::Manifest)?;
+    let mut headers = HashMap::new();
+    for payload in remote
+        .headers
+        .iter()
+        .map(|h| h.0.as_slice())
+        .chain([newest])
+    {
+        headers.insert(hash(Kind::Manifest, payload), Manifest::decode(payload)?);
+    }
+    let mut pending = vec![hash(Kind::Manifest, newest)];
+    while let Some(current) = pending.pop() {
+        // Each one is only visited once.
+        if let Some(manifest) = headers.remove(&current) {
+            if current == *earlier {
+                return Ok(true);
+            }
+            pending.extend(manifest.parents);
+        }
+    }
+    Ok(false)
 }
 
 fn missing_blobs(store: &Store, list: &ItemList) -> Vec<Hash> {
