@@ -16,6 +16,7 @@ use vault_state::{
 use zeroize::Zeroizing;
 
 use crate::client::now;
+use crate::key_server::{RECORD_TYPE, check_address};
 use crate::sharing::verify_bundle;
 use crate::store::OrgData;
 use crate::sync::{Report, fetch_blobs};
@@ -44,7 +45,7 @@ const MAX_LOGIN_AGE: u64 = 8 * 24 * 60 * 60;
 pub fn is_record(item: &crate::Item) -> bool {
     matches!(
         item.text("type"),
-        Some("vault" | "contact" | KEYS_TYPE | MEMBERSHIP_TYPE | INVITATION_TYPE)
+        Some("vault" | "contact" | KEYS_TYPE | MEMBERSHIP_TYPE | INVITATION_TYPE | RECORD_TYPE)
     )
 }
 
@@ -164,16 +165,17 @@ pub struct OrgVaultInfo {
     pub member: bool,
 }
 
-struct Link {
-    server: String,
-    org_id: Hash,
-    state: Hash,
-    invitation_id: Id,
+pub(crate) struct Link {
+    pub server: String,
+    pub org_id: Hash,
+    /// Hash of a state.
+    pub state: Hash,
+    pub invitation_id: Id,
     secret: Zeroizing<Hash>,
 }
 
 impl Link {
-    fn parse(text: &str) -> Result<Link, Error> {
+    pub fn parse(text: &str) -> Result<Link, Error> {
         let rest = text.trim().strip_prefix(LINK).ok_or(Error::InvalidLink)?;
         let (rest, server) = rest.split_once('@').ok_or(Error::InvalidLink)?;
         let mut parts = rest.split('.');
@@ -251,7 +253,7 @@ impl Client {
             .collect()
     }
 
-    fn records(&self, kind: &'static str) -> impl Iterator<Item = (&Id, &crate::Item)> {
+    pub(crate) fn records(&self, kind: &'static str) -> impl Iterator<Item = (&Id, &crate::Item)> {
         let home = self.home().and_then(|id| self.vaults.get(&id));
         home.into_iter()
             .flat_map(LocalVault::items)
@@ -1361,6 +1363,7 @@ impl Client {
         if let Some(sso) = &sso {
             // A mistake in the address would lock everyone out.
             Provider::discover(&sso.issuer)?.keys()?;
+            sso.key_server.as_deref().map_or(Ok(()), check_address)?;
         }
         self.change_organization(id, true, None, |state| {
             state.sso.clone_from(&sso);

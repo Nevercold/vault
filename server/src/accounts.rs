@@ -9,6 +9,7 @@ use vault_state::cbor::Value;
 use vault_state::{AccountChain, AccountState, Hash, Id, Kind, Signed};
 
 use crate::app::{App, LoginAttempt, ensure, now, random};
+use crate::organizations;
 use crate::{Error, vaults};
 
 const SESSION_LIFETIME: i64 = 30 * 24 * 60 * 60;
@@ -215,7 +216,9 @@ impl App {
         match self.config.registration {
             api::RegistrationMode::Open => {}
             api::RegistrationMode::Closed => return Err(ErrorCode::RegistrationClosed.into()),
-            api::RegistrationMode::Invite => {
+            api::RegistrationMode::Organizations
+                if organizations::allows_registration(tx, request.invitation.as_ref())? => {}
+            api::RegistrationMode::Invite | api::RegistrationMode::Organizations => {
                 let code = request.invite.unwrap_or_default();
                 let used = tx.execute(
                     "DELETE FROM invites WHERE code_hash = ?1 AND expires_at > ?2",

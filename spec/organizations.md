@@ -46,6 +46,7 @@ org_sso = {
   1: tstr,                            ; issuer
   2: tstr,                            ; client_id
   3: 1..720,                          ; hours that a login lasts
+  4: tstr / null,                     ; address of the key server, see section 11 of keys.md
 }
 org_member = {
   1: id,                              ; user_id
@@ -165,6 +166,8 @@ An identity provider proves who someone is. It cannot decrypt anything, so membe
 
 - Admins see who is behind a request to join, without trusting the server.
 - The server only gives the vaults of the organization to members with a recent login.
+
+Organizations that run a [key server](keys.md#11-key-servers) are the exception. There, a login gives access to the accounts that were created with it.
 
 Field 11 of the state names an OpenID provider and the client ID of the app there. Because it is signed by the root key, the server cannot send members to another login page.
 

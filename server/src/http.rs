@@ -109,6 +109,7 @@ pub fn router(app: Arc<App>) -> Router {
 
     r = private::<api::ListOrganizations>(r, |_, tx, s, _| organizations::list(tx, &s.user_id));
     r = private::<api::GetOrganization>(r, |_, tx, s, c| organizations::get(tx, &s.user_id, c));
+    r = public::<api::PreviewOrganization>(r, |_, tx, c| Ok(Ok(organizations::preview(tx, c)?)));
     r = private::<api::CreateOrganization>(r, |app, tx, s, c| {
         let payer = Payer::Organization(c.org_id.0);
         storage::limited(tx, app.config.storage_limit, &payer, || {

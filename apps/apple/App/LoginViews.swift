@@ -5,6 +5,21 @@ import SwiftUI
 private let redirectScheme = "digital.wltr.vault"
 private let redirectAddress = "digital.wltr.vault:/login"
 
+extension WebAuthenticationSession {
+    /// Returns the address with the answer, or nil if the user has canceled.
+    @MainActor
+    func logIn(at address: String) async throws -> String? {
+        guard let url = URL(string: address) else { return nil }
+        do {
+            let callback = try await authenticate(
+                using: url, callback: .customScheme(redirectScheme), additionalHeaderFields: [:])
+            return callback.absoluteString
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            return nil
+        }
+    }
+}
+
 extension AppModel {
     /// Opens a login in the browser and returns the token of the identity
     /// provider, or nil if the user has canceled it.
@@ -13,14 +28,17 @@ extension AppModel {
         from start: @escaping @Sendable (Session) throws -> OrganizationLogin
     ) async throws -> String? {
         let login = try await perform(start)
-        guard let url = URL(string: login.url()) else { return nil }
-        do {
-            let callback = try await browser.authenticate(
-                using: url, callback: .customScheme(redirectScheme), additionalHeaderFields: [:])
-            return try await inBackground { try login.finish(callback: callback.absoluteString) }
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            return nil
-        }
+        guard let callback = try await browser.logIn(at: login.url()) else { return nil }
+        return try await inBackground { try login.finish(callback: callback) }
+    }
+
+    /// Lets the organization get new keys of this account. Returns false if the
+    /// user has canceled.
+    func logInToKeyServer(in browser: WebAuthenticationSession) async throws -> Bool {
+        let login = try await perform { try $0.startKeyLogin() }
+        guard let callback = try await browser.logIn(at: login.url()) else { return false }
+        try await perform { try $0.finishKeyLogin(login: login, callback: callback) }
+        return true
     }
 
     func logIn(to organization: Organization, in browser: WebAuthenticationSession) async throws {
@@ -39,9 +57,12 @@ struct IdentityProviderView: View {
     @State private var clientId = ""
     @State private var hours: UInt64 = 24
     @State private var isOn = true
+    @State private var keyServer = ""
 
     private var isValid: Bool {
-        !isOn || (URL(string: serverAddress(issuer))?.host() != nil && !clientId.isEmpty)
+        !isOn
+            || (URL(string: serverAddress(issuer))?.host() != nil && !clientId.isEmpty
+                && (keyServer.isEmpty || URL(string: serverAddress(keyServer))?.host() != nil))
     }
 
     var body: some View {
@@ -50,7 +71,8 @@ struct IdentityProviderView: View {
             let provider = IdentityProvider(
                 issuer: serverAddress(issuer),
                 clientId: clientId.trimmingCharacters(in: .whitespaces),
-                hours: hours
+                hours: hours,
+                keyServer: keyServer.isEmpty ? nil : serverAddress(keyServer)
             )
             let new = isOn ? provider : nil
             try await model.perform { try $0.setIdentityProvider(id: id, provider: new) }
@@ -85,11 +107,22 @@ struct IdentityProviderView: View {
                     .textSelection(.enabled)
                     .foregroundStyle(.secondary)
                 }
+                Section {
+                    TextField("Key Server", text: $keyServer, prompt: Text("Optional"))
+                        .literalInput(.address)
+                        .fieldLabel("Key Server")
+                } footer: {
+                    Text(
+                        "With a key server, new people only need a login to set up their devices. Whoever runs it can open these accounts and everything in them."
+                    )
+                    .foregroundStyle(.secondary)
+                }
             }
         }
         .onAppear {
             guard let provider = organization.identityProvider else { return }
             (issuer, clientId, hours) = (provider.issuer, provider.clientId, provider.hours)
+            keyServer = provider.keyServer ?? ""
         }
     }
 }

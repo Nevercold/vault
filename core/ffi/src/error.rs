@@ -30,6 +30,13 @@ pub enum VaultError {
     /// devices know. The account has to be removed here and set up again.
     #[error("the keys of this account were replaced")]
     KeysReplaced,
+    /// The organization has to get the new keys, see
+    /// [`crate::Session::start_key_login`].
+    #[error("a login for the key server is required")]
+    KeyServerLogin,
+    /// People need an account before they can join this organization.
+    #[error("this organization has no key server")]
+    NoKeyServer,
     #[error("the email address is already in use")]
     EmailTaken,
     #[error("the server does not accept new accounts without an invitation")]
@@ -91,6 +98,8 @@ impl From<Error> for VaultError {
             Error::DeviceRemoved => VaultError::DeviceRemoved,
             Error::IdentityReplaced => VaultError::IdentityReplaced,
             Error::KeysReplaced => VaultError::KeysReplaced,
+            Error::KeyServerLogin => VaultError::KeyServerLogin,
+            Error::NoKeyServer => VaultError::NoKeyServer,
             Error::Model(vault_model::Error::TooLarge) => VaultError::TooLarge,
             Error::AccountFork
             | Error::VaultFork(_)

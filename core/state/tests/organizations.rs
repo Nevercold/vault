@@ -160,6 +160,7 @@ fn admins_cannot_change_roles_or_settings() {
             issuer: "https://id.example.org".into(),
             client_id: "vault".into(),
             hours: 24,
+            key_server: None,
         });
     });
     let without_owner = remove(&f.first, SECOND_OWNER);

@@ -59,6 +59,7 @@ calls! {
     RefuseEmergency => Empty, "emergency/refuse";
     ListOrganizations => Organizations, "organization/list";
     GetOrganization => Organization, "organization/get";
+    PreviewOrganization => OrganizationPreview, "organization/preview";
     CreateOrganization => Empty, "organization/create";
     UpdateOrganization => Empty, "organization/update";
     DeleteOrganization => Empty, "organization/delete";
@@ -72,6 +73,8 @@ calls! {
     OpenPairing => Empty, "pairing/open";
     SendPairing => Empty, "pairing/send";
     ReceivePairing => PairingMessage, "pairing/receive";
+    OpenKeys => SealedKeys, "keys/open";
+    StoreKeys => Empty, "keys/store";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +90,9 @@ pub struct Info {
 pub enum RegistrationMode {
     Open,
     Invite,
+    /// With an invitation of an organization that has an identity provider, or
+    /// with a code.
+    Organizations,
     Closed,
 }
 
@@ -158,6 +164,8 @@ pub struct RegisterFinish {
     pub user_id: Id,
     pub email: String,
     pub invite: Option<String>,
+    #[serde(default)]
+    pub invitation: Option<OrgInvitationId>,
     pub credentials: Credentials,
     pub states: Vec<Bytes>,
     pub vaults: Vec<CreateVault>,
@@ -516,6 +524,25 @@ pub struct GetOrganization {
     pub invitation: Option<Id>,
 }
 
+/// Needs no session. Only for organizations with a key server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewOrganization {
+    pub org_id: Hash,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizationPreview {
+    pub genesis: Bytes,
+    pub states: Vec<Bytes>,
+    pub approvals: Vec<Bytes>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct OrgInvitationId {
+    pub org_id: Hash,
+    pub invitation_id: Id,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Organization {
     pub genesis: Bytes,
@@ -663,6 +690,53 @@ pub struct SetProvisioning {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Provisioning {
     pub token: Option<Hash>,
+}
+
+// Key server of an organization. It is another server with its own address.
+
+/// Asks for the keys of the person who has logged in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenKeys {
+    pub id_token: String,
+    /// For the answer. Its hash is the nonce in the token.
+    pub public_key: Bytes,
+}
+
+/// [`OpenedKeys`] as JSON, encrypted for the key in the request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedKeys {
+    pub encapsulated: Bytes,
+    pub ciphertext: Bytes,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct OpenedKeys {
+    /// For [`StoreKeys`].
+    pub ticket: Hash,
+    pub account: Option<ManagedAccount>,
+}
+
+/// Replaces what the key server has. Works for 15 minutes after a login.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StoreKeys {
+    pub ticket: Hash,
+    pub account: ManagedAccount,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ManagedAccount {
+    /// Address of the server with the vaults.
+    pub server: String,
+    pub email: String,
+    /// The newest one first. The second one is for the case that a change of
+    /// the keys was interrupted.
+    pub logins: Vec<ManagedLogin>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ManagedLogin {
+    pub password: String,
+    pub secret_key: Fixed<16>,
 }
 
 // Setting up a device from another one

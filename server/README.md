@@ -25,7 +25,7 @@ Without Docker, run `cargo run --release --package vault-server -- serve`.
 | --- | --- | --- |
 | `VAULT_LISTEN` | `127.0.0.1:8080` | Address and port |
 | `VAULT_DATA` | `data` | Directory of the database |
-| `VAULT_REGISTRATION` | `invite` | `open`, `invite` or `closed` |
+| `VAULT_REGISTRATION` | `invite` | `open`, `invite`, `organizations` or `closed`. With `organizations`, an invitation of an organization that has an identity provider also works. |
 | `VAULT_BEHIND_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
 | `VAULT_STORAGE_LIMIT` | `2048` | MiB each account can store, `0` for no limit |
 | `VAULT_SSO_ISSUERS` | none | Addresses of identity providers that organizations may use, separated by commas |

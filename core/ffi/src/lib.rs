@@ -6,6 +6,7 @@
 
 mod error;
 mod item;
+mod key_server;
 mod organization;
 
 use std::fs::File;
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub use error::VaultError;
 pub use item::{Field, FieldValue, UrlRule, VaultItem};
+pub use key_server::{KeyLogin, ManagedSetup};
 pub use organization::{
     IdentityProvider, JoinRequest, Organization, OrganizationInvitation, OrganizationLogin,
     OrganizationMember, OrganizationPreview, OrganizationRole, OrganizationVault,
@@ -156,6 +158,8 @@ pub struct Snapshot {
     /// The user's own.
     pub fingerprint: String,
     pub password_kind: PasswordKind,
+    /// Whether an organization has the keys of this account.
+    pub is_managed: bool,
     pub emergency_contacts: Vec<EmergencyContact>,
     pub emergency_offers: Vec<EmergencyOffer>,
     pub vaults: Vec<Vault>,
@@ -696,6 +700,7 @@ fn snapshot(client: &Client) -> Snapshot {
     Snapshot {
         fingerprint: fingerprint(&own),
         password_kind: client.password_kind().into(),
+        is_managed: client.is_managed(),
         emergency_contacts: emergency_contacts.collect(),
         emergency_offers: emergency_offers.collect(),
         vaults,

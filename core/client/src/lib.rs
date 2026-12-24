@@ -10,6 +10,7 @@ mod emergency;
 mod error;
 mod generate;
 mod identity;
+mod key_server;
 mod kit;
 mod matching;
 mod organizations;
@@ -27,6 +28,7 @@ pub use client::{Client, ItemWriter, VaultInfo};
 pub use emergency::{EmergencyContact, EmergencyOffer, EmergencySettings};
 pub use error::Error;
 pub use generate::{Characters, generate_passphrase, generate_password};
+pub use key_server::{KeyLogin, ManagedSetup};
 pub use kit::{Kit, PasswordKind, check_password};
 pub use matching::{UrlRule, url_matches};
 pub use organizations::{

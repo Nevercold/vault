@@ -49,6 +49,12 @@ pub enum Error {
     /// cannot ask the user for. It has to be set up again.
     #[error("the keys of this account were replaced")]
     KeysReplaced,
+    /// The organization has the keys of this account, and has to get the new
+    /// ones. See [`crate::Client::start_key_login`].
+    #[error("a login for the key server is required")]
+    KeyServerLogin,
+    #[error("this organization has no key server")]
+    NoKeyServer,
     /// Another device removed this one from the account.
     #[error("this device was removed from the account")]
     DeviceRemoved,

@@ -3793,6 +3793,7 @@ dependencies = [
  "ureq",
  "url",
  "vault-crypto",
+ "vault-key-server",
  "vault-model",
  "vault-protocol",
  "vault-server",
@@ -3857,6 +3858,25 @@ dependencies = [
  "vault-model",
  "vault-server",
  "vault-state",
+ "zeroize",
+]
+
+[[package]]
+name = "vault-key-server"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "clap",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "vault-crypto",
+ "vault-protocol",
+ "vault-sso",
  "zeroize",
 ]
 

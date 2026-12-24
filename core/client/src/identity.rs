@@ -39,6 +39,7 @@ impl Client {
         kit: &Kit,
     ) -> Result<(), Error> {
         let passwords = Passwords::new(self.password_kind(), new_password, &self.profile.email)?;
+        self.require_key_login()?;
         for _ in 0..3 {
             self.reconnect(old_password, None)?;
             // Someone with the old identity may have damaged vaults on the
@@ -116,6 +117,7 @@ impl Client {
         pushes.retain(|push| !owned.contains(&push.vault_id.0));
         let mut profile = self.profile.clone();
         profile.protect(passwords.local, &kit.secret_key, &account_key)?;
+        self.store_new_keys(passwords, kit)?;
         self.call(&api::ReplaceIdentity {
             credentials: credentials.clone(),
             states: states.clone(),

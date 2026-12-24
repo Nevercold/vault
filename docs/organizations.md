@@ -10,6 +10,25 @@ This guide is for people who run a server for an organization. How it works is i
 
 The app can also create a token for SCIM there. With it, your provider can end the access of people who leave.
 
+## Key server
+
+Usually people set up new devices with their Secret Key, or with another device. With a key server, the login at your provider is enough, also after someone has lost everything. In return, you can open these accounts. Everyone who controls the key server or the identity provider can do the same, so protect both accordingly.
+
+Run it on another host than the server, behind a reverse proxy with TLS. It is part of the Docker image of the server, as `vault-key-server`.
+
+```
+export VAULT_KEYS_DATA=/var/lib/vault-keys
+export VAULT_KEYS_KEY_FILE=/etc/vault-keys/key
+vault-key-server new-key
+vault-key-server serve --issuer https://login.example.org --client-id vault
+```
+
+Back up the key and the database, but not in the same place. Without them, people who lose all their devices lose their accounts.
+
+An owner then enters the address in the app, below the identity provider. New people choose "Set Up with Your Organization" in the app and enter an invitation link. The same link works for their other devices. With `VAULT_REGISTRATION=organizations` on the server, they need no code to create the account.
+
+Accounts that exist already are not affected. When someone leaves, end their account at the provider and delete their keys with `vault-key-server list` and `vault-key-server remove`.
+
 ## Adding members automatically
 
 Without this, an admin invites every person and accepts them. The confirmation service adds everyone who can log in at your provider. It cannot do anything else, but whoever controls it can add members. Run it on another machine than the server.

@@ -229,16 +229,17 @@ impl Client {
         invite: Option<&str>,
     ) -> Result<Client, Error> {
         let passwords = Passwords::new(kind, password, email)?;
-        Self::create(directory, server, email, &passwords, kit, invite)
+        Self::create(directory, server, email, &passwords, kit, invite, None)
     }
 
-    fn create(
+    pub(crate) fn create(
         directory: &Path,
         server: &str,
         email: &str,
         passwords: &Passwords,
         kit: &Kit,
         invite: Option<&str>,
+        invitation: Option<api::OrgInvitationId>,
     ) -> Result<Client, Error> {
         let transport: Arc<dyn Transport> = Arc::new(Http::new(server)?);
         let store = empty_store(directory)?;
@@ -291,6 +292,7 @@ impl Client {
                 user_id: user_id.into(),
                 email: email.to_owned(),
                 invite: invite.map(str::to_owned),
+                invitation,
                 credentials: credentials.clone(),
                 states: states.clone(),
                 vaults: vec![create_home],
@@ -333,6 +335,7 @@ impl Client {
             vaults: BTreeMap::from([(home_id, home)]),
             organizations: BTreeMap::new(),
             unsynced: BTreeMap::new(),
+            key_ticket: None,
             clock: ClockSource::new(device_id),
         };
         client.describe_vault(&home_id, HOME, true)?;
@@ -460,6 +463,7 @@ impl Client {
             vaults: BTreeMap::new(),
             organizations: BTreeMap::new(),
             unsynced: BTreeMap::new(),
+            key_ticket: None,
             clock: ClockSource::new(device_id),
         };
         let mut next = client.next_state();
@@ -812,9 +816,18 @@ impl Client {
         kit: &Kit,
     ) -> Result<(), Error> {
         let passwords = Passwords::new(kind, new_password, &self.profile.email)?;
+        let stays = kind == PasswordKind::Device && self.is_managed();
+        if stays {
+            self.require_key_login()?;
+        }
         self.reconnect(old_password, None)?;
         self.sync_all()?;
-        self.replace_keys(&passwords, kit, &[])
+        self.replace_keys(&passwords, kit, &[])?;
+        if !stays {
+            // The keys on the key server are worthless now.
+            self.forget_key_server()?;
+        }
+        Ok(())
     }
 
     /// Changes a password that is only for this device. Nothing else changes.
@@ -836,6 +849,7 @@ impl Client {
         password: &str,
         kit: &Kit,
     ) -> Result<(), Error> {
+        self.require_key_login()?;
         self.reconnect(password, None)?;
         self.sync_all()?;
         let passwords = Passwords::new(self.password_kind(), password, &self.profile.email)?;
@@ -899,6 +913,7 @@ impl Client {
         let mut profile = self.profile.clone();
         profile.password_kind = passwords.kind;
         profile.protect(passwords.local, &kit.secret_key, &account_key)?;
+        self.store_new_keys(passwords, kit)?;
         if passwords.account.is_some() || self.state.account_password.is_some() {
             // The user could not enter it if the answer gets lost.
             self.state.next_login = Some(NextLogin {

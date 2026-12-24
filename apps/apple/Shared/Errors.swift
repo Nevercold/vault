@@ -30,6 +30,13 @@ extension Error {
                 localized:
                     "Your keys were replaced on another device. Remove the account from this Mac in the settings, then set it up with that device."
             )
+        case .KeyServerLogin:
+            String(localized: "Your login has expired. Try again.")
+        case .NoKeyServer:
+            String(
+                localized:
+                    "For this organization, you need an account first. Create one, then open the invitation in the settings."
+            )
         case .EmailTaken:
             String(localized: "There is already an account with this email address.")
         case .RegistrationClosed:

@@ -30,6 +30,7 @@ aws-lc-rs = { version = "1.20", default-features = false, features = ["alloc", "
 base64 = "0.23"
 tempfile = "3"
 tokio = { version = "1.55", features = ["net", "rt-multi-thread"] }
+vault-key-server = { path = "../../key-server" }
 vault-server = { path = "../../server" }
 
 [lints]

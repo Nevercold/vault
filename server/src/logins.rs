@@ -3,14 +3,10 @@
 //! They decide who gets encrypted data. Who may read it depends on the keys
 //! and the signed lists alone.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-
 use rusqlite::{Transaction, params};
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
-use vault_sso::{Claims, Expected, Keys, Provider};
+use vault_sso::{Claims, Expected};
 use vault_state::{Hash, Id, OrgSso};
 
 use crate::accounts::fingerprint;
@@ -19,44 +15,19 @@ use crate::{App, Error, organizations};
 
 /// Tokens are sent right after the login.
 const MAX_AGE: u64 = 10 * 60;
-const KEY_LIFETIME: Duration = Duration::from_secs(60 * 60);
-/// Unknown keys must not lead to a request each time.
-const KEY_RETRY: Duration = Duration::from_secs(60);
 
-/// Keys of the identity providers.
-#[derive(Default)]
-pub(crate) struct Providers(Mutex<HashMap<String, (Arc<Keys>, Instant)>>);
-
-impl Providers {
-    fn keys(&self, issuer: &str, lifetime: Duration) -> Result<Arc<Keys>, Error> {
-        let known = {
-            let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            known.get(issuer).cloned()
-        };
-        if let Some((keys, loaded)) = known
-            && loaded.elapsed() < lifetime
-        {
-            return Ok(keys);
-        }
-        let keys = Provider::discover(issuer).and_then(|provider| provider.keys());
-        let keys = Arc::new(keys.map_err(|e| Error::Internal(format!("{issuer}: {e}")))?);
-        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.insert(issuer.to_owned(), (keys.clone(), Instant::now()));
-        Ok(keys)
-    }
-
-    fn verify(&self, token: &str, expected: &Expected) -> Result<Claims, Error> {
-        let keys = self.keys(expected.issuer, KEY_LIFETIME)?;
-        let mut result = vault_sso::verify(token, &keys, expected);
-        if result == Err(vault_sso::Error::UnknownKey) {
-            let keys = self.keys(expected.issuer, KEY_RETRY)?;
-            result = vault_sso::verify(token, &keys, expected);
-        }
-        result.map_err(|error| {
-            tracing::warn!("rejected a login: {error}");
-            ErrorCode::Invalid.into()
+fn verify(app: &App, token: &str, expected: &Expected) -> Result<Claims, Error> {
+    app.verifier
+        .verify(token, expected)
+        .map_err(|error| match error {
+            vault_sso::Error::Network(_) | vault_sso::Error::Response => {
+                Error::Internal(format!("{}: {error}", expected.issuer))
+            }
+            error => {
+                tracing::warn!("rejected a login: {error}");
+                ErrorCode::Invalid.into()
+            }
         })
-    }
 }
 
 /// Organizations can only use providers that the operator of the server has
@@ -111,7 +82,7 @@ pub(crate) fn log_in(
         now: now() as u64,
         max_age: MAX_AGE,
     };
-    let claims = app.providers.verify(&request.id_token, &expected)?;
+    let claims = verify(app, &request.id_token, &expected)?;
     app.transaction(|tx| {
         // Both may have changed in the meantime.
         organizations::role(tx, &org_id, &user_id)?;

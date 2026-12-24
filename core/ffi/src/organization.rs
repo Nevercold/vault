@@ -45,6 +45,9 @@ pub struct IdentityProvider {
     pub client_id: String,
     /// How long a login lasts.
     pub hours: u64,
+    /// Address of the server that keeps the keys of new accounts, if there is
+    /// one. The organization can open these accounts.
+    pub key_server: Option<String>,
 }
 
 impl From<OrgSso> for IdentityProvider {
@@ -53,6 +56,7 @@ impl From<OrgSso> for IdentityProvider {
             issuer: sso.issuer,
             client_id: sso.client_id,
             hours: sso.hours,
+            key_server: sso.key_server,
         }
     }
 }
@@ -63,6 +67,7 @@ impl From<IdentityProvider> for OrgSso {
             issuer: provider.issuer,
             client_id: provider.client_id,
             hours: provider.hours,
+            key_server: provider.key_server,
         }
     }
 }

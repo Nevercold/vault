@@ -1,4 +1,5 @@
 import AuthenticationServices
+import AuthenticationServices
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
@@ -250,12 +251,19 @@ private struct AccountSettings: View {
                         Button("Use a Master Password…") { newKeys = .password(.master) }
                     }
                 } footer: {
-                    Text(
-                        kind == .master
-                            ? "Without a master password, new devices are set up with one that is signed in."
-                            : "A master password works on all your devices, together with the Secret Key."
-                    )
-                    .foregroundStyle(.secondary)
+                    if model.snapshot.isManaged {
+                        Text(
+                            "Your organization has the keys of this account and can open it. This ends when you use a master password."
+                        )
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text(
+                            kind == .master
+                                ? "Without a master password, new devices are set up with one that is signed in."
+                                : "A master password works on all your devices, together with the Secret Key."
+                        )
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     Button("Replace All Keys…") { newKeys = .everything }
@@ -278,11 +286,13 @@ private struct AccountSettings: View {
                     }
                 }
             } message: {
-                Text(
-                    kind == .master
-                        ? "Changes that are not synced yet are lost. You need your Secret Key and password to sign in again."
-                        : "Changes that are not synced yet are lost. You need another device or your recovery key to sign in again."
-                )
+                if model.snapshot.isManaged {
+                    Text("Changes that are not synced yet are lost. To sign in again, you need the invitation link and your login.")
+                } else if kind == .master {
+                    Text("Changes that are not synced yet are lost. You need your Secret Key and password to sign in again.")
+                } else {
+                    Text("Changes that are not synced yet are lost. You need another device or your recovery key to sign in again.")
+                }
             }
         } else {
             LockedNotice()
@@ -394,6 +404,7 @@ private struct NewKeysForm: View {
     let reason: NewKeys
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var wasUnlocked = false
     @State private var password = ""
     @State private var newPassword = ""
@@ -496,7 +507,12 @@ private struct NewKeysForm: View {
             {
                 kit.secretKey = session.secretKey()
             }
-            self.kit = kit
+            if model.snapshot.isManaged, kind == .device {
+                // The organization can recover the account.
+                submit(kit)
+            } else {
+                self.kit = kit
+            }
         } catch {
             message = error.userMessage
         }
@@ -509,6 +525,12 @@ private struct NewKeysForm: View {
         let (replacesIdentity, kind) = (replacesIdentity, kind)
         Task {
             do {
+                if model.snapshot.isManaged, kind == .device {
+                    guard try await model.logInToKeyServer(in: browser) else {
+                        isWorking = false
+                        return
+                    }
+                }
                 try await model.perform { session in
                     if replacesIdentity {
                         try session.replaceIdentity(old: old, new: new, kit: kit)

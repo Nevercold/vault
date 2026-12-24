@@ -65,7 +65,7 @@ impl<'a> Passwords<'a> {
 }
 
 /// 256 bits as text.
-fn random_password() -> Result<Zeroizing<String>, Error> {
+pub(crate) fn random_password() -> Result<Zeroizing<String>, Error> {
     let bytes: Zeroizing<[u8; 32]> = Zeroizing::new(vault_crypto::random()?);
     Ok(Zeroizing::new(
         vault_protocol::Hash::from(*bytes).to_string(),

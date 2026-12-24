@@ -133,6 +133,7 @@ The states, invitations and keys are described in [organizations](organizations.
 | --- | --- |
 | `organization/list` | Organizations of the user, each with a hash that changes with anything in `organization/get` |
 | `organization/get` | New states and approvals. Admins also get the members and their own invitations. People who are not members need the id of an invitation. |
+| `organization/preview` | States of an organization with a key server. Needs no session |
 | `organization/create` | First state and owners vault. Owners also use it to put an organization back on a restored server. |
 | `organization/update` | New states, together with changes of vaults |
 | `organization/delete` | By owners after a fresh login, with all vaults |

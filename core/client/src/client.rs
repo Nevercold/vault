@@ -10,6 +10,7 @@ use vault_state::cbor::Value;
 use vault_state::{AccountChain, Hash, Id, MemberList, Role};
 use zeroize::Zeroizing;
 
+use crate::key_server::KeyTicket;
 use crate::organizations::{Org, is_record};
 use crate::store::{Profile, State, Store};
 use crate::transport::{Http, Transport, call};
@@ -33,6 +34,7 @@ pub struct Client {
     /// What the server has for vaults that could not be synced or opened.
     pub(crate) unsynced: BTreeMap<Hash, Hash>,
     pub(crate) clock: ClockSource,
+    pub(crate) key_ticket: Option<KeyTicket>,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +146,7 @@ impl Client {
             vaults: BTreeMap::new(),
             organizations: BTreeMap::new(),
             unsynced: BTreeMap::new(),
+            key_ticket: None,
             store,
             transport,
             profile,

@@ -5,14 +5,15 @@ FROM rust:1.99-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core core
+COPY key-server key-server
 COPY server server
 COPY cli cli
-RUN cargo build --release --locked --package vault-server \
+RUN cargo build --release --locked --package vault-server --package vault-key-server \
     && mkdir -p /out/data /out/backups \
-    && cp target/release/vault-server /out/
+    && cp target/release/vault-server target/release/vault-key-server /out/
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /out/vault-server /usr/local/bin/vault-server
+COPY --from=build /out/vault-server /out/vault-key-server /usr/local/bin/
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 COPY --from=build --chown=nonroot:nonroot /out/backups /backups
 ENV VAULT_DATA=/data \

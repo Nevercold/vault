@@ -3,5 +3,6 @@
 !Cargo.lock
 !core
 !server
+!key-server
 !cli
 **/target

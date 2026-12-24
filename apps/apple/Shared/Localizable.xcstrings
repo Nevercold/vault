@@ -5882,6 +5882,116 @@
           }
         }
       }
+    },
+    "Set Up with Your Organization" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit deiner Organisation einrichten"
+          }
+        }
+      }
+    },
+    "You get the link from your organization. The same one works on your other devices." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den Link bekommst du von deiner Organisation. Derselbe Link gilt auch auf deinen anderen Geräten."
+          }
+        }
+      }
+    },
+    "This account belongs to your organization, which can open it and everything in it. Use another account for private passwords." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Account gehört deiner Organisation. Sie kann ihn und alles darin öffnen. Verwende für private Passwörter einen anderen Account."
+          }
+        }
+      }
+    },
+    "Log In" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmelden"
+          }
+        }
+      }
+    },
+    "Optional" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional"
+          }
+        }
+      }
+    },
+    "Key Server" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüsselserver"
+          }
+        }
+      }
+    },
+    "With a key server, new people only need a login to set up their devices. Whoever runs it can open these accounts and everything in them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit einem Schlüsselserver brauchen neue Mitglieder nur ihre Anmeldung, um Geräte einzurichten. Wer ihn betreibt, kann diese Accounts und alles darin öffnen."
+          }
+        }
+      }
+    },
+    "Your organization has the keys of this account and can open it. This ends when you use a master password." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Organisation hat die Schlüssel dieses Accounts und kann ihn öffnen. Das endet, wenn du ein Master-Passwort verwendest."
+          }
+        }
+      }
+    },
+    "Changes that are not synced yet are lost. To sign in again, you need the invitation link and your login." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht synchronisierte Änderungen gehen verloren. Um dich wieder anzumelden, brauchst du den Einladungslink und deine Anmeldung."
+          }
+        }
+      }
+    },
+    "Your login has expired. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Anmeldung ist abgelaufen. Versuche es noch einmal."
+          }
+        }
+      }
+    },
+    "For this organization, you need an account first. Create one, then open the invitation in the settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für diese Organisation brauchst du zuerst einen Account. Erstelle einen und öffne dann die Einladung in den Einstellungen."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

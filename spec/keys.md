@@ -207,7 +207,31 @@ HPKE `info` is `vault/v1/emergency-access`. The associated data is the CBOR arra
 
 Only the server enforces the waiting period. A malicious server can let the contact in earlier, but cannot read the vaults itself. A contact who works together with the server can therefore read them at any time.
 
-## 11. Open questions
+## 11. Key servers
+
+An organization can keep the keys of accounts, so that a login at its identity provider is enough to set up a device. The key server can decrypt everything in these accounts. Its address is in the state of the organization, which is signed by the root key.
+
+Such an account works like one with separate passwords for each device in section 8. The key server also has the password of the account and the Secret Key.
+
+1. The client creates an X-Wing key pair and logs in at the identity provider with this nonce:
+
+   ```
+   nonce = hex(SHA-256(CBOR(["vault/v1/key-server", public_key])))
+   ```
+
+2. It sends the ID token and `public_key` to `keys/open`. The key server verifies the token like in section 8 of [organizations](organizations.md), and that it is at most 10 minutes old.
+3. The answer is encrypted with HPKE base mode and suite 2. `info` is `vault/v1/key-server` and there is no associated data. It contains a ticket and, if the subject of the token has an account, its server, email address and logins. Somebody who only has the token cannot read it.
+4. With the ticket, `keys/store` replaces the logins within 15 minutes.
+
+A login is a password with a Secret Key. The key server has up to two, the newest one first. Before a client replaces the keys of an account, it stores the new login together with the current one. A new device tries them in this order. Before a client creates an account, it stores the login too, so that an interrupted attempt can be repeated.
+
+The key server encrypts what it stores with XChaCha20-Poly1305 and the associated data `["vault/v1/key-server/account", subject]`. It MUST NOT keep the key together with the database.
+
+An item of the type `key-server` in the home vault tells all devices of an account where its keys are. When the user chooses a master password, the client replaces all keys and deletes this item. The logins on the key server are worthless then. The recovery key of such an account is random and nobody gets it.
+
+The nonce for joining an organization differs from this one, so the main server cannot use tokens it has seen to ask for keys.
+
+## 12. Open questions
 
 - K1: Format of a package that gives the remaining devices new keys after one was lost.
 - K2: Whether the Secure Enclave and Android key stores can serve as the DHKEM private key on all supported versions.

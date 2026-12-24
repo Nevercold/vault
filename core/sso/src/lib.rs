@@ -5,9 +5,11 @@
 //! keys of the user in its nonce, so it can be shown to others as a proof of
 //! who they belong to.
 
+mod cache;
 mod provider;
 mod token;
 
+pub use cache::Verifier;
 pub use provider::{Login, Provider};
 pub use token::{Claims, Expected, Keys, verify};
 

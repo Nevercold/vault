@@ -13,9 +13,9 @@ use identity_provider::IdentityProvider;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use vault_client::{
-    Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Id, Invitation,
-    Kit, NewLogin, OrgRole, OrgSso, OrganizationInfo, PasswordKind, RegistrationMode, Role,
-    SecretKey,
+    Attachment, Client, DeviceRequest, EmergencySettings, Error, ErrorCode, Hash, Http, Id,
+    Invitation, Kit, ManagedSetup, NewLogin, OrgRole, OrgSso, OrganizationInfo, PasswordKind,
+    RegistrationMode, Role, SecretKey, Transport,
 };
 use vault_server::{App, Config, Database, backup};
 
@@ -1786,6 +1786,7 @@ fn sso(provider: &IdentityProvider) -> OrgSso {
         issuer: provider.issuer.clone(),
         client_id: "vault".into(),
         hours: 1,
+        key_server: None,
     }
 }
 
@@ -1854,6 +1855,148 @@ fn members_log_in_at_their_identity_provider() {
     owner.set_sso(&id, None).unwrap();
     sync(&mut member);
     assert!(!organization(&member).login_required);
+}
+
+/// Runs the key server of an organization and returns its address.
+fn key_server(provider: &IdentityProvider, runtime: &Runtime, directory: &TempDir) -> String {
+    let key = vault_crypto::StorageKey::from_bytes([7; 32]);
+    let path = directory.path().join("keys.db");
+    let database = vault_key_server::open_database(&path, &key).unwrap();
+    let config = vault_key_server::Config {
+        issuer: provider.issuer.clone(),
+        client_id: "vault".into(),
+    };
+    let app = vault_key_server::App::new(database, key, config);
+    let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let listener = listener.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    runtime.spawn(vault_key_server::serve(app, listener));
+    url
+}
+
+#[test]
+fn a_login_is_enough_with_a_key_server() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(
+        RegistrationMode::Organizations,
+        vec![provider.issuer.clone()],
+    );
+    let (runtime, keys) = (Runtime::new().unwrap(), TempDir::new().unwrap());
+    let key_server = key_server(&provider, &runtime, &keys);
+    let database = Database::open(&server.database).unwrap();
+    let code = database.create_invite().unwrap();
+    let kit = Kit::generate().unwrap();
+    let register = |code: Option<&str>| {
+        let directory = TempDir::new().unwrap();
+        let email = "ada@example.org";
+        let client = Client::register(directory.path(), &server.url, email, PASSWORD, &kit, code);
+        client.map(|client| Device { directory, client })
+    };
+    assert!(matches!(
+        register(None),
+        Err(Error::Refused(ErrorCode::RegistrationClosed))
+    ));
+    let mut owner = register(Some(&code)).unwrap();
+    let id = owner.create_organization("Example").unwrap();
+    owner.set_sso(&id, Some(sso(&provider))).unwrap();
+    let link = owner.invite(&id, "Bob").unwrap();
+    assert!(matches!(
+        ManagedSetup::start(&link),
+        Err(Error::NoKeyServer)
+    ));
+    let settings = OrgSso {
+        key_server: Some(key_server.clone()),
+        ..sso(&provider)
+    };
+    owner.set_sso(&id, Some(settings)).unwrap();
+
+    // The first device needs nothing but the link and a login.
+    provider.set_user("bob", "bob@example.org");
+    let set_up = || {
+        let mut setup = ManagedSetup::start(&link).unwrap();
+        assert_eq!(setup.organization(), "Example");
+        let callback = provider.browse(setup.url());
+        setup.finish(&callback).unwrap();
+        setup
+    };
+    let mut setup = set_up();
+    assert!(!setup.has_account());
+    let email = setup.email().unwrap().to_owned();
+    assert_eq!(email, "bob@example.org");
+    let directory = TempDir::new().unwrap();
+    let mut first = setup
+        .open(directory.path(), &email, PASSWORD, None)
+        .unwrap();
+    assert!(first.is_managed());
+    let login = first.start_invitation_login(&link).unwrap();
+    let token = login.finish(&provider.browse(login.url())).unwrap();
+    first.join_organization(&link, Some(token.clone())).unwrap();
+    sync(&mut owner);
+    let request = organization(&owner).requests.remove(0);
+    owner.accept_request(&id, &request.invitation_id).unwrap();
+    first.sync().unwrap();
+    let home = first.home().unwrap();
+    add_login(&mut first, &home, "Mail", "one");
+    first.sync().unwrap();
+
+    // Tokens for the other server are worthless here.
+    let body = serde_json::json!({"id_token": token, "public_key": ""}).to_string();
+    let http = Http::new(&key_server).unwrap();
+    let answer = http.send("/api/v1/keys/open", None, Some(body.as_bytes()));
+    assert_eq!(answer.unwrap().0, 401);
+    // Nobody can read the keys in the database.
+    let stored = std::fs::read(keys.path().join("keys.db")).unwrap();
+    let log = std::fs::read(keys.path().join("keys.db-wal")).unwrap_or_default();
+    assert!(![stored, log].concat().windows(8).any(|w| w == b"password"));
+
+    // Later devices work in the same way, also with the used invitation.
+    let mut setup = set_up();
+    assert!(setup.has_account());
+    let second_directory = TempDir::new().unwrap();
+    let mut second = setup
+        .open(second_directory.path(), "", NEW_PASSWORD, None)
+        .unwrap();
+    assert_eq!(titles(&second, &home), ["Mail"]);
+    assert!(second.is_managed());
+
+    // The key server has to get new keys first.
+    let devices = second.devices();
+    let lost = devices.iter().find(|(_, own)| !own).unwrap().0;
+    let kit = Kit::generate().unwrap();
+    assert!(matches!(
+        second.remove_devices(&[lost], NEW_PASSWORD, &kit),
+        Err(Error::KeyServerLogin)
+    ));
+    provider.set_user("eve", "eve@example.org");
+    let login = second.start_key_login().unwrap();
+    let callback = provider.browse(login.url());
+    assert!(matches!(
+        second.finish_key_login(&login, &callback),
+        Err(Error::ChangedIdentity)
+    ));
+    provider.set_user("bob", "bob@example.org");
+    let login = second.start_key_login().unwrap();
+    let callback = provider.browse(login.url());
+    second.finish_key_login(&login, &callback).unwrap();
+    second.remove_devices(&[lost], NEW_PASSWORD, &kit).unwrap();
+    assert!(first.sync().is_err());
+    let third_directory = TempDir::new().unwrap();
+    let mut third = set_up()
+        .open(third_directory.path(), "", PASSWORD, None)
+        .unwrap();
+    assert_eq!(titles(&third, &home), ["Mail"]);
+
+    // With a master password, the organization has no access anymore.
+    let kit = Kit::generate().unwrap();
+    third.change_password(PASSWORD, PASSWORD, &kit).unwrap();
+    assert!(!third.is_managed());
+    let directory = TempDir::new().unwrap();
+    assert!(matches!(
+        set_up().open(directory.path(), "", PASSWORD, None),
+        Err(Error::Refused(
+            ErrorCode::Taken | ErrorCode::RegistrationClosed
+        ))
+    ));
 }
 
 #[test]

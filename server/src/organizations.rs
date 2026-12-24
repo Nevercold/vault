@@ -269,13 +269,8 @@ pub(crate) fn get(
     let org_id = request.org_id.0;
     let role = match (role(tx, &org_id, user_id), request.invitation) {
         (Err(_), Some(invitation)) => {
-            let open: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM org_invites
-                    WHERE org_id = ?1 AND id = ?2 AND expires_at > ?3)",
-                params![org_id, invitation.0, now()],
-                |row| row.get(0),
-            )?;
-            ensure(open, ErrorCode::NotFound)?;
+            let invited = is_invited(tx, &org_id, &invitation.0)?;
+            ensure(invited, ErrorCode::NotFound)?;
             OrgRole::Member
         }
         (role, _) => role?,
@@ -284,11 +279,6 @@ pub(crate) fn get(
         tx.query_row("SELECT genesis FROM orgs WHERE id = ?1", [org_id], |row| {
             row.get(0)
         })?;
-    let mut query =
-        tx.prepare("SELECT data FROM org_approvals WHERE org_id = ?1 ORDER BY state, signer")?;
-    let approvals = query
-        .query_map([org_id], |row| row.get(0).map(api::Bytes))?
-        .collect::<Result<_, _>>()?;
     let proposal = if role == OrgRole::Owner {
         tx.query_row(
             "SELECT data FROM org_proposals WHERE org_id = ?1",
@@ -314,7 +304,7 @@ pub(crate) fn get(
     Ok(api::Organization {
         genesis: genesis.into(),
         states: states(tx, &org_id, request.known)?,
-        approvals,
+        approvals: approvals(tx, &org_id)?,
         proposal,
         users,
         invitations: invitations(tx, &org_id, user_id)?,
@@ -394,6 +384,59 @@ pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Organizations,
     Ok(api::Organizations {
         organizations: heads.collect::<Result<_, Error>>()?,
     })
+}
+
+/// For people without an account. They can only create one with the key server,
+/// so other organizations stay hidden.
+pub(crate) fn preview(
+    tx: &Transaction,
+    request: api::PreviewOrganization,
+) -> Result<api::OrganizationPreview, Error> {
+    let org_id = request.org_id.0;
+    let organization = load(tx, &org_id)?;
+    let sso = organization.current().sso.as_ref();
+    ensure(
+        sso.is_some_and(|sso| sso.key_server.is_some()),
+        ErrorCode::NotFound,
+    )?;
+    let genesis: Vec<u8> =
+        tx.query_row("SELECT genesis FROM orgs WHERE id = ?1", [org_id], |row| {
+            row.get(0)
+        })?;
+    Ok(api::OrganizationPreview {
+        genesis: genesis.into(),
+        states: states(tx, &org_id, 0)?,
+        approvals: approvals(tx, &org_id)?,
+    })
+}
+
+/// Whether an invitation is enough to create an account.
+pub(crate) fn allows_registration(
+    tx: &Transaction,
+    invitation: Option<&api::OrgInvitationId>,
+) -> Result<bool, Error> {
+    let Some(invitation) = invitation else {
+        return Ok(false);
+    };
+    let org_id = invitation.org_id.0;
+    Ok(is_invited(tx, &org_id, &invitation.invitation_id.0)?
+        && load(tx, &org_id)?.current().sso.is_some())
+}
+
+fn is_invited(tx: &Transaction, org_id: &Hash, invitation_id: &Id) -> Result<bool, Error> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_invites
+            WHERE org_id = ?1 AND id = ?2 AND expires_at > ?3)",
+        params![org_id, invitation_id, now()],
+        |row| row.get(0),
+    )?)
+}
+
+fn approvals(tx: &Transaction, org_id: &Hash) -> Result<Vec<api::Bytes>, Error> {
+    let mut query =
+        tx.prepare("SELECT data FROM org_approvals WHERE org_id = ?1 ORDER BY state, signer")?;
+    let approvals = query.query_map([org_id], |row| row.get(0).map(api::Bytes))?;
+    Ok(approvals.collect::<Result<_, _>>()?)
 }
 
 pub(crate) fn delete(

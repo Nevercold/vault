@@ -7,6 +7,7 @@ mod emergency;
 mod error;
 mod identity;
 mod kem;
+mod key_server;
 mod keys;
 pub mod opaque;
 mod organization;
@@ -22,6 +23,7 @@ pub use device::DeviceKey;
 pub use emergency::EmergencyAccess;
 pub use error::Error;
 pub use identity::{Identity, KeyBundle};
+pub use key_server::{KeyServerAnswer, KeyServerRequest, StorageKey, key_server_nonce};
 pub use keys::{
     AccountKey, AttachmentKey, Kek, QuickKey, RecoveryKey, SecretKey, VaultKey, random,
 };

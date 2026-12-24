@@ -10,8 +10,8 @@ enum Place: Hashable {
 
 extension Snapshot {
     static let empty = Snapshot(
-        fingerprint: "", passwordKind: .master, emergencyContacts: [], emergencyOffers: [], vaults: [],
-        organizations: [], pendingOrganizations: [], items: [], contacts: [], devices: [])
+        fingerprint: "", passwordKind: .master, isManaged: false, emergencyContacts: [], emergencyOffers: [],
+        vaults: [], organizations: [], pendingOrganizations: [], items: [], contacts: [], devices: [])
 }
 
 extension SyncReport {
@@ -93,7 +93,7 @@ final class AppModel {
     var errorMessage: String?
 
     /// Waits until the account is unlocked and no other sheet is open.
-    @ObservationIgnored private var linkedSheet: Sheet?
+    @ObservationIgnored var linkedSheet: Sheet?
     @ObservationIgnored var undoManager: UndoManager?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?

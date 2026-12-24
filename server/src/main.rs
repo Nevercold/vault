@@ -83,6 +83,9 @@ struct StoredBackup {
 enum Registration {
     Open,
     Invite,
+    /// With an invitation of an organization that has an identity provider,
+    /// or with a code.
+    Organizations,
     Closed,
 }
 
@@ -91,6 +94,7 @@ impl From<Registration> for RegistrationMode {
         match registration {
             Registration::Open => RegistrationMode::Open,
             Registration::Invite => RegistrationMode::Invite,
+            Registration::Organizations => RegistrationMode::Organizations,
             Registration::Closed => RegistrationMode::Closed,
         }
     }

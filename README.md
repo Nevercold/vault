@@ -19,6 +19,7 @@ This is an early draft. There is a design, a specification of the formats, a ser
 | `core/` | Rust libraries shared by clients and server | GPL-3.0 |
 | `cli/` | Command line client | GPL-3.0 |
 | `server/` | Server | AGPL-3.0 |
+| `key-server/` | Keeps the keys of accounts that belong to an organization | AGPL-3.0 |
 | `apps/` | Client apps and browser extension | GPL-3.0 |
 
 A directory for the push relay will follow.

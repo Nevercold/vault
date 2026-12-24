@@ -109,6 +109,9 @@ pub struct OrgSso {
     pub client_id: String,
     /// How long a login lasts.
     pub hours: u64,
+    /// Address of the server that keeps the keys of accounts which belong to
+    /// the organization, if there are any.
+    pub key_server: Option<String>,
 }
 
 impl OrgSso {
@@ -117,11 +120,12 @@ impl OrgSso {
             Value::Text(self.issuer.clone()),
             Value::Text(self.client_id.clone()),
             Value::Uint(self.hours),
+            self.key_server.clone().map_or(Value::Null, Value::Text),
         ])
     }
 
     fn decode(value: Value) -> Result<Self, Error> {
-        let [issuer, client_id, hours] = value.fields()?;
+        let [issuer, client_id, hours, key_server] = value.fields()?;
         let (Value::Text(issuer), Value::Text(client_id)) = (issuer, client_id) else {
             return Err(Error::Encoding);
         };
@@ -129,6 +133,11 @@ impl OrgSso {
             issuer,
             client_id,
             hours: hours.uint()?,
+            key_server: match key_server {
+                Value::Null => None,
+                Value::Text(address) => Some(address),
+                _ => return Err(Error::Encoding),
+            },
         })
     }
 
@@ -136,6 +145,10 @@ impl OrgSso {
         (1..=MAX_TEXT).contains(&self.issuer.len())
             && (1..=MAX_TEXT).contains(&self.client_id.len())
             && (1..=MAX_HOURS).contains(&self.hours)
+            && self
+                .key_server
+                .as_ref()
+                .is_none_or(|address| (1..=MAX_TEXT).contains(&address.len()))
     }
 }
 
