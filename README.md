@@ -15,7 +15,7 @@ This is an early draft. There is a design, a specification of the formats, a ser
 
 | Directory | Contents | License |
 | --- | --- | --- |
-| `spec/` | Protocol and formats, test vectors | to be decided |
+| `spec/` | Protocol and formats, test vectors | CC BY 4.0 |
 | `core/` | Rust libraries shared by clients and server | GPL-3.0 |
 | `cli/` | Command line client | GPL-3.0 |
 | `server/` | Server | AGPL-3.0 |
