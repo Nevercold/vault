@@ -29,6 +29,10 @@ pub enum Error {
     NotFound,
     #[error("your role in this vault does not allow this")]
     NotPermitted,
+    /// Another owner has to change their role, or they have to delete the
+    /// organization.
+    #[error("owners of an organization cannot delete their account")]
+    OwnsOrganization,
     #[error("the home vault cannot be shared or deleted")]
     HomeVault,
     #[error("this is not a complete invitation link")]

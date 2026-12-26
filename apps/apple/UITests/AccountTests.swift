@@ -21,6 +21,7 @@ final class AccountTests: XCTestCase {
         lockAndUnlock()
         createOrganization()
         createSharedVault()
+        deleteAccount()
     }
 
     private func removeOldAccount() {
@@ -131,6 +132,41 @@ final class AccountTests: XCTestCase {
         tap(app.buttons["Create"])
         XCTAssert(app.staticTexts["Servers"].firstMatch.waitForExistence(timeout: 10))
         show("vaults")
+    }
+
+    private func deleteAccount() {
+        openSidebar()
+        tap(app.buttons["Settings"])
+        tap(app.staticTexts["Account"])
+        app.swipeUp()
+        tap(app.buttons["Delete Account…"])
+        type(password, into: app.secureTextFields["Password"])
+        show("delete-account")
+        tap(app.navigationBars.buttons["Delete"])
+        XCTAssert(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You are an owner'"))
+                .firstMatch.waitForExistence(timeout: 20))
+        show("delete-account-owner")
+        tap(app.buttons["Cancel"].firstMatch)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        tap(app.staticTexts["Organizations"])
+        tap(app.buttons["Manage Example"])
+        app.swipeUp()
+        tap(app.buttons["Delete Organization…"])
+        type(password, into: app.secureTextFields["Password"])
+        tap(app.navigationBars.buttons["Delete"])
+        XCTAssert(app.buttons["Manage Example"].waitForNonExistence(timeout: 20))
+        show("organization-deleted")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        tap(app.staticTexts["Account"])
+        app.swipeUp()
+        tap(app.buttons["Delete Account…"])
+        type(password, into: app.secureTextFields["Password"])
+        tap(app.navigationBars.buttons["Delete"])
+        XCTAssert(app.buttons["Create Account"].waitForExistence(timeout: 20))
+        show("account-deleted")
     }
 
     // Helpers

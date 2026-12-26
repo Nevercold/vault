@@ -165,6 +165,8 @@ enum Command {
     ReplaceIdentity,
     /// Delete the local copy.
     Forget,
+    /// Delete the account and all its vaults from the server.
+    DeleteAccount,
 }
 
 #[derive(Subcommand)]
@@ -418,6 +420,14 @@ impl Session {
                 self.prompt
                     .confirm("Delete the local copy, including changes not synced yet?")?;
                 return Ok(self.client.clear()?);
+            }
+            Command::DeleteAccount => {
+                self.prompt.confirm(
+                    "Delete the account and its vaults for everyone? This cannot be undone.",
+                )?;
+                self.client.delete_account(&self.password)?;
+                out!("Deleted.");
+                return Ok(());
             }
             Command::Add {
                 title,

@@ -1145,6 +1145,12 @@ impl Session {
         self.update(|client| client.replace_identity(old, new, &kit))
     }
 
+    /// Deletes the account with all own vaults from the server, and the local
+    /// copy. The session must not be used afterwards.
+    pub fn delete_account(&self, password: &str) -> Result<()> {
+        self.update(|client| client.delete_account(password))
+    }
+
     /// Deletes the local copy. The session must not be used afterwards.
     pub fn remove_from_device(&self) -> Result<()> {
         self.update(Client::clear)

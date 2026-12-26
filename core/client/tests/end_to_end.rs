@@ -1802,6 +1802,96 @@ fn removed_people_lose_access() {
 }
 
 #[test]
+fn accounts_can_be_deleted() {
+    let server = Server::new(RegistrationMode::Open);
+    let [mut owner, mut admin, member] = team(&server);
+    let id = organization(&owner).id;
+    let Device { directory, client } = member;
+    let mut member = client;
+    introduce(&mut admin, &mut member);
+    let servers = admin.create_organization_vault(&id, "Servers").unwrap();
+    let work = admin.create_vault("Work").unwrap();
+    let user = own_id(&member);
+    admin
+        .share_organization_vault(&servers, &user, Role::Write)
+        .unwrap();
+    admin
+        .share_vault(&work, "cleo@example.org", Role::Write)
+        .unwrap();
+    let family = member.create_vault("Family").unwrap();
+    add_login(&mut member, &family, "Router", "x");
+    member
+        .share_vault(&family, "ben@example.org", Role::Read)
+        .unwrap();
+    let settings = EmergencySettings {
+        days: 7,
+        vaults: vec![family],
+    };
+    member
+        .set_emergency_access(&own_id(&admin), Some(settings))
+        .unwrap();
+    sync(&mut admin);
+    let mut other = sign_in(&server, "cleo@example.org", &member.secret_key());
+
+    // Nobody else could replace the keys of the organization.
+    assert!(matches!(
+        owner.delete_account(PASSWORD),
+        Err(Error::OwnsOrganization)
+    ));
+    assert!(organization(&owner).available);
+    assert!(matches!(
+        member.delete_account("wrong password"),
+        Err(Error::WrongPassword)
+    ));
+    assert_eq!(server.count("SELECT count(*) FROM users"), 3);
+
+    let vaults = server.count("SELECT count(*) FROM vaults");
+    member.delete_account(PASSWORD).unwrap();
+    drop(member);
+    assert!(!Client::exists(directory.path()).unwrap());
+    assert_eq!(server.count("SELECT count(*) FROM users"), 2);
+    // The home vault and the shared one.
+    assert_eq!(server.count("SELECT count(*) FROM vaults"), vaults - 2);
+    for table in ["emergency", "deleted_users"] {
+        let left = server.count(&format!("SELECT count(*) FROM {table}"));
+        assert_eq!(left, i64::from(table == "deleted_users"), "{table}");
+    }
+    for table in ["members", "grants", "org_members", "account_states"] {
+        let query =
+            format!("SELECT count(*) FROM {table} WHERE user_id IN (SELECT id FROM deleted_users)");
+        assert_eq!(server.count(&query), 0, "{table}");
+    }
+    assert!(other.sync().is_err());
+    assert!(matches!(
+        other.reconnect(PASSWORD, None),
+        Err(Error::WrongPassword)
+    ));
+
+    // The others notice, and keep what they had.
+    admin.sync().unwrap();
+    assert_eq!(organization(&admin).members.len(), 2);
+    let find = |client: &Client, id: Hash| {
+        let vaults = client.vaults();
+        vaults.into_iter().find(|v| v.id == id).unwrap()
+    };
+    assert!(!find(&admin, family).available);
+    assert_eq!(titles(&admin, &family), ["Router"]);
+    assert_eq!(find(&admin, servers).members.members.len(), 1);
+    assert_eq!(find(&admin, work).members.members.len(), 2);
+    add_login(&mut admin, &work, "Mail", "x");
+    admin.sync().unwrap();
+    admin.remove_member(&work, &user).unwrap();
+    assert_eq!(find(&admin, work).members.members.len(), 1);
+
+    // Someone else may get the address, but not the trust in it.
+    register(&server, "cleo@example.org");
+    assert!(matches!(
+        admin.share_vault(&work, "cleo@example.org", Role::Read),
+        Err(Error::ChangedIdentity)
+    ));
+}
+
+#[test]
 fn people_who_come_back_have_lost_their_vaults() {
     let server = Server::new(RegistrationMode::Open);
     let [mut owner, mut admin, mut member] = team(&server);
@@ -2296,6 +2386,44 @@ fn new_devices_of_managed_accounts_notice_an_old_state() {
         .execute("UPDATE users SET status = 'active'", [])
         .unwrap();
     assert!(matches!(set_up(&directories[3]), Err(Error::KeysReplaced)));
+}
+
+#[test]
+fn managed_accounts_can_be_deleted_and_created_again() {
+    let provider = IdentityProvider::start();
+    let server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let (runtime, keys) = (Runtime::new().unwrap(), TempDir::new().unwrap());
+    let key_server = key_server(&provider, &runtime, &keys);
+    let (mut owner, _) = register(&server, "ada@example.org");
+    let id = owner.create_organization("Example").unwrap();
+    let settings = OrgSso {
+        key_server: Some(key_server),
+        ..sso(&provider)
+    };
+    owner.set_sso(&id, Some(settings)).unwrap();
+    let link = owner.invite(&id, "Bob").unwrap();
+    provider.set_user("bob", "bob@example.org");
+    let set_up = |directory: &TempDir| {
+        let mut setup = ManagedSetup::start(&link).unwrap();
+        setup.finish(&provider.browse(setup.url())).unwrap();
+        assert!(!setup.has_account());
+        setup
+            .open(directory.path(), "bob@example.org", PASSWORD, None)
+            .unwrap()
+    };
+    let directory = TempDir::new().unwrap();
+    let mut client = set_up(&directory);
+    let fingerprint = client.fingerprint();
+    assert!(matches!(
+        client.delete_account(PASSWORD),
+        Err(Error::KeyServerLogin)
+    ));
+    let login = client.start_key_login().unwrap();
+    let callback = provider.browse(login.url());
+    client.finish_key_login(&login, &callback).unwrap();
+    client.delete_account(PASSWORD).unwrap();
+    drop(client);
+    assert_ne!(set_up(&directory).fingerprint(), fingerprint);
 }
 
 #[test]

@@ -69,6 +69,9 @@ pub enum VaultError {
     LoginFailed(String),
     #[error("not permitted")]
     NotPermitted,
+    /// Owners of an organization cannot delete their account.
+    #[error("owners of an organization cannot delete their account")]
+    OwnsOrganization,
     #[error("the identity of this person has not been verified")]
     UnverifiedContact,
     #[error("the identity of this person has changed")]
@@ -101,6 +104,7 @@ impl From<Error> for VaultError {
             Error::MissingLogin => VaultError::MissingLogin,
             Error::Sso(error) => VaultError::LoginFailed(error.to_string()),
             Error::NotPermitted | Error::HomeVault => VaultError::NotPermitted,
+            Error::OwnsOrganization => VaultError::OwnsOrganization,
             Error::UnverifiedContact => VaultError::UnverifiedContact,
             Error::ChangedIdentity => VaultError::ChangedIdentity,
             Error::DeviceRemoved => VaultError::DeviceRemoved,

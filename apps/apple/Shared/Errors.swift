@@ -68,6 +68,11 @@ extension Error {
             String(localized: "The login did not work: \(message)")
         case .NotPermitted:
             String(localized: "Your role doesn’t allow this change.")
+        case .OwnsOrganization:
+            String(
+                localized:
+                    "You are an owner of an organization. Delete it, or let another owner change your role first."
+            )
         case .UnverifiedContact:
             String(localized: "Add this person as a contact first.")
         case .ChangedIdentity:

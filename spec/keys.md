@@ -225,11 +225,13 @@ Such an account works like one with separate passwords for each device in sectio
 
 2. It sends the ID token and `public_key` to `keys/open`. The key server verifies the token like in section 8 of [organizations](organizations.md), and that it is at most 10 minutes old. Each token works once.
 3. The answer is encrypted with HPKE base mode and suite 2. `info` is `vault/v1/key-server` and there is no associated data. It contains a ticket and, if the subject of the token has an account, its server, email address and logins. Somebody who only has the token cannot read it.
-4. With the ticket, `keys/store` replaces the logins within 15 minutes.
+4. With the ticket, `keys/store` replaces the logins within 15 minutes, and `keys/delete` deletes them.
 
 A login is a password with a Secret Key, and the hash of an account state. The key server has up to two, the newest one first. Before a client replaces the keys of an account, it stores the new login together with the current one. A new device tries them in this order. As soon as the main server has the new keys, the client stores the new login alone. Before a client creates an account, it stores the login without a hash, so that an interrupted attempt can be repeated, and adds the hash afterwards.
 
 A new device refuses the account if the main server does not show the state with this hash or one that follows it. It MUST NOT create an account if one of the logins has a hash, even if the main server accepts none of them. The main server can therefore not show the account as it was before its keys were replaced. It can still hide what has changed since then, as with every device that is set up without another one. If a change was interrupted before the current login was removed, this applies to the state before that change.
+
+When a user deletes the account, the client needs a ticket first. It calls `keys/delete` as soon as the main server has deleted the account, because the rule above would otherwise rule out another one.
 
 The key server encrypts what it stores with XChaCha20-Poly1305 and the associated data `["vault/v1/key-server/account", subject]`. It MUST NOT keep the key together with the database.
 

@@ -165,4 +165,15 @@ fn everyday_use() {
 
     third.run(&["forget"], &["y"]);
     assert!(!third.try_run(&["list"], &[PASSWORD]).0);
+
+    let fourth = Vault {
+        directory: &directory.path().join("fourth"),
+    };
+    let account = ["--server", &url, "--email", "ben@example.org"];
+    let register = [&["register"], &account[..]].concat();
+    fourth.run(&register, &["y"]);
+    assert!(!fourth.try_run(&["delete-account"], &[PASSWORD, "n"]).0);
+    fourth.run(&["delete-account"], &["y"]);
+    assert!(!fourth.try_run(&["list"], &[PASSWORD]).0);
+    fourth.run(&register, &["y"]);
 }

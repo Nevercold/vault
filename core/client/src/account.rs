@@ -11,13 +11,13 @@ use vault_model::ClockSource;
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::{Value, record};
-use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Role, Signed};
+use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, OrgRole, Role, Signed};
 use zeroize::Zeroizing;
 
 use crate::client::now;
 use crate::kit::{Kit, PasswordKind, Passwords};
 use crate::store::{NextLogin, Profile, State, Store};
-use crate::transport::{Http, Transport, call};
+use crate::transport::{Http, Transport, call, server_info};
 use crate::vault::{Change, Keys, LocalVault, own_grant};
 use crate::{Client, Error, check_password};
 
@@ -987,6 +987,38 @@ impl Client {
     pub fn set_push(&mut self, handle: Option<String>) -> Result<(), Error> {
         self.call(&api::SetPush { handle })?;
         Ok(())
+    }
+
+    /// Deletes the account with all vaults the user owns from the server and
+    /// from this device. The client must not be used afterwards. Fails with
+    /// [`Error::OwnsOrganization`] for owners.
+    pub fn delete_account(&mut self, password: &str) -> Result<(), Error> {
+        self.require_key_login()?;
+        let capabilities = server_info(self.server())?.capabilities;
+        if !capabilities.iter().any(|c| c == api::ACCOUNT_DELETION) {
+            return Err(Error::Response);
+        }
+        self.reconnect(password, None)?;
+        // Problems with single vaults do not matter anymore.
+        self.sync()?;
+        let mut organizations = self.organizations();
+        organizations.retain(|organization| organization.available);
+        if organizations.iter().any(|o| o.role == Some(OrgRole::Owner)) {
+            return Err(Error::OwnsOrganization);
+        }
+        for organization in organizations {
+            // Lets the others replace the keys right away. If it does not work,
+            // an admin still can remove the account.
+            if let Err(Error::Network(e)) = self.leave_organization(&organization.id) {
+                return Err(Error::Network(e));
+            }
+        }
+        match self.call(&api::DeleteAccount {}) {
+            Err(Error::Refused(ErrorCode::Forbidden)) => return Err(Error::OwnsOrganization),
+            result => result?,
+        };
+        self.delete_stored_keys();
+        self.clear()
     }
 
     /// Ends the session on the server. Local data stays.

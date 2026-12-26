@@ -263,6 +263,21 @@ impl App {
         Ok(())
     }
 
+    fn delete(&self, request: api::DeleteKeys) -> Result<api::Empty, Error> {
+        let ticket = {
+            let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
+            tickets
+                .remove(&request.ticket)
+                .filter(|ticket| ticket.created.elapsed() < TICKET_LIFETIME)
+                .ok_or(ErrorCode::Unauthorized)?
+        };
+        let database = self.database.lock().unwrap_or_else(PoisonError::into_inner);
+        if remove(&database, &ticket.subject)? {
+            tracing::info!("deleted the keys of {}", ticket.subject);
+        }
+        Ok(api::Empty {})
+    }
+
     fn store(&self, request: api::StoreKeys) -> Result<api::Empty, Error> {
         let (subject, verified_email) = {
             let tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
@@ -324,9 +339,13 @@ pub async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), Error> {
     let store = |State(app), ConnectInfo(peer): Peer, headers, body| {
         run(app, peer, headers, body, App::store)
     };
+    let delete = |State(app), ConnectInfo(peer): Peer, headers, body| {
+        run(app, peer, headers, body, App::delete)
+    };
     let router = Router::new()
         .route(api::OpenKeys::PATH, post(open))
         .route(api::StoreKeys::PATH, post(store))
+        .route(api::DeleteKeys::PATH, post(delete))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(app);
     Ok(vault_http::serve(listener, router, behind_proxy).await?)

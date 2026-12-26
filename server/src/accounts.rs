@@ -6,7 +6,7 @@ use vault_crypto::{KeyBundle, Level};
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::Value;
-use vault_state::{AccountChain, AccountState, Hash, Id, Kind, Signed};
+use vault_state::{AccountChain, AccountState, Hash, Id, Kind, OrgRole, Role, Signed};
 
 use crate::app::{App, LoginAttempt, ensure, now, random};
 use crate::organizations;
@@ -243,7 +243,8 @@ impl App {
         )?;
         let requested = request.user_id.0;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1)",
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1
+                UNION ALL SELECT 1 FROM deleted_users WHERE id = ?1)",
             [requested],
             |row| row.get(0),
         )?;
@@ -299,7 +300,8 @@ impl App {
         let new = request.credentials;
         let fingerprint = check_credentials(&user_id, &new)?;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 OR email = ?2)",
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 OR email = ?2
+                UNION ALL SELECT 1 FROM deleted_users WHERE id = ?1)",
             params![user_id, email],
             |row| row.get(0),
         )?;
@@ -539,6 +541,37 @@ pub(crate) fn get(tx: &Transaction, session: &Session) -> Result<api::Account, E
             })
         },
     )?)
+}
+
+/// Deletes everything about a user except for what others have signed. Vaults
+/// the user owns disappear for all members.
+pub(crate) fn delete(tx: &Transaction, session: &Session) -> Result<api::Empty, Error> {
+    session.require_fresh()?;
+    let user_id = session.user_id;
+    // The other owners have to replace the root key first. Without any, nobody
+    // could manage the organization anymore.
+    let is_owner: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_members WHERE user_id = ?1 AND role = ?2)",
+        params![user_id, OrgRole::Owner as i64],
+        |row| row.get(0),
+    )?;
+    ensure(!is_owner, ErrorCode::Forbidden)?;
+    tx.execute(
+        "DELETE FROM vaults WHERE org_id IS NULL
+         AND id IN (SELECT vault_id FROM members WHERE user_id = ?1 AND role = ?2)",
+        params![user_id, Role::Owner as i64],
+    )?;
+    for query in [
+        "DELETE FROM members WHERE user_id = ?1",
+        "DELETE FROM grants WHERE user_id = ?1",
+        "DELETE FROM org_members WHERE user_id = ?1",
+        "DELETE FROM org_logins WHERE user_id = ?1",
+        "INSERT INTO deleted_users (id) VALUES (?1)",
+        "DELETE FROM users WHERE id = ?1",
+    ] {
+        tx.execute(query, [user_id])?;
+    }
+    Ok(api::Empty {})
 }
 
 pub(crate) fn append(

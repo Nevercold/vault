@@ -41,6 +41,7 @@ The message types are defined in `core/protocol`, which client and server share.
 | `login/start`, `login/finish` | | OPAQUE login with the password or the recovery key |
 | `logout` | S | Ends the session |
 | `account/get` | S | Wraps, encrypted private keys, key bundle, OPAQUE records and all account states |
+| `account/delete` | S | Deletes the account |
 | `account/states` | S | Appends signed account states |
 | `account/credentials/start`, `account/credentials/finish` | S | Replaces credentials and rotates vault keys |
 | `account/identity` | S | Replaces the identity key, all credentials and the user's own vaults |
@@ -57,6 +58,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - `account/credentials/finish` needs a fresh login. It contains all vault pushes that belong to the rotation, so either everything changes or nothing. If the password wrap differs from the stored one, all other sessions end and all wraps under the old `account_key` are deleted.
 - With the registration mode `organizations`, `register/finish` accepts the id of an open invitation instead of a code, if the organization has an identity provider.
 - `account/identity` needs a fresh login, and new registrations from `account/credentials/start`. It contains a new chain of account states and a replacement for every vault the user owns, together with the manifest that was copied. If the user owns other vaults or one of them has changed, the call fails with `conflict`. The new vaults take over the blobs they refer to, which were uploaded to the old ones. All other sessions end.
+- `account/delete` needs a fresh login. It fails with `forbidden` if the user is an owner of an organization. The server deletes the vaults the user owns for all members, everything else about the user, and emergency access in both directions. Lists of members that others have signed still contain the `user_id`. The server therefore keeps it and never accepts it for a new account. The email address is free again. Clients leave all organizations first, so that the keys get replaced. The capability `account-deletion` in `/api/info` says that the server knows this call.
 - For unknown email addresses `login/start` returns a stable fake `user_id` and the current level. The login then fails in the second step like one with a wrong password.
 - `register/start` does not reveal whether a `user_id` is taken. The call then works with another id, so nobody can test the password of an account with it.
 - `reconcile/start` answers `forbidden` for unknown ids, like for accounts that are not `pending`.
@@ -193,6 +195,8 @@ The server takes the client address from `X-Forwarded-For` only if it is configu
 ## 9. Restore
 
 Restoring a backup sets all accounts to `pending` and deletes all sessions. Logins fail with `reconcile_required` until a device has shown the newest account state.
+
+An account that was deleted after the backup comes back as `pending`. Nobody can use it unless one of its devices still has the account and shows its state.
 
 A backup can bring back what someone has ended since. The server therefore also forgets requests for emergency access, tokens for SCIM, logins at identity providers, invite codes and queued notifications.
 

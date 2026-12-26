@@ -236,6 +236,22 @@ final class AppModel {
         phase = .welcome
     }
 
+    /// Deletes the account from the server as well.
+    func deleteAccount(password: String) async throws {
+        guard let session else { return }
+        watchTask?.cancel()
+        await syncTask?.value
+        do {
+            try await inBackground { try session.deleteAccount(password: password) }
+        } catch {
+            sync()
+            throw error
+        }
+        forgetAccount()
+        lock()
+        phase = .welcome
+    }
+
     /// For a forgotten password. The recovery key works on the welcome screen.
     func removeLockedAccount() async throws {
         guard case .locked = phase else { return }

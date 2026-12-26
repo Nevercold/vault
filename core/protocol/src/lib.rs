@@ -21,6 +21,8 @@ pub const MAX_PAIRING_REQUEST: usize = 2 * MAX_PAIRING_MESSAGE;
 pub const MAX_HASHES: usize = 200_000;
 /// Most handles in one request to a relay.
 pub const MAX_PUSH: usize = 100;
+/// Capability of servers that know [`DeleteAccount`].
+pub const ACCOUNT_DELETION: &str = "account-deletion";
 /// Messages in one exchange between two devices.
 pub const PAIRING_STEPS: usize = 4;
 
@@ -49,6 +51,7 @@ calls! {
     LoginFinish => Empty, "login/finish", MAX_SMALL_REQUEST;
     Logout => Empty, "logout", MAX_SMALL_REQUEST;
     GetAccount => Account, "account/get", MAX_SMALL_REQUEST;
+    DeleteAccount => Empty, "account/delete", MAX_SMALL_REQUEST;
     AppendStates => Empty, "account/states";
     CredentialsStart => RegisterStarted, "account/credentials/start", MAX_SMALL_REQUEST;
     ReplaceCredentials => Empty, "account/credentials/finish";
@@ -89,6 +92,7 @@ calls! {
     ReceivePairing => PairingMessage, "pairing/receive", MAX_SMALL_REQUEST;
     OpenKeys => SealedKeys, "keys/open", MAX_SMALL_REQUEST;
     StoreKeys => Empty, "keys/store", MAX_SMALL_REQUEST;
+    DeleteKeys => Empty, "keys/delete", MAX_SMALL_REQUEST;
     SetPush => Empty, "push/set", MAX_SMALL_REQUEST;
     RegisterPush => PushHandle, "push/register", MAX_SMALL_REQUEST;
     SendPush => PushSent, "push/send", MAX_SMALL_REQUEST;
@@ -238,6 +242,11 @@ pub struct Account {
     pub credentials: Credentials,
     pub states: Vec<Bytes>,
 }
+
+/// Deletes the account and all vaults the user owns. Not possible for owners of
+/// an organization.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteAccount {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppendStates {
@@ -767,7 +776,7 @@ pub struct SealedKeys {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OpenedKeys {
-    /// For [`StoreKeys`].
+    /// For [`StoreKeys`] and [`DeleteKeys`].
     pub ticket: Hash,
     pub account: Option<ManagedAccount>,
 }
@@ -777,6 +786,12 @@ pub struct OpenedKeys {
 pub struct StoreKeys {
     pub ticket: Hash,
     pub account: ManagedAccount,
+}
+
+/// For an account that does not exist anymore. Uses up the ticket.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DeleteKeys {
+    pub ticket: Hash,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

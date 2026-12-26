@@ -260,6 +260,7 @@ private struct AccountSettings: View {
     @State private var isKeyVisible = false
     @State private var isRemoving = false
     @State private var isChangingPassword = false
+    @State private var isDeleting = false
 
     private var kind: PasswordKind { model.snapshot.passwordKind }
 
@@ -324,9 +325,13 @@ private struct AccountSettings: View {
                     Text("Do this if someone had access to one of your devices while Vault was unlocked.")
                         .foregroundStyle(.secondary)
                 }
+                Section {
+                    Button("Delete Account…", role: .destructive) { isDeleting = true }
+                }
             }
             .sheet(item: $newKeys) { NewKeysForm(reason: $0) }
             .sheet(isPresented: $isChangingPassword) { DevicePasswordForm() }
+            .sheet(isPresented: $isDeleting) { DeleteAccountForm() }
             .alert("Remove the account from this Mac?", isPresented: $isRemoving) {
                 Button("Cancel", role: .cancel) {}
                 Button("Remove") {
@@ -382,6 +387,35 @@ private struct DevicePasswordForm: View {
                     .withoutAutoFill()
             } footer: {
                 Text("Use at least 12 characters that are hard to guess. Your other devices keep their own passwords.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct DeleteAccountForm: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.webAuthenticationSession) private var browser
+    @State private var password = ""
+
+    var body: some View {
+        ActionForm(title: "Delete Account", action: "Delete", isValid: !password.isEmpty) {
+            if model.snapshot.isManaged {
+                guard try await model.logInToKeyServer(in: browser) else { throw CancellationError() }
+            }
+            try await model.deleteAccount(password: password)
+        } content: {
+            Section {
+                Text(
+                    "Your account and your vaults are deleted from the server, also for people you share them with. You leave your organizations. This can’t be undone."
+                )
+                Text("Export your items first if you want to keep them.")
+            }
+            Section {
+                SecureField("Password", text: $password)
+                    .withoutAutoFill()
+            } footer: {
+                Text("Your other devices keep their copy until you remove the account there.")
                     .foregroundStyle(.secondary)
             }
         }

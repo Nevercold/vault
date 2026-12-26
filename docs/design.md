@@ -142,6 +142,10 @@ The client registers with OPAQUE again and rotates the `account_key` and the `va
 
 Using the recovery key runs the same rotation, and also replaces the Secret Key and both kits.
 
+### Deleting an account
+
+The app deletes the account from the server after asking for the password. The user's own vaults disappear for everyone they were shared with, but others keep the copies on their devices. The user leaves all organizations before that. Owners of an organization first have to delete it or let another owner change their role, because the root key has to be replaced without them. Other devices of the user keep their local copy until it is removed there. Backups of the server contain the encrypted data until they expire.
+
 ### Lost or stolen device
 
 The app offers two levels. In both, the device is removed from the account state, its sessions end, the Secret Key and `account_key` are replaced, and the user's own vaults are re-encrypted. For shared vaults, the user rotates the key if they manage the vault. Otherwise the managers are asked to.

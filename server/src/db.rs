@@ -273,6 +273,10 @@ const MIGRATIONS: &[&str] = &[
             "removed", "DELETE ON users", "OLD";
         ),
     ),
+    // Signed lists still name these ids, so nobody may take one over.
+    "
+    CREATE TABLE deleted_users (id BLOB PRIMARY KEY) STRICT;
+",
 ];
 
 pub struct Database(pub(crate) Connection);

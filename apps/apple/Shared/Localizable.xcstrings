@@ -6267,6 +6267,66 @@
           }
         }
       }
+    },
+    "Delete Account…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account löschen …"
+          }
+        }
+      }
+    },
+    "Delete Account" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account löschen"
+          }
+        }
+      }
+    },
+    "Your account and your vaults are deleted from the server, also for people you share them with. You leave your organizations. This can’t be undone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Account und deine Tresore werden vom Server gelöscht, auch für Personen, mit denen du sie teilst. Du verlässt deine Organisationen. Das kann nicht rückgängig gemacht werden."
+          }
+        }
+      }
+    },
+    "Export your items first if you want to keep them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportiere vorher deine Einträge, wenn du sie behalten willst."
+          }
+        }
+      }
+    },
+    "Your other devices keep their copy until you remove the account there." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine anderen Geräte behalten ihre Kopie, bis du den Account dort entfernst."
+          }
+        }
+      }
+    },
+    "You are an owner of an organization. Delete it, or let another owner change your role first." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du bist Eigentümer einer Organisation. Lösche sie zuerst oder lass einen anderen Eigentümer deine Rolle ändern."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

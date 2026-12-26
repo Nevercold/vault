@@ -66,6 +66,7 @@ fn router(app: Arc<App>) -> Router {
     r = private::<api::SetPush>(r, push::set);
     r = private::<api::Logout>(r, |_, tx, s, _| accounts::logout(tx, s));
     r = private::<api::GetAccount>(r, |_, tx, s, _| accounts::get(tx, s));
+    r = private::<api::DeleteAccount>(r, |_, tx, s, _| accounts::delete(tx, s));
     r = private::<api::AppendStates>(r, |app, tx, s, c| {
         storage::limited(
             tx,
@@ -262,6 +263,7 @@ fn token(headers: &HeaderMap) -> Result<[u8; 32], Error> {
 
 async fn info(State(app): State<Arc<App>>) -> Json<api::Info> {
     let mut capabilities = vec!["sharing", "pairing", "emergency", "organizations"];
+    capabilities.push(api::ACCOUNT_DELETION);
     if !app.config.sso_issuers.is_empty() {
         capabilities.push("sso");
     }

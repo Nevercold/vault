@@ -382,8 +382,8 @@ impl Client {
         }
     }
 
-    /// Necessary before all changes of the keys of a managed account, which
-    /// otherwise fail with [`Error::KeyServerLogin`].
+    /// Necessary before all changes of the keys of a managed account and before
+    /// deleting it, which otherwise fail with [`Error::KeyServerLogin`].
     pub fn start_key_login(&self) -> Result<KeyLogin, Error> {
         KeyLogin::start(self.key_server().ok_or(Error::NoKeyServer)?)
     }
@@ -408,6 +408,16 @@ impl Client {
             return Err(Error::KeyServerLogin);
         }
         Ok(())
+    }
+
+    /// Without this, the person could not create another account later. The
+    /// keys are worthless, so it does not matter much if it fails.
+    pub(crate) fn delete_stored_keys(&mut self) {
+        if let Some(KeyTicket { server, ticket }) = self.key_ticket.take()
+            && let Ok(http) = Http::new(&server.address)
+        {
+            let _ = call(&http, None, &api::DeleteKeys { ticket });
+        }
     }
 
     fn current_login(&self) -> Option<api::ManagedLogin> {
