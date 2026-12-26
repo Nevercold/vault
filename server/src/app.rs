@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::Transaction;
 use tokio::sync::watch;
 use vault_crypto::opaque::{PendingLogin, Server as Opaque};
+use vault_http::RateLimit;
 use vault_protocol::{ErrorCode, RegistrationMode};
 use vault_sso::Verifier;
 use vault_state::{Hash, Id};
 
-use crate::limits::{Pending, RateLimit, Waiting};
+use crate::limits::{Pending, Waiting};
 use crate::pairings::Pairings;
 use crate::{Database, Error, backup, db, organizations};
 
@@ -47,6 +48,8 @@ pub struct App {
     pub(crate) attempts_by_email: RateLimit<String>,
     pub(crate) attempts_by_address: RateLimit<IpAddr>,
     pub(crate) waiting: Arc<Waiting>,
+    /// Large requests, which are kept in memory.
+    pub(crate) uploads: Arc<Waiting>,
     database: Mutex<Database>,
     /// Notified after every transaction that wrote something.
     changes: watch::Sender<()>,
@@ -69,6 +72,7 @@ impl App {
             attempts_by_email: RateLimit::new(10, minute),
             attempts_by_address: RateLimit::new(60, minute),
             waiting: Arc::default(),
+            uploads: Arc::default(),
             database: Mutex::new(database),
             changes: watch::Sender::new(()),
         }))

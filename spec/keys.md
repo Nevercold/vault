@@ -223,7 +223,7 @@ Such an account works like one with separate passwords for each device in sectio
    nonce = hex(SHA-256(CBOR(["vault/v1/key-server", public_key])))
    ```
 
-2. It sends the ID token and `public_key` to `keys/open`. The key server verifies the token like in section 8 of [organizations](organizations.md), and that it is at most 10 minutes old.
+2. It sends the ID token and `public_key` to `keys/open`. The key server verifies the token like in section 8 of [organizations](organizations.md), and that it is at most 10 minutes old. Each token works once.
 3. The answer is encrypted with HPKE base mode and suite 2. `info` is `vault/v1/key-server` and there is no associated data. It contains a ticket and, if the subject of the token has an account, its server, email address and logins. Somebody who only has the token cannot read it.
 4. With the ticket, `keys/store` replaces the logins within 15 minutes.
 

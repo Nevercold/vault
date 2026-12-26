@@ -3,20 +3,22 @@
 //! Whoever runs this can open these accounts.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use axum::{Router, body::Bytes};
+use axum::{Router, body::Body};
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::net::TcpListener;
-use vault_crypto::{KeyServerAnswer, StorageKey, key_server_nonce, random};
+use vault_crypto::{KeyServerAnswer, StorageKey, blob_hash, key_server_nonce, random};
+use vault_http::{RateLimit, client_address, read_body};
 use vault_protocol::{self as api, Call, ErrorCode};
-use vault_sso::{Expected, Verifier};
+use vault_sso::{Claims, Expected, Verifier};
 use zeroize::Zeroizing;
 
 /// Tokens are sent right after the login.
@@ -24,7 +26,8 @@ const MAX_AGE: u64 = 10 * 60;
 /// Enough time to replace all keys of an account.
 const TICKET_LIFETIME: Duration = Duration::from_secs(15 * 60);
 const MAX_TICKETS: usize = 10_000;
-const MAX_BODY: usize = 64 << 10;
+/// Longer than a token is accepted.
+const TOKEN_LIFETIME: Duration = Duration::from_secs(2 * MAX_AGE);
 const MAX_LOGINS: usize = 2;
 const MAX_EMAIL: usize = 254;
 const PURPOSE: &str = "vault/v1/key-server/account";
@@ -61,6 +64,9 @@ impl IntoResponse for Error {
             Error::Rejected(ErrorCode::Unauthorized) => {
                 (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized)
             }
+            Error::Rejected(ErrorCode::TooManyRequests) => {
+                (StatusCode::TOO_MANY_REQUESTS, ErrorCode::TooManyRequests)
+            }
             Error::Rejected(code) => (StatusCode::BAD_REQUEST, code),
             other => {
                 tracing::error!("{other}");
@@ -77,6 +83,16 @@ impl IntoResponse for Error {
 pub struct Config {
     pub issuer: String,
     pub client_id: String,
+    /// Take the client address from the last `X-Forwarded-For` entry.
+    pub behind_proxy: bool,
+}
+
+/// Who may store something.
+struct Ticket {
+    subject: String,
+    /// From the identity provider.
+    email: Option<String>,
+    created: Instant,
 }
 
 pub struct StoredAccount {
@@ -91,8 +107,15 @@ pub struct App {
     key: StorageKey,
     verifier: Verifier,
     database: Mutex<Connection>,
-    /// Who may store something, by ticket.
-    tickets: Mutex<HashMap<api::Hash, (String, Instant)>>,
+    tickets: Mutex<HashMap<api::Hash, Ticket>>,
+    /// Hashes of the tokens that were used, because each one only works once.
+    used: Mutex<HashMap<[u8; 32], Instant>>,
+    by_address: RateLimit<IpAddr>,
+    by_subject: RateLimit<String>,
+}
+
+fn is_valid_email(email: &str) -> bool {
+    email.len() <= MAX_EMAIL && !email.contains(char::is_control)
 }
 
 fn now() -> u64 {
@@ -157,6 +180,9 @@ impl App {
             verifier: Verifier::default(),
             database: Mutex::new(database),
             tickets: Mutex::default(),
+            used: Mutex::default(),
+            by_address: RateLimit::new(60, Duration::from_secs(60)),
+            by_subject: RateLimit::new(20, Duration::from_secs(MAX_AGE)),
         })
     }
 
@@ -170,17 +196,21 @@ impl App {
             max_age: MAX_AGE,
         };
         let claims = self.verifier.verify(&request.id_token, &expected);
-        let subject = match claims {
-            Ok(claims) => claims.subject,
+        let claims = match claims {
+            Ok(claims) => claims,
             Err(vault_sso::Error::Network(error)) => return Err(Error::Internal(error)),
             Err(error) => {
                 tracing::warn!("rejected a login: {error}");
                 return Err(ErrorCode::Unauthorized.into());
             }
         };
-        let account = self.find(&subject)?;
+        self.use_token(&request.id_token)?;
+        if !self.by_subject.allow(claims.subject.clone()) {
+            return Err(ErrorCode::TooManyRequests.into());
+        }
+        let account = self.find(&claims.subject)?;
         let ticket = api::Hash::from(random::<32>()?);
-        self.add_ticket(ticket, subject)?;
+        self.add_ticket(ticket, claims)?;
         let answer = serde_json::to_vec(&api::OpenedKeys { ticket, account });
         let answer = Zeroizing::new(answer.map_err(|e| Error::Internal(e.to_string()))?);
         let sealed = KeyServerAnswer::seal(&request.public_key.0, &answer)
@@ -189,6 +219,15 @@ impl App {
             encapsulated: sealed.encapsulated.into(),
             ciphertext: sealed.ciphertext.into(),
         })
+    }
+
+    fn use_token(&self, token: &str) -> Result<(), Error> {
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        used.retain(|_, first| first.elapsed() < TOKEN_LIFETIME);
+        match used.insert(blob_hash(token.as_bytes()), Instant::now()) {
+            None => Ok(()),
+            Some(_) => Err(ErrorCode::Unauthorized.into()),
+        }
     }
 
     fn find(&self, subject: &str) -> Result<Option<api::ManagedAccount>, Error> {
@@ -206,33 +245,36 @@ impl App {
         Ok(Some(account))
     }
 
-    fn add_ticket(&self, ticket: api::Hash, subject: String) -> Result<(), Error> {
+    fn add_ticket(&self, ticket: api::Hash, claims: Claims) -> Result<(), Error> {
         let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
         // One for each person, so that nobody can fill the table alone.
-        tickets
-            .retain(|_, (owner, created)| created.elapsed() < TICKET_LIFETIME && *owner != subject);
+        tickets.retain(|_, ticket| {
+            ticket.created.elapsed() < TICKET_LIFETIME && ticket.subject != claims.subject
+        });
         if tickets.len() >= MAX_TICKETS {
             return Err(ErrorCode::TooManyRequests.into());
         }
-        tickets.insert(ticket, (subject, Instant::now()));
+        let entry = Ticket {
+            subject: claims.subject,
+            email: claims.email.filter(|email| is_valid_email(email)),
+            created: Instant::now(),
+        };
+        tickets.insert(ticket, entry);
         Ok(())
     }
 
     fn store(&self, request: api::StoreKeys) -> Result<api::Empty, Error> {
-        let subject = {
+        let (subject, verified_email) = {
             let tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
             tickets
                 .get(&request.ticket)
-                .filter(|(_, created)| created.elapsed() < TICKET_LIFETIME)
-                .map(|(subject, _)| subject.clone())
+                .filter(|ticket| ticket.created.elapsed() < TICKET_LIFETIME)
+                .map(|ticket| (ticket.subject.clone(), ticket.email.clone()))
                 .ok_or(ErrorCode::Unauthorized)?
         };
         // It is only shown to the operator, who must be able to rely on the list.
-        let email = &request.account.email;
-        if !(1..=MAX_LOGINS).contains(&request.account.logins.len())
-            || email.len() > MAX_EMAIL
-            || email.contains(char::is_control)
-        {
+        let email = verified_email.as_ref().unwrap_or(&request.account.email);
+        if !(1..=MAX_LOGINS).contains(&request.account.logins.len()) || !is_valid_email(email) {
             return Err(ErrorCode::Invalid.into());
         }
         let account = serde_json::to_vec(&request.account);
@@ -242,23 +284,30 @@ impl App {
         database.execute(
             "INSERT OR REPLACE INTO accounts (subject, email, data, updated_at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![subject, request.account.email, sealed, now() as i64],
+            params![subject, email, sealed, now() as i64],
         )?;
-        tracing::info!("stored the keys of {}", request.account.email);
+        tracing::info!("stored the keys of {email}");
         Ok(api::Empty {})
     }
 }
 
 async fn run<C>(
     app: Arc<App>,
-    body: Bytes,
+    peer: SocketAddr,
+    headers: HeaderMap,
+    body: Body,
     f: fn(&App, C) -> Result<C::Response, Error>,
 ) -> Result<Json<C::Response>, Error>
 where
     C: Call + Send + 'static,
     C::Response: Send + 'static,
 {
-    let request = api::parse_request(&body)?;
+    let address = client_address(peer.ip(), &headers, app.config.behind_proxy);
+    if !app.by_address.allow(address) {
+        return Err(ErrorCode::TooManyRequests.into());
+    }
+    let body = read_body(body, C::MAX_REQUEST).await;
+    let request = api::parse_request(&body.ok_or(ErrorCode::Malformed)?)?;
     tokio::task::spawn_blocking(move || f(&app, request))
         .await
         .map_err(|e| Error::Internal(e.to_string()))?
@@ -267,30 +316,18 @@ where
 
 /// Runs until the process is asked to stop.
 pub async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), Error> {
-    let open = |State(app): State<Arc<App>>, body: Bytes| run(app, body, App::open);
-    let store = |State(app): State<Arc<App>>, body: Bytes| run(app, body, App::store);
+    type Peer = ConnectInfo<SocketAddr>;
+    let behind_proxy = app.config.behind_proxy;
+    let open = |State(app), ConnectInfo(peer): Peer, headers, body| {
+        run(app, peer, headers, body, App::open)
+    };
+    let store = |State(app), ConnectInfo(peer): Peer, headers, body| {
+        run(app, peer, headers, body, App::store)
+    };
     let router = Router::new()
         .route(api::OpenKeys::PATH, post(open))
         .route(api::StoreKeys::PATH, post(store))
         .route("/healthz", get(|| async { "ok" }))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(app);
-    axum::serve(listener, router)
-        .with_graceful_shutdown(stopped())
-        .await?;
-    Ok(())
-}
-
-async fn stopped() {
-    let interrupt = tokio::signal::ctrl_c();
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => signal.recv().await,
-            Err(_) => std::future::pending().await,
-        }
-    };
-    tokio::select! {
-        _ = interrupt => {}
-        _ = terminate => {}
-    }
+    Ok(vault_http::serve(listener, router, behind_proxy).await?)
 }

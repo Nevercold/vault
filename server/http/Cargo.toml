@@ -1,0 +1,23 @@
+[package]
+name = "vault-http"
+description = "What the servers have in common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[dependencies]
+axum = "0.8"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1.55", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tower-service = "0.3"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["io-util", "test-util"] }
+
+[lints]
+workspace = true

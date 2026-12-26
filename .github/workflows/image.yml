@@ -28,14 +28,6 @@ jobs:
           - { arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      amd64: ${{ steps.push.outputs.amd64 }}
-      arm64: ${{ steps.push.outputs.arm64 }}
-    env:
-      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,18 +46,21 @@ jobs:
           done
           docker logs server
           exit 1
-      - name: Publish for this architecture
-        id: push
+      # The job that runs the build cannot publish anything.
+      - name: Save it
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
-          TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag server "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH"
-          docker push "$IMAGE:${GITHUB_REF_NAME#v}-$ARCH"
-          digest=$(docker image inspect server --format '{{json .RepoDigests}}' \
-            | jq -er --arg image "$IMAGE@" '.[] | select(startswith($image)) | ltrimstr($image)')
-          echo "$ARCH=$digest" >> "$GITHUB_OUTPUT"
+          docker tag server "server-$ARCH"
+          docker save "server-$ARCH" -o "$ARCH.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 1
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -78,18 +73,34 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Combine the architectures
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+      - name: Publish the image
         id: combine
         env:
           TOKEN: ${{ github.token }}
-          AMD64: ${{ needs.build.outputs.amd64 }}
-          ARM64: ${{ needs.build.outputs.arm64 }}
         run: |
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           version="${GITHUB_REF_NAME#v}"
+          number='(0|[1-9][0-9]*)'
+          if [[ ! "$version" =~ ^$number\.$number\.$number(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "This is not a version: $version" >&2
+            exit 1
+          fi
           tags=(-t "$IMAGE:$version")
           # Versions like 1.0.0-beta.1 do not become the latest one.
           if [[ "$version" != *-* ]]; then tags+=(-t "$IMAGE:latest"); fi
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          push() {
+            docker load -i "$1.tar" >&2
+            docker tag "server-$1" "$IMAGE:$version-$1"
+            docker push "$IMAGE:$version-$1" >&2
+            docker image inspect "$IMAGE:$version-$1" --format '{{json .RepoDigests}}' \
+              | jq -er --arg image "$IMAGE@" '.[] | select(startswith($image)) | ltrimstr($image)'
+          }
+          AMD64=$(push amd64)
+          ARM64=$(push arm64)
           # By digest, because tags can be replaced in the meantime.
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           digest=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -er .digest)

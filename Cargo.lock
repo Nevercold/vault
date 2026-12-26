@@ -4093,6 +4093,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vault-http"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "tokio",
+ "tower-service",
+ "tracing",
+]
+
+[[package]]
 name = "vault-key-server"
 version = "0.0.0"
 dependencies = [
@@ -4106,6 +4119,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vault-crypto",
+ "vault-http",
  "vault-protocol",
  "vault-sso",
  "zeroize",
@@ -4151,6 +4165,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vault-crypto",
+ "vault-http",
  "vault-protocol",
 ]
 
@@ -4174,6 +4189,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "vault-crypto",
+ "vault-http",
  "vault-protocol",
  "vault-sso",
  "vault-state",

@@ -10,10 +10,15 @@ use serde::{Deserialize, Serialize};
 pub const MAX_BODY: usize = 32 << 20;
 /// For calls that only need a few ids, tokens or keys.
 pub const MAX_SMALL_REQUEST: usize = 64 << 10;
+/// For calls without a session, and those with lists of ids or states.
+pub const MAX_MEDIUM_REQUEST: usize = 4 << 20;
 pub const MAX_BLOB: usize = 2 << 20;
 /// Most blobs that can be requested at once.
 pub const MAX_FETCH: usize = 16;
 pub const MAX_PAIRING_MESSAGE: usize = 256 << 10;
+pub const MAX_PAIRING_REQUEST: usize = 2 * MAX_PAIRING_MESSAGE;
+/// Most hashes of blobs in one list.
+pub const MAX_HASHES: usize = 200_000;
 /// Most handles in one request to a relay.
 pub const MAX_PUSH: usize = 100;
 /// Messages in one exchange between two devices.
@@ -39,7 +44,7 @@ macro_rules! calls {
 
 calls! {
     RegisterStart => RegisterStarted, "register/start", MAX_SMALL_REQUEST;
-    RegisterFinish => Empty, "register/finish";
+    RegisterFinish => Empty, "register/finish", MAX_MEDIUM_REQUEST;
     LoginStart => LoginStarted, "login/start", MAX_SMALL_REQUEST;
     LoginFinish => Empty, "login/finish", MAX_SMALL_REQUEST;
     Logout => Empty, "logout", MAX_SMALL_REQUEST;
@@ -49,7 +54,7 @@ calls! {
     ReplaceCredentials => Empty, "account/credentials/finish";
     ReplaceIdentity => Empty, "account/identity";
     ReconcileStart => ReconcileStarted, "reconcile/start", MAX_SMALL_REQUEST;
-    ReconcileFinish => Reconciled, "reconcile/finish";
+    ReconcileFinish => Reconciled, "reconcile/finish", MAX_MEDIUM_REQUEST;
     FindUser => User, "user/find", MAX_SMALL_REQUEST;
     ListVaults => Vaults, "vault/list", MAX_SMALL_REQUEST;
     CreateVault => Empty, "vault/create";
@@ -60,9 +65,9 @@ calls! {
     FetchBlobs => Blobs, "vault/blobs/get", MAX_SMALL_REQUEST;
     FindMissingBlobs => MissingBlobs, "vault/blobs/missing";
     UploadBlobs => Empty, "vault/blobs/put";
-    WaitForChanges => Changed, "changes";
+    WaitForChanges => Changed, "changes", MAX_MEDIUM_REQUEST;
     ListEmergency => Emergency, "emergency/list", MAX_SMALL_REQUEST;
-    PutEmergency => Empty, "emergency/put";
+    PutEmergency => Empty, "emergency/put", MAX_MEDIUM_REQUEST;
     DeleteEmergency => Empty, "emergency/delete", MAX_SMALL_REQUEST;
     RequestEmergency => Empty, "emergency/request", MAX_SMALL_REQUEST;
     RefuseEmergency => Empty, "emergency/refuse", MAX_SMALL_REQUEST;
@@ -76,11 +81,11 @@ calls! {
     ListOrgVaults => OrgVaults, "organization/vaults", MAX_SMALL_REQUEST;
     CreateInvitation => Empty, "organization/invitations/create", MAX_SMALL_REQUEST;
     DeleteInvitation => Empty, "organization/invitations/delete", MAX_SMALL_REQUEST;
-    JoinOrganization => Empty, "organization/join";
-    LogInToOrganization => Empty, "organization/login";
+    JoinOrganization => Empty, "organization/join", MAX_SMALL_REQUEST;
+    LogInToOrganization => Empty, "organization/login", MAX_SMALL_REQUEST;
     SetProvisioning => Provisioning, "organization/provisioning", MAX_SMALL_REQUEST;
-    OpenPairing => Empty, "pairing/open";
-    SendPairing => Empty, "pairing/send";
+    OpenPairing => Empty, "pairing/open", MAX_PAIRING_REQUEST;
+    SendPairing => Empty, "pairing/send", MAX_PAIRING_REQUEST;
     ReceivePairing => PairingMessage, "pairing/receive", MAX_SMALL_REQUEST;
     OpenKeys => SealedKeys, "keys/open", MAX_SMALL_REQUEST;
     StoreKeys => Empty, "keys/store", MAX_SMALL_REQUEST;

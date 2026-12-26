@@ -19,4 +19,4 @@ mod vaults;
 pub use app::{App, Config};
 pub use db::Database;
 pub use error::Error;
-pub use http::{router, serve};
+pub use http::serve;

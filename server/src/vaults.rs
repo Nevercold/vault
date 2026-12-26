@@ -126,6 +126,7 @@ fn insert(
     ensure(!exists, ErrorCode::Taken)?;
     let organization = org_id.map(|id| organizations::load(tx, &id)).transpose()?;
     let push = request.push;
+    check_hashes(&push)?;
     let vault = Vault::open(
         &vault_id,
         &Signed::decode(&request.genesis.0)?,
@@ -217,6 +218,7 @@ fn accept(
 ) -> Result<api::Empty, Error> {
     let vault_id = request.vault_id.0;
     let push = request.push;
+    check_hashes(&push)?;
     let mut vault = load(tx, &vault_id)?;
     let organization = organization(tx, vault.genesis())?;
     let known_list = vault.members().number;
@@ -241,6 +243,11 @@ fn accept(
         }
         Outcome::ServerBehind | Outcome::Fork { .. } => Err(ErrorCode::Conflict.into()),
     }
+}
+
+fn check_hashes(push: &api::Push) -> Result<(), Error> {
+    let longest = push.blobs.len().max(push.released.len());
+    ensure(longest <= api::MAX_HASHES, ErrorCode::Invalid)
 }
 
 fn payloads(headers: &[api::Bytes]) -> Vec<Vec<u8>> {
@@ -556,6 +563,7 @@ pub(crate) fn missing(
 ) -> Result<api::MissingBlobs, Error> {
     let vault_id = request.vault_id.0;
     role(tx, &vault_id, user_id)?;
+    ensure(request.hashes.len() <= api::MAX_HASHES, ErrorCode::Invalid)?;
     let mut query = tx.prepare("SELECT 1 FROM blobs WHERE vault_id = ?1 AND hash = ?2")?;
     let mut hashes = Vec::new();
     for hash in request.hashes {

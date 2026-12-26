@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
-use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use vault_http::read_body;
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::{Hash, Id, OrgRole};
@@ -278,8 +278,19 @@ async fn run(
     }
 }
 
-fn parse(body: &Bytes) -> Result<Value, Failure> {
-    serde_json::from_slice(body).map_err(|_| Failure::Invalid)
+/// The body of a request. It is read before the token is checked, so it has to
+/// be small.
+struct Resource(Value);
+
+impl<S: Sync> FromRequest<S> for Resource {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, _: &S) -> Result<Self, Response> {
+        let body = read_body(request.into_body(), api::MAX_SMALL_REQUEST).await;
+        body.and_then(|body| serde_json::from_slice(&body).ok())
+            .map(Resource)
+            .ok_or_else(|| Failure::Invalid.into_response())
+    }
 }
 
 async fn config() -> Response {
@@ -373,7 +384,11 @@ async fn list(
     .await
 }
 
-async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn create(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Resource(body): Resource,
+) -> Response {
     run(app, headers, move |tx, org_id| {
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM org_people WHERE org_id = ?1",
@@ -389,7 +404,7 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) ->
             external_id: None,
             active: true,
         };
-        person.apply(&parse(&body)?)?;
+        person.apply(&body)?;
         // Someone who was deleted has come back.
         let deleted: Option<Id> = tx
             .query_row(
@@ -417,12 +432,12 @@ async fn replace(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    body: Bytes,
+    Resource(body): Resource,
 ) -> Response {
     run(app, headers, move |tx, org_id| {
         let mut person = Person::find(tx, org_id, &id)?;
         person.external_id = None;
-        person.apply(&parse(&body)?)?;
+        person.apply(&body)?;
         person.save(tx, org_id)?;
         Ok(reply(StatusCode::OK, &person.to_json()))
     })
@@ -433,11 +448,10 @@ async fn patch(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    body: Bytes,
+    Resource(body): Resource,
 ) -> Response {
     run(app, headers, move |tx, org_id| {
         let mut person = Person::find(tx, org_id, &id)?;
-        let body = parse(&body)?;
         let operations = body.get("Operations").and_then(Value::as_array);
         for operation in operations.ok_or(Failure::Invalid)? {
             let kind = operation.get("op").and_then(Value::as_str);

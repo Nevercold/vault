@@ -281,8 +281,7 @@ pub(crate) fn update(
     let sso = &organization.current().sso;
     if *sso != known_sso {
         logins::check_issuer(&config.sso_issuers, sso.as_ref())?;
-        // Subjects are only unique for one provider.
-        tx.execute("DELETE FROM org_logins WHERE org_id = ?1", [org_id])?;
+        logins::adapt(tx, &org_id, known_sso.as_ref(), sso.as_ref())?;
     }
     store(
         tx,
@@ -313,8 +312,12 @@ pub(crate) fn get(
     let org_id = request.org_id.0;
     let role = match (role(tx, &org_id, user_id), request.invitation) {
         (Err(_), Some(invitation)) => {
+            // Members who are deactivated cannot get around it this way.
             let invited = is_invited(tx, &org_id, &invitation.0)?;
-            ensure(invited, ErrorCode::NotFound)?;
+            ensure(
+                invited && !is_member(tx, &org_id, user_id)?,
+                ErrorCode::NotFound,
+            )?;
             OrgRole::Member
         }
         (role, _) => role?,
@@ -334,7 +337,9 @@ pub(crate) fn get(
         None
     };
     // Others only see who is in the same vaults.
-    let users = if role >= OrgRole::Admin {
+    let login_required = logins::is_required(tx, &org_id, user_id)?;
+    let is_admin = role >= OrgRole::Admin && !login_required;
+    let users = if is_admin {
         let mut query = tx.prepare(
             "SELECT id, email, key_bundle FROM users JOIN org_members ON user_id = id
              WHERE org_id = ?1 ORDER BY id",
@@ -351,14 +356,19 @@ pub(crate) fn get(
         approvals: approvals(tx, &org_id)?,
         proposal,
         users,
-        invitations: invitations(tx, &org_id, user_id)?,
-        login_required: logins::is_required(tx, &org_id, user_id)?,
-        deactivated: if role >= OrgRole::Admin {
+        // Confirmation services have no login.
+        invitations: if role == OrgRole::Admin && login_required {
+            Vec::new()
+        } else {
+            invitations(tx, &org_id, user_id)?
+        },
+        login_required,
+        deactivated: if is_admin {
             logins::deactivated(tx, &org_id)?
         } else {
             Vec::new()
         },
-        expected: if role >= OrgRole::Admin {
+        expected: if is_admin {
             provisioning::expected(tx, &org_id)?
         } else {
             Vec::new()
@@ -405,28 +415,33 @@ fn invitations(
 }
 
 pub(crate) fn list(tx: &Transaction, user_id: &Id) -> Result<api::Organizations, Error> {
+    // Triggers change the version with everything that `get` returns. The rest
+    // depends on the user and on the time.
     let mut query = tx.prepare(
-        "SELECT org_id FROM org_access WHERE user_id = ?1 AND NOT deactivated ORDER BY org_id",
+        "SELECT org_id, version, role, login_required,
+            (SELECT count(*) FROM org_invites i
+                WHERE i.org_id = a.org_id AND created_by = ?1 AND expires_at > ?2)
+         FROM org_access a JOIN orgs ON orgs.id = org_id
+         WHERE user_id = ?1 AND NOT deactivated ORDER BY org_id",
     )?;
-    let ids: Vec<Hash> = query
-        .query_map([user_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    let heads = ids.into_iter().map(|org_id| {
-        let request = api::GetOrganization {
-            org_id: org_id.into(),
-            known: 0,
-            invitation: None,
-        };
-        let contents = serde_json::to_vec(&get(tx, user_id, request)?)
-            .map_err(|e| Error::Internal(e.to_string()))?;
-        let version: Hash = Sha256::digest(contents).into();
+    let heads = query.query_map(params![user_id, now()], |row| {
+        let version: Vec<u8> = row.get(1)?;
+        let (role, login_required): (i64, bool) = (row.get(2)?, row.get(3)?);
+        let invitations: i64 = row.get(4)?;
+        let version: Hash = Sha256::new()
+            .chain_update(role.to_be_bytes())
+            .chain_update([login_required.into()])
+            .chain_update(invitations.to_be_bytes())
+            .chain_update(version)
+            .finalize()
+            .into();
         Ok(api::OrgHead {
-            org_id: org_id.into(),
+            org_id: row.get::<_, Hash>(0)?.into(),
             version: version.into(),
         })
-    });
+    })?;
     Ok(api::Organizations {
-        organizations: heads.collect::<Result<_, Error>>()?,
+        organizations: heads.collect::<Result<_, _>>()?,
     })
 }
 
@@ -465,6 +480,15 @@ pub(crate) fn allows_registration(
     let org_id = invitation.org_id.0;
     Ok(is_invited(tx, &org_id, &invitation.invitation_id.0)?
         && load(tx, &org_id)?.current().sso.is_some())
+}
+
+/// Whether someone is in the newest state, even if they are deactivated.
+fn is_member(tx: &Transaction, org_id: &Hash, user_id: &Id) -> Result<bool, Error> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = ?1 AND user_id = ?2)",
+        params![org_id, user_id],
+        |row| row.get(0),
+    )?)
 }
 
 fn is_invited(tx: &Transaction, org_id: &Hash, invitation_id: &Id) -> Result<bool, Error> {
@@ -615,12 +639,10 @@ fn join_open(
     request: api::JoinOrganization,
 ) -> Result<api::Empty, Error> {
     let token = request.id_token.ok_or(ErrorCode::LoginRequired)?;
-    let is_member: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = ?1 AND user_id = ?2)",
-        params![request.org_id.0, user_id],
-        |row| row.get(0),
+    ensure(
+        !is_member(tx, &request.org_id.0, user_id)?,
+        ErrorCode::Taken,
     )?;
-    ensure(!is_member, ErrorCode::Taken)?;
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM org_requests WHERE invitation_id = ?1",
         [request.invitation_id.0],

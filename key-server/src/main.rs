@@ -45,6 +45,9 @@ enum Command {
         /// The app, as the identity provider knows it.
         #[arg(long, env = "VAULT_KEYS_CLIENT_ID")]
         client_id: String,
+        /// Read client addresses from X-Forwarded-For.
+        #[arg(long, env = "VAULT_KEYS_BEHIND_PROXY")]
+        behind_proxy: bool,
     },
     /// List the people whose keys are stored.
     List,
@@ -103,8 +106,14 @@ fn run(arguments: Arguments) -> Result<(), Error> {
             listen,
             issuer,
             client_id,
+            behind_proxy,
         } => {
-            let app = App::new(database, key, Config { issuer, client_id });
+            let config = Config {
+                issuer,
+                client_id,
+                behind_proxy,
+            };
+            let app = App::new(database, key, config);
             tokio::runtime::Runtime::new()?.block_on(async {
                 let listener = tokio::net::TcpListener::bind(listen).await?;
                 tracing::info!("listening on {}", listener.local_addr()?);

@@ -22,7 +22,7 @@ use vault_client::{
     RegistrationMode, Role, SecretKey, Transport,
 };
 use vault_crypto::opaque::{Credential, Login};
-use vault_crypto::{Identity, KeyBundle, Share, VaultKey};
+use vault_crypto::{Identity, KeyBundle, Level, PasswordInput, Share, VaultKey};
 use vault_model::ItemList;
 use vault_protocol as api;
 use vault_server::{App, Config, Database, backup};
@@ -2076,6 +2076,28 @@ fn members_log_in_at_their_identity_provider() {
     assert!(answer(&other.issuer).is_err());
     assert!(answer(&provider.issuer).is_ok());
 
+    // Another duration is no reason to log in again.
+    let shorter = OrgSso {
+        hours: 2,
+        ..sso(&provider)
+    };
+    owner.set_sso(&id, Some(shorter)).unwrap();
+    sync(&mut admin);
+    let emails = |client: &Client| {
+        let members = organization(client).members.into_iter();
+        members.filter(|m| m.email.is_some()).count()
+    };
+    assert!(!organization(&admin).login_required);
+    assert_eq!(emails(&admin), 3);
+    // Without a login, admins don't learn who is there.
+    let database = rusqlite::Connection::open(&server.database).unwrap();
+    database
+        .execute("UPDATE org_logins SET valid_until = 0", [])
+        .unwrap();
+    sync(&mut admin);
+    assert!(organization(&admin).login_required);
+    assert_eq!(emails(&admin), 0);
+
     owner.set_sso(&id, None).unwrap();
     sync(&mut member);
     assert!(!organization(&member).login_required);
@@ -2089,6 +2111,7 @@ fn key_server(provider: &IdentityProvider, runtime: &Runtime, directory: &TempDi
     let config = vault_key_server::Config {
         issuer: provider.issuer.clone(),
         client_id: "vault".into(),
+        behind_proxy: false,
     };
     let app = vault_key_server::App::new(database, key, config);
     let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
@@ -2168,6 +2191,17 @@ fn a_login_is_enough_with_a_key_server() {
     let http = Http::new(&key_server).unwrap();
     let answer = http.send("/api/v1/keys/open", None, Some(body.as_bytes()));
     assert_eq!(answer.unwrap().0, 401);
+    // Others work once.
+    let nonce = vault_crypto::key_server_nonce(&[]);
+    let login = vault_sso::Provider::discover(&provider.issuer).unwrap();
+    let login = login
+        .log_in("vault", "digital.wltr.vault:/login", &nonce)
+        .unwrap();
+    let token = login.finish(&provider.browse(login.url())).unwrap();
+    let body = serde_json::json!({"id_token": token, "public_key": ""}).to_string();
+    let send = || http.send("/api/v1/keys/open", None, Some(body.as_bytes()));
+    assert_eq!(send().unwrap().0, 400);
+    assert_eq!(send().unwrap().0, 401);
     // Nobody can read the keys in the database.
     let stored = std::fs::read(keys.path().join("keys.db")).unwrap();
     let log = std::fs::read(keys.path().join("keys.db-wal")).unwrap_or_default();
@@ -2789,6 +2823,36 @@ fn passwords_can_only_be_tested_by_logging_in() {
         let result = hostile.call(&api::ReconcileStart { user_id });
         assert_eq!(result.err(), Some(ErrorCode::Forbidden));
     }
+}
+
+#[test]
+fn devices_cannot_stay_hidden() {
+    let server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    let (_ada, kit) = register(&server, "ada@example.org");
+    let input = PasswordInput::new(&kit.secret_key, PASSWORD).unwrap();
+    let (login, request) = Login::start(Credential::Password(input)).unwrap();
+    let started = hostile
+        .call(&api::LoginStart {
+            email: "ada@example.org".into(),
+            slot: api::Slot::Password,
+            request: request.into(),
+        })
+        .unwrap();
+    let result = login.finish(&started.response.0, Level::CURRENT).unwrap();
+    hostile
+        .call(&api::LoginFinish {
+            login_id: started.login_id,
+            finalization: result.finalization.into(),
+            device_id: [7; 16].into(),
+        })
+        .unwrap();
+    // Only the one that the user can see stays logged in.
+    let lasting = "SELECT count(*) FROM sessions WHERE expires_at > unixepoch() + 86400";
+    assert_eq!(server.count("SELECT count(*) FROM sessions"), 2);
+    assert_eq!(server.count(lasting), 1);
+    let _second = sign_in(&server, "ada@example.org", &kit.secret_key);
+    assert_eq!(server.count(lasting), 2);
 }
 
 #[test]

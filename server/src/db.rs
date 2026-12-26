@@ -8,6 +8,42 @@ use vault_crypto::opaque::Server as Opaque;
 use crate::Error;
 use crate::app::{now, random};
 
+/// Changes the version of an organization with every row that belongs to it. The
+/// versions are random, so that they stay different after a restore.
+macro_rules! versioned {
+    ($($table:literal),*) => {
+        concat!($(
+            "CREATE TRIGGER ", $table, "_added AFTER INSERT ON ", $table, " BEGIN
+                UPDATE orgs SET version = randomblob(16) WHERE id = NEW.org_id;
+             END;
+             CREATE TRIGGER ", $table, "_changed AFTER UPDATE ON ", $table, " BEGIN
+                UPDATE orgs SET version = randomblob(16) WHERE id = NEW.org_id;
+             END;
+             CREATE TRIGGER ", $table, "_removed AFTER DELETE ON ", $table, " BEGIN
+                UPDATE orgs SET version = randomblob(16) WHERE id = OLD.org_id;
+             END;
+            "
+        ),*)
+    };
+}
+
+/// The same for people, who can be in many organizations.
+macro_rules! versioned_users {
+    ($($name:literal, $event:literal, $row:literal;)*) => {
+        concat!($(
+            "CREATE TRIGGER users_", $name, " AFTER ", $event, " BEGIN
+                UPDATE orgs SET version = randomblob(16) WHERE id IN (
+                    SELECT org_id FROM org_members WHERE user_id = ", $row, ".id
+                    UNION SELECT org_id FROM org_invites WHERE requested_by = ", $row, ".id
+                    UNION SELECT org_id FROM org_requests r JOIN org_invites i
+                        ON i.id = invitation_id WHERE r.user_id = ", $row, ".id
+                );
+             END;
+            "
+        ),*)
+    };
+}
+
 /// Each entry upgrades the schema by one version.
 const MIGRATIONS: &[&str] = &[
     "
@@ -206,6 +242,37 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) STRICT;
 ",
+    concat!(
+        "
+    ALTER TABLE orgs ADD COLUMN version BLOB NOT NULL DEFAULT x'';
+    UPDATE orgs SET version = randomblob(16);
+    CREATE TRIGGER orgs_changed AFTER UPDATE OF provisioning_token, sso_issuer ON orgs BEGIN
+        UPDATE orgs SET version = randomblob(16) WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER org_requests_added AFTER INSERT ON org_requests BEGIN
+        UPDATE orgs SET version = randomblob(16)
+        WHERE id = (SELECT org_id FROM org_invites WHERE id = NEW.invitation_id);
+    END;
+    CREATE TRIGGER org_requests_removed AFTER DELETE ON org_requests BEGIN
+        UPDATE orgs SET version = randomblob(16)
+        WHERE id = (SELECT org_id FROM org_invites WHERE id = OLD.invitation_id);
+    END;
+    ",
+        versioned!(
+            "org_states",
+            "org_approvals",
+            "org_proposals",
+            "org_members",
+            "org_logins",
+            "org_people",
+            "org_invites"
+        ),
+        versioned_users!(
+            "added", "INSERT ON users", "NEW";
+            "changed", "UPDATE OF email, key_bundle ON users", "NEW";
+            "removed", "DELETE ON users", "OLD";
+        ),
+    ),
 ];
 
 pub struct Database(pub(crate) Connection);
@@ -293,4 +360,51 @@ pub(crate) fn meta(connection: &Connection, key: &str) -> Result<Vec<u8>, Error>
         })
         .optional()?
         .ok_or_else(|| Error::Internal(format!("{key} is missing from the database")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn organizations_get_a_new_version_with_every_change() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let connection = Database::open(&directory.path().join("vault.db"))
+            .unwrap()
+            .0;
+        connection
+            .pragma_update(None, "foreign_keys", false)
+            .unwrap();
+        let mut last = Vec::new();
+        for change in [
+            "INSERT INTO orgs (id, genesis, version) VALUES (x'01', x'', randomblob(16))",
+            "INSERT INTO org_states VALUES (x'01', 1, x'')",
+            "INSERT INTO org_approvals VALUES (x'01', x'', x'', x'')",
+            "INSERT INTO org_proposals VALUES (x'01', x'')",
+            "INSERT INTO org_members VALUES (x'01', x'02', 1)",
+            "INSERT INTO org_logins VALUES (x'01', x'02', 'a', NULL, NULL, 0)",
+            "UPDATE org_logins SET valid_until = 1",
+            "INSERT INTO org_people VALUES (x'03', x'01', 'a', NULL, 1)",
+            "UPDATE org_people SET active = 0",
+            "DELETE FROM org_people",
+            "INSERT INTO org_invites (id, org_id, created_by, expires_at) VALUES (x'04', x'01', x'02', 0)",
+            "INSERT INTO org_requests VALUES (x'04', x'05', x'', '', 0)",
+            "INSERT INTO users VALUES (x'02', 'a', '', x'', 1, x'', x'', x'', x'', x'', x'')",
+            "INSERT INTO users VALUES (x'05', 'b', '', x'', 1, x'', x'', x'', x'', x'', x'')",
+            "UPDATE users SET key_bundle = x'01' WHERE id = x'02'",
+            "UPDATE users SET key_bundle = x'01' WHERE id = x'05'",
+            "DELETE FROM users WHERE id = x'02'",
+            "DELETE FROM org_requests",
+            "DELETE FROM org_invites",
+            "UPDATE orgs SET provisioning_token = x'01'",
+        ] {
+            assert_eq!(connection.execute(change, []).unwrap(), 1, "{change}");
+            let version: Vec<u8> = connection
+                .query_row("SELECT version FROM orgs", [], |row| row.get(0))
+                .unwrap();
+            assert_ne!(version, last, "{change}");
+            last = version;
+        }
+    }
 }

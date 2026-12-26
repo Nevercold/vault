@@ -136,6 +136,27 @@ pub(crate) fn limited<T>(
     Ok(result)
 }
 
+/// Like [`limited`] for calls that check each vault themselves. Only counts
+/// what does not belong to the limit.
+pub(crate) fn limited_metadata<T>(
+    tx: &Transaction,
+    limit: u64,
+    payer: &Payer,
+    f: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if limit == 0 {
+        return f();
+    }
+    let before = usage(tx, payer)?.metadata;
+    let result = f()?;
+    let after = usage(tx, payer)?.metadata;
+    ensure(
+        after <= before || after <= MAX_METADATA.saturating_mul(payer.accounts(tx)?),
+        ErrorCode::StorageFull,
+    )?;
+    Ok(result)
+}
+
 fn is_allowed(limit: u64, before: Usage, after: Usage) -> bool {
     let added = after.total.saturating_sub(before.total);
     if added == 0 && after.current <= before.current {

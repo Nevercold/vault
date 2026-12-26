@@ -26,3 +26,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+
+  - package-ecosystem: docker-compose
+    directory: /server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

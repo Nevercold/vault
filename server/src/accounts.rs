@@ -13,7 +13,8 @@ use crate::organizations;
 use crate::{Error, push, vaults};
 
 const SESSION_LIFETIME: i64 = 30 * 24 * 60 * 60;
-/// How long a login counts as fresh, in seconds.
+/// How long a login counts as fresh, in seconds. Devices that are not in the
+/// account state have no more time than this to add themselves to it.
 const FRESH: i64 = 10 * 60;
 
 pub(crate) struct Session {
@@ -51,16 +52,26 @@ impl Session {
 
     fn create(tx: &Transaction, token: &[u8; 32], user: &Id, device: &Id) -> Result<(), Error> {
         let now = now();
+        // Otherwise someone could use the account without being in the list of
+        // devices.
+        let is_listed = current_state(tx, user)?
+            .devices
+            .iter()
+            .any(|d| d.id == *device);
+        let lifetime = if is_listed { SESSION_LIFETIME } else { FRESH };
         tx.execute(
             "INSERT INTO sessions (token_hash, user_id, device_id, fresh_until, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                sha256(token),
-                user,
-                device,
-                now + FRESH,
-                now + SESSION_LIFETIME
-            ],
+            params![sha256(token), user, device, now + FRESH, now + lifetime],
+        )?;
+        Ok(())
+    }
+
+    /// Lets the session go on after its device was added to the account state.
+    fn extend(&self, tx: &Transaction) -> Result<(), Error> {
+        tx.execute(
+            "UPDATE sessions SET expires_at = ?2 WHERE token_hash = ?1",
+            params![self.token_hash, now() + SESSION_LIFETIME],
         )?;
         Ok(())
     }
@@ -129,6 +140,17 @@ fn stored_states(tx: &Transaction, user_id: &Id) -> Result<Vec<api::Bytes>, Erro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The newest one that is stored.
+fn current_state(tx: &Transaction, user_id: &Id) -> Result<AccountState, Error> {
+    let state: Vec<u8> = tx.query_row(
+        "SELECT data FROM account_states WHERE user_id = ?1 ORDER BY number DESC LIMIT 1",
+        [user_id],
+        |row| row.get(0),
+    )?;
+    let signed = Signed::decode(&state)?;
+    Ok(AccountState::decode(signed.verify(Kind::AccountState)?.0)?)
+}
+
 /// Verifies a complete chain and stores it in place of the old one.
 fn replace_states(
     tx: &Transaction,
@@ -173,6 +195,11 @@ fn append_states(
     }
     let state = chain.current().clone();
 
+    let own = session.device_id(tx)?;
+    let is_listed = |state: &AccountState| state.devices.iter().any(|d| d.id == own);
+    if is_listed(&state) && !is_listed(&old) {
+        session.extend(tx)?;
+    }
     let mut removed = old.devices;
     removed.retain(|device| state.devices.iter().all(|d| d.id != device.id));
     if !removed.is_empty() {

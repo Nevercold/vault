@@ -39,6 +39,34 @@ pub(crate) fn check_issuer(issuers: &[String], sso: Option<&OrgSso>) -> Result<(
     )
 }
 
+/// Applies new settings to the logins there are.
+pub(crate) fn adapt(
+    tx: &Transaction,
+    org_id: &Hash,
+    old: Option<&OrgSso>,
+    new: Option<&OrgSso>,
+) -> Result<(), Error> {
+    let provider = |sso: &OrgSso| (sso.issuer.clone(), sso.client_id.clone());
+    match new {
+        Some(new) if old.map(provider) == Some(provider(new)) => {
+            tx.execute(
+                "UPDATE org_logins SET valid_until = min(valid_until, ?2) WHERE org_id = ?1",
+                params![org_id, valid_until(new)],
+            )?;
+        }
+        // Subjects are only unique for one provider.
+        _ => {
+            tx.execute("DELETE FROM org_logins WHERE org_id = ?1", [org_id])?;
+        }
+    }
+    Ok(())
+}
+
+/// When a login from now ends.
+fn valid_until(sso: &OrgSso) -> i64 {
+    now() + sso.hours as i64 * 60 * 60
+}
+
 /// False for people who are not members.
 pub(crate) fn is_required(tx: &Transaction, org_id: &Hash, user_id: &Id) -> Result<bool, Error> {
     Ok(tx.query_row(
@@ -106,7 +134,7 @@ pub(crate) fn log_in(
                 claims.subject,
                 claims.email,
                 claims.user_name,
-                now() + sso.hours as i64 * 60 * 60
+                valid_until(&sso)
             ],
         )?;
         // The provider may have deactivated this person.

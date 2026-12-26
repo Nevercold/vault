@@ -22,8 +22,10 @@ Run it on another host than the server, behind a reverse proxy with TLS. It is p
 export VAULT_KEYS_DATA=/var/lib/vault-keys
 export VAULT_KEYS_KEY_FILE=/etc/vault-keys/key
 vault-key-server new-key
-vault-key-server serve --issuer https://login.example.org --client-id vault
+vault-key-server serve --issuer https://login.example.org --client-id vault --behind-proxy
 ```
+
+It takes at most 60 requests per minute from each client. `--behind-proxy` makes it read the client address from `X-Forwarded-For`, so only use it if nobody can reach the key server without the proxy.
 
 Back up the key and the database, but not in the same place. Without them, people who lose all their devices lose their accounts.
 

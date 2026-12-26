@@ -9,7 +9,8 @@ The message types are defined in `core/protocol`, which client and server share.
 - `GET /api/info` returns version, supported API versions, capabilities, the registration mode and the address of the relay for notifications. `GET /healthz` checks the database.
 - Every other call is a `POST` to `/api/v1/<path>` with a JSON body. Field names are the ones in `core/protocol`. Byte strings are unpadded base64url.
 - Calls marked with S need `Authorization: Bearer <token>`. The token is derived from the login on both sides as described in [keys](keys.md) and never transmitted in a response. Only the reconcile call returns a random one.
-- Bodies are limited to 32 MiB, blobs to 2 MiB. Calls without a session and `changes` are limited to 4 MiB, and those that only consist of a few ids, tokens or keys to 64 KiB.
+- Bodies are limited to 32 MiB, blobs to 2 MiB. Calls without a session and `changes` are limited to 4 MiB, those with messages for pairing to 512 KiB, and those that only consist of a few ids, tokens or keys to 64 KiB.
+- The server checks the session before it reads the body.
 - Errors have a status other than 200 and the body `{"error": "<code>"}`.
 - Each call runs in one database transaction.
 
@@ -61,7 +62,7 @@ The message types are defined in `core/protocol`, which client and server share.
 - `reconcile/start` answers `forbidden` for unknown ids, like for accounts that are not `pending`.
 - `register/finish` does reveal whether an address is registered. Servers in the invite mode check the invite first.
 
-Sessions last 30 days. The server stores the SHA-256 of the token.
+Sessions last 30 days. If the device is not in the account state, they end after 10 minutes, unless the device adds itself before. Otherwise someone with the credentials could use the account without appearing in the list of devices. The server stores the SHA-256 of the token.
 
 ## 3. Vaults
 
@@ -137,7 +138,7 @@ The states, invitations and keys are described in [organizations](organizations.
 | Call | Purpose |
 | --- | --- |
 | `organization/list` | Organizations of the user, each with a hash that changes with anything in `organization/get` |
-| `organization/get` | New states and approvals. Admins also get the members and their own invitations. People who are not members need the id of an invitation. |
+| `organization/get` | New states and approvals. Admins also get the members and their own invitations, unless they have to log in first. People who are not members need the id of an invitation. |
 | `organization/preview` | States of an organization, for people who have an invitation but no account yet. Without a key server, the answer is `not_found`. Needs no session. |
 | `organization/create` | First state and owners vault. Owners also use it to put an organization back on a restored server. |
 | `organization/update` | New states, together with changes of vaults |
@@ -150,6 +151,7 @@ The states, invitations and keys are described in [organizations](organizations.
 | `organization/provisioning` | Creates or deletes the token for SCIM, for owners |
 
 - Without a recent login, calls for the vaults of an organization with an identity provider fail with `login_required`.
+- Another duration for logins keeps the logins there are, but shortens them if necessary. Another provider or client ends them.
 - `organization/update` fails with `conflict` if the last state in the request is not the newest one afterwards.
 - Approvals are only stored for states of the chain and for the current proposal, and only if they are from an owner in the state before.
 - People who are not in the newest state have no access to vaults of the organization, even if they are still in a member list.
@@ -175,6 +177,11 @@ The handle is the address, encrypted with a key that only the relay has. It has 
 | Logins per email address | 10 per minute |
 | Calls without a session per client address | 60 per minute |
 | Open `changes` calls per user | 50 |
+| Calls with more than 4 MiB at the same time per user | 8 |
+| Hashes in one list of blobs | 200,000 |
+| Open connections | 10,000, and 500 per client address without a proxy |
+| Time for the headers of a request | 60 seconds |
+| Time for a body | 30 seconds, and one more for each 64 KiB that the call allows |
 | States, member lists, manifests, grants and approvals per account | 128 MiB |
 
 IPv6 addresses count as the same client if their first 64 bits are the same.
