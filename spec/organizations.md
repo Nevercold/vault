@@ -138,6 +138,8 @@ org-recovery = {                      ; signed, type "org-recovery"
 
 HPKE `info` is `vault/v1/org-recovery`. The associated data is the CBOR array of fields 2 to 5. The server rejects new keys of organization vaults without this object. It cannot check whether the key in it is the right one. Owners notice a wrong one because the item list, whose hash is in the signed manifest, cannot be decrypted with it.
 
+Every member who uploads a vault signs this object. Clients of owners MUST reject it if the signer is in none of the vault's member lists. The signer does not have to be in the newest one: they may have left, and vaults that everyone has left are what the recovery key is for.
+
 If a vault has no manager left, an owner opens it with the recovery key and signs a new member list with the root key. All members see in the list that this has happened.
 
 Private vaults of members are not covered. Losing all owners means losing the root key.
@@ -180,6 +182,8 @@ The app uses the authorization code flow with PKCE as a public client, with the 
 ```
 nonce = hex(SHA-256(CBOR(["vault/v1/org-login", org_id, user_id, fingerprint])))
 ```
+
+The app compares `state` in the address it is called back with, and `iss` as described in [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207). If the provider announces `authorization_response_iss_parameter_supported`, a login without `iss` is refused.
 
 Whoever checks an ID token gets the keys of the provider themselves, over TLS from the address in the state. They check the signature, `iss`, `aud`, `azp`, `nonce` and `iat`. The algorithm has to fit the key. Supported are RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA.
 

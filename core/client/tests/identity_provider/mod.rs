@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,6 +26,7 @@ struct State {
     user: Mutex<(String, String)>,
     /// Parameters of the logins, by code.
     logins: Mutex<HashMap<String, HashMap<String, String>>>,
+    announces_issuer: AtomicBool,
 }
 
 pub struct IdentityProvider {
@@ -41,6 +43,7 @@ impl IdentityProvider {
             key: EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).unwrap(),
             user: Mutex::default(),
             logins: Mutex::default(),
+            announces_issuer: AtomicBool::default(),
         });
         let shared = state.clone();
         std::thread::spawn(move || {
@@ -53,6 +56,11 @@ impl IdentityProvider {
 
     pub fn set_user(&self, subject: &str, email: &str) {
         *self.state.user.lock().unwrap() = (subject.into(), email.into());
+    }
+
+    /// Says that it names itself when it sends the browser back.
+    pub fn announce_issuer(&self) {
+        self.state.announces_issuer.store(true, Ordering::SeqCst);
     }
 
     /// Logs the user in and returns where the browser is sent to.
@@ -110,6 +118,8 @@ impl State {
             "authorization_endpoint": format!("{}/authorize", self.issuer),
             "token_endpoint": format!("{}/token", self.issuer),
             "jwks_uri": format!("{}/keys", self.issuer),
+            "authorization_response_iss_parameter_supported":
+                self.announces_issuer.load(Ordering::SeqCst),
         })
     }
 

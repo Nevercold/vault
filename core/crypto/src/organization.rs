@@ -105,8 +105,8 @@ impl OrgRecovery {
         Ok(sender.sign(Kind::OrgRecovery, payload.encode()))
     }
 
-    fn decode(signed: &Signed) -> Result<(Self, Sealed), Error> {
-        let (payload, _) = signed.verify(Kind::OrgRecovery)?;
+    fn decode(signed: &Signed) -> Result<(Self, Hash, Sealed), Error> {
+        let (payload, signer) = signed.verify(Kind::OrgRecovery)?;
         let [
             version,
             org_id,
@@ -131,7 +131,7 @@ impl OrgRecovery {
             encapsulated: encapsulated.bytes()?,
             ciphertext: ciphertext.bytes()?,
         };
-        Ok((recovery, sealed))
+        Ok((recovery, signer, sealed))
     }
 
     /// Returns what it is for, without the key.
@@ -139,14 +139,15 @@ impl OrgRecovery {
         Ok(Self::decode(signed)?.0)
     }
 
-    /// The caller has to use the key to decrypt the item list that the
-    /// manifest names. A wrong key fails there.
-    pub fn open(signed: &Signed, keys: &OrgKeys) -> Result<(Self, VaultKey), Error> {
-        let (recovery, sealed) = Self::decode(signed)?;
+    /// Also returns the fingerprint of the signer. The caller has to check that
+    /// they are or were a member of the vault, and to use the key to decrypt
+    /// the item list that the manifest names. A wrong key fails there.
+    pub fn open(signed: &Signed, keys: &OrgKeys) -> Result<(Self, Hash, VaultKey), Error> {
+        let (recovery, signer, sealed) = Self::decode(signed)?;
         let associated_data = Value::Array(recovery.context().to_vec()).encode();
         let key = keys.recovery.open(&sealed, INFO, &associated_data)?;
         let key = key.as_slice().try_into().map_err(|_| Error::Decrypt)?;
-        Ok((recovery, VaultKey::from_bytes(key)))
+        Ok((recovery, signer, VaultKey::from_bytes(key)))
     }
 }
 
@@ -219,8 +220,9 @@ mod tests {
 
         let stored = OrgKeys::from_bytes(&keys.to_bytes()).unwrap();
         assert_eq!(stored.root(), keys.root());
-        let (opened, key) = OrgRecovery::open(&signed, &stored).unwrap();
+        let (opened, signer, key) = OrgRecovery::open(&signed, &stored).unwrap();
         assert_eq!(opened, recovery);
+        assert_eq!(signer, admin.fingerprint());
         assert_eq!(key.expose(), vault_key.expose());
         let other = OrgKeys::generate().unwrap();
         assert!(OrgRecovery::open(&signed, &other).is_err());

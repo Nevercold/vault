@@ -2067,6 +2067,15 @@ fn members_log_in_at_their_identity_provider() {
     let token = started.finish(&callback).unwrap();
     assert!(admin.log_in_to_organization(&id, token).is_err());
 
+    // Providers that name themselves always have to do it.
+    provider.announce_issuer();
+    let started = member.start_organization_login(&id).unwrap();
+    let callback = provider.browse(started.url());
+    assert!(started.finish(&callback).is_err());
+    let answer = |issuer: &str| started.finish(&format!("{callback}&iss={issuer}"));
+    assert!(answer(&other.issuer).is_err());
+    assert!(answer(&provider.issuer).is_ok());
+
     owner.set_sso(&id, None).unwrap();
     sync(&mut member);
     assert!(!organization(&member).login_required);
@@ -2569,6 +2578,44 @@ fn servers_cannot_bring_back_old_states_of_an_organization() {
     hostile.behave();
     sync(&mut owner);
     owner.rename_organization(&id, "Even newer").unwrap();
+}
+
+#[test]
+fn recovery_needs_a_key_from_a_member() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let [mut owner, mut admin, _member] = team(&server);
+    let id = organization(&owner).id;
+    let vault = admin.create_organization_vault(&id, "Servers").unwrap();
+    add_login(&mut admin, &vault, "Router", "x");
+    sync(&mut admin);
+
+    // The right key, but signed by someone who was never in the vault.
+    let stranger = Identity::generate().unwrap();
+    hostile.change_answers(move |name, answer| {
+        if name != "organization/vaults" {
+            return;
+        }
+        for vault in answer["vaults"].as_array_mut().unwrap() {
+            let signed: api::Bytes = serde_json::from_value(vault["recovery"].take()).unwrap();
+            let signed = Signed::decode(&signed.0).unwrap();
+            let (payload, _) = signed.verify(Kind::OrgRecovery).unwrap();
+            let signed = stranger.sign(Kind::OrgRecovery, payload.to_vec());
+            let signed: api::Bytes = signed.encode().into();
+            vault["recovery"] = serde_json::to_value(signed).unwrap();
+        }
+    });
+    assert_eq!(owner.organization_vaults(&id).unwrap()[0].name, "");
+    assert!(owner.take_over_vault(&id, &vault).is_err());
+
+    // Members who have left since then are fine.
+    hostile.behave();
+    let user = own_id(&admin);
+    owner.remove_organization_member(&id, &user).unwrap();
+    assert_eq!(owner.organization_vaults(&id).unwrap()[0].name, "Servers");
+    owner.take_over_vault(&id, &vault).unwrap();
+    assert_eq!(titles(&owner, &vault), ["Router"]);
 }
 
 #[test]

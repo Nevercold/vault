@@ -1555,12 +1555,24 @@ impl Client {
     ) -> Result<LocalVault, Error> {
         let vault_id = entry.vault_id.0;
         let signed = Signed::decode(&entry.recovery.0)?;
-        let (recovery, key) = keys
+        let (recovery, signer, key) = keys
             .iter()
             .find_map(|keys| OrgRecovery::open(&signed, keys).ok())
             .ok_or(vault_crypto::Error::Decrypt)?;
         let remote = self.pull(&vault_id, None)?;
+        // The lists are verified before this is called.
         let find_key = |epoch: u64, _: &MemberList| {
+            // Whoever uploaded the vault last signed it, and may have left
+            // since then.
+            let mut was_member = false;
+            for list in &remote.lists {
+                let list = Signed::decode(&list.0)?;
+                let list = MemberList::decode(list.verify(Kind::MemberList)?.0)?;
+                was_member |= list.role_of(&signer).is_some();
+            }
+            if !was_member {
+                return Err(vault_state::Error::NotPermitted.into());
+            }
             let expected = OrgRecovery {
                 org_id: *id,
                 vault_id,

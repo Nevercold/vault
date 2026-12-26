@@ -22,6 +22,8 @@ struct Endpoints {
     authorization_endpoint: String,
     token_endpoint: String,
     jwks_uri: String,
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -158,8 +160,14 @@ impl Login {
         if find("state").as_ref() != Some(&self.state) {
             return Err(Error::WrongLogin);
         }
-        // Protects against a mix-up of two providers, see RFC 9207.
-        if find("iss").is_some_and(|issuer| issuer != self.provider.issuer) {
+        // Protects against a mix-up of two providers, see RFC 9207. Providers
+        // that announce the parameter always have to send it.
+        let endpoints = &self.provider.endpoints;
+        let is_expected = match find("iss") {
+            Some(issuer) => issuer == self.provider.issuer,
+            None => !endpoints.authorization_response_iss_parameter_supported,
+        };
+        if !is_expected {
             return Err(Error::WrongLogin);
         }
         if let Some(error) = find("error") {
