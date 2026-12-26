@@ -166,6 +166,8 @@ Members who have replaced their identity need an invitation that was made for th
 
 The link authenticates both sides: the organization through the hash, and the new member through the secret. Whoever sees the link before it is used can take the place of the invited person, so admins see the email address of the account before they confirm.
 
+The state only has the `user_id` and the fingerprint of each member. The email addresses come from the server, which could exchange them, so that an owner appoints the wrong person. Clients show the address that the user has stored for a contact with this fingerprint, and never show the address of a contact for anyone else. Before the user makes someone an admin or owner who is not a contact, clients SHOULD show the fingerprint.
+
 ## 8. Single sign-on
 
 An identity provider proves who someone is. It cannot decrypt anything, so members keep their own password and Secret Key. It does two things:

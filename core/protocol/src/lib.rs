@@ -788,6 +788,10 @@ pub struct ManagedAccount {
 pub struct ManagedLogin {
     pub password: String,
     pub secret_key: Fixed<16>,
+    /// Hash of an account state that devices with this login have to see.
+    /// Missing until the account exists.
+    #[serde(default)]
+    pub state: Option<Hash>,
 }
 
 // Setting up a device from another one

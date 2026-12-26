@@ -6197,6 +6197,76 @@
           }
         }
       }
+    },
+    "Make %@ an admin?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ zum Admin machen?"
+          }
+        }
+      }
+    },
+    "Make Admin" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Admin machen"
+          }
+        }
+      }
+    },
+    "Fingerprint compared" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fingerabdruck verglichen"
+          }
+        }
+      }
+    },
+    "Compare fingerprint" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fingerabdruck vergleichen"
+          }
+        }
+      }
+    },
+    "Compare Fingerprint with %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fingerabdruck mit %@ vergleichen"
+          }
+        }
+      }
+    },
+    "%@\n\n%@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@\n\n%2$@"
+          }
+        }
+      }
+    },
+    "The email address comes from the server. If you are not sure who this is, compare the fingerprint with them first:\n%@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die E-Mail-Adresse kommt vom Server. Wenn du nicht sicher bist, wer das ist, vergleiche zuerst den Fingerabdruck mit dieser Person:\n%@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

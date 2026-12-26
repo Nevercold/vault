@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use vault_client::{Client, OrgLogin, OrgRole, OrgSso};
 
-use crate::{Result, Role, Session, from_hex, to_hex};
+use crate::{Result, Role, Session, fingerprint, from_hex, to_hex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OrganizationRole {
@@ -114,8 +114,12 @@ pub struct Organization {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OrganizationMember {
     pub user_id: String,
-    /// Empty if the user is not an admin.
+    /// Empty if the user is not an admin. From the server, unless this is a
+    /// contact.
     pub email: String,
+    pub fingerprint: String,
+    /// Whether the user has compared the fingerprint with this person.
+    pub is_contact: bool,
     pub role: OrganizationRole,
     pub is_self: bool,
     /// Whether the identity provider has ended the access of this person.
@@ -180,6 +184,8 @@ pub(crate) fn organizations(client: &Client) -> Vec<Organization> {
             OrganizationMember {
                 user_id: to_hex(&member.user_id),
                 email: member.email.or(own_email).unwrap_or_default(),
+                fingerprint: fingerprint(&member.fingerprint),
+                is_contact: member.is_contact,
                 role: member.role.into(),
                 is_self,
                 is_deactivated: member.deactivated,

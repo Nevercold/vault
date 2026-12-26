@@ -257,6 +257,11 @@ impl ManagedSetup {
             }
         }
         let login = account.logins.first().ok_or(Error::Response)?;
+        // The account has existed, so a server that refuses these keys must
+        // not get a new one.
+        if account.logins.iter().any(|login| login.state.is_some()) {
+            return Err(Error::KeysReplaced);
+        }
         // The organization can recover the account, so nobody needs the
         // recovery key.
         let kit = Kit {
@@ -282,6 +287,13 @@ impl ManagedSetup {
             Some(invitation),
         )?;
         client.remember_key_server(&access.server)?;
+        // Later devices then notice if the server shows them an old state. If
+        // this fails, the next change of the keys makes up for it.
+        let account = api::ManagedAccount {
+            logins: client.current_login().into_iter().collect(),
+            ..account
+        };
+        let _ = store(&access.server, access.ticket, account.clone());
         access.account = Some(account);
         Ok(client)
     }
@@ -291,6 +303,7 @@ fn new_login(kit: &Kit) -> Result<api::ManagedLogin, Error> {
     Ok(api::ManagedLogin {
         password: crate::kit::random_password()?.to_string(),
         secret_key: (*kit.secret_key.expose()).into(),
+        state: None,
     })
 }
 
@@ -307,7 +320,10 @@ fn sign_in(
         &account.server,
         &account.email,
         Credential::Password(input),
-        |_| Ok(()),
+        |client| {
+            let state = login.state.as_ref();
+            state.map_or(Ok(()), |state| client.require_state(&state.0))
+        },
     )?;
     client.sync()?;
     client.state.account_password = Some(login.password.clone());
@@ -394,30 +410,57 @@ impl Client {
         Ok(())
     }
 
+    fn current_login(&self) -> Option<api::ManagedLogin> {
+        Some(api::ManagedLogin {
+            password: self.state.account_password.clone()?,
+            secret_key: self.profile.secret_key,
+            state: Some(self.chain.current().hash().into()),
+        })
+    }
+
     /// Gives new credentials to the key server before they are used, together
-    /// with the current ones. One of them always works.
-    pub(crate) fn store_new_keys(&mut self, passwords: &Passwords, kit: &Kit) -> Result<(), Error> {
+    /// with the current ones. One of them always works. `state` is the account
+    /// state that comes with them.
+    pub(crate) fn store_new_keys(
+        &mut self,
+        passwords: &Passwords,
+        kit: &Kit,
+        state: Hash,
+    ) -> Result<(), Error> {
         let (Some(server), Some(new)) = (self.key_server(), &passwords.account) else {
             return Ok(());
         };
-        let current = self.state.account_password.clone();
+        let new = api::ManagedLogin {
+            password: new.to_string(),
+            secret_key: (*kit.secret_key.expose()).into(),
+            state: Some(state.into()),
+        };
+        let current = self.current_login().ok_or(Error::KeysReplaced)?;
+        self.store_logins(&server, vec![new, current])
+    }
+
+    /// Removes the replaced credentials from the key server. Otherwise the
+    /// main server could refuse the new ones and show a new device the account
+    /// as it was before. They stay until the next change if this fails.
+    pub(crate) fn forget_old_keys(&mut self) {
+        if let (Some(server), Some(login)) = (self.key_server(), self.current_login()) {
+            let _ = self.store_logins(&server, vec![login]);
+        }
+    }
+
+    fn store_logins(
+        &mut self,
+        server: &KeyServer,
+        logins: Vec<api::ManagedLogin>,
+    ) -> Result<(), Error> {
         let account = api::ManagedAccount {
             server: self.server().trim_end_matches('/').to_owned(),
             email: self.email().to_owned(),
-            logins: vec![
-                api::ManagedLogin {
-                    password: new.to_string(),
-                    secret_key: (*kit.secret_key.expose()).into(),
-                },
-                api::ManagedLogin {
-                    password: current.ok_or(Error::KeysReplaced)?,
-                    secret_key: self.profile.secret_key,
-                },
-            ],
+            logins,
         };
-        let ticket = self.key_ticket.as_ref().filter(|t| t.server == server);
+        let ticket = self.key_ticket.as_ref().filter(|t| t.server == *server);
         let result = match ticket {
-            Some(ticket) => store(&server, ticket.ticket, account),
+            Some(ticket) => store(server, ticket.ticket, account),
             None => Err(Error::KeyServerLogin),
         };
         if matches!(result, Err(Error::KeyServerLogin)) {

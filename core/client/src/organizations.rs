@@ -112,8 +112,10 @@ impl OrgLogin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgPerson {
     pub user_id: Id,
-    /// Only known to admins.
+    /// Only known to admins. From the server, unless this is a contact.
     pub email: Option<String>,
+    /// Whether the user has compared the fingerprint with this person.
+    pub is_contact: bool,
     pub fingerprint: Hash,
     pub role: OrgRole,
     /// Whether the identity provider has ended the access of this person.
@@ -374,15 +376,24 @@ impl Client {
 
     pub fn organizations(&self) -> Vec<OrganizationInfo> {
         let organizations = self.organizations.iter();
+        let contacts = self.contacts();
         organizations
             .map(|(id, org)| {
                 let state = org.state.current();
                 let members = state.members.iter().map(|m| {
                     let mut users = org.data.users.iter();
                     let user = users.find(|u| u.user_id.0 == m.user_id);
+                    let mut people = contacts.iter().map(|contact| &contact.person);
+                    let contact = people.clone().find(|p| p.fingerprint == m.fingerprint);
+                    // The server must not give the name of a contact to
+                    // someone else.
+                    let email = user.map(|user| user.email.clone()).filter(|email| {
+                        !people.any(|p| p.user_id != m.user_id && p.email == email.to_lowercase())
+                    });
                     OrgPerson {
                         user_id: m.user_id,
-                        email: user.map(|user| user.email.clone()),
+                        email: contact.map(|person| person.email.clone()).or(email),
+                        is_contact: contact.is_some(),
                         fingerprint: m.fingerprint,
                         role: m.role,
                         deactivated: org.data.deactivated.contains(&m.user_id.into()),

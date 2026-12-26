@@ -11,6 +11,13 @@ extension OrganizationMember {
         let name = email.isEmpty ? String(localized: "Unknown Person") : email
         return isSelf ? String(localized: "\(name) (You)") : name
     }
+
+    var contact: Contact { Contact(email: email, userId: userId, fingerprint: fingerprint) }
+
+    /// For changes that depend on who this is.
+    var fingerprintWarning: Text {
+        Text("The email address comes from the server. If you are not sure who this is, compare the fingerprint with them first:\n\(fingerprint)")
+    }
 }
 
 extension OrganizationRole {
@@ -162,6 +169,8 @@ struct OrganizationView: View {
     @State private var isEditingPeople = false
     @State private var removed: OrganizationMember?
     @State private var newOwner: OrganizationMember?
+    @State private var newAdmin: OrganizationMember?
+    @State private var compared: OrganizationMember?
     @State private var newService: JoinRequest?
     @State private var replaced: JoinRequest?
     @State private var invitedAgain: OrganizationMember?
@@ -203,6 +212,9 @@ struct OrganizationView: View {
         .sheet(isPresented: Binding { invitedAgain != nil } set: { if !$0 { invitedAgain = nil } }) {
             InviteView(organizationId: id, member: invitedAgain)
         }
+        .sheet(isPresented: Binding { compared != nil } set: { if !$0 { compared = nil } }) {
+            if let compared { AddContactView(person: compared.contact) }
+        }
         .sheet(isPresented: $isRenaming) { OrganizationNameView(organization: organization) }
         .sheet(isPresented: $isEditingProvider) {
             if let organization { IdentityProviderView(organization: organization) }
@@ -235,7 +247,23 @@ struct OrganizationView: View {
                 if let user = newOwner?.userId { setRole(.owner, of: user) }
             }
         } message: {
-            Text("Owners can open all vaults of the organization and remove everyone else, including you.")
+            let warning = Text("Owners can open all vaults of the organization and remove everyone else, including you.")
+            if let newOwner, !newOwner.isContact {
+                Text("\(warning)\n\n\(newOwner.fingerprintWarning)")
+            } else {
+                warning
+            }
+        }
+        .alert(
+            "Make \(newAdmin?.name ?? "") an admin?",
+            isPresented: Binding { newAdmin != nil } set: { if !$0 { newAdmin = nil } }
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Make Admin") {
+                if let user = newAdmin?.userId { setRole(.admin, of: user) }
+            }
+        } message: {
+            if let newAdmin { newAdmin.fingerprintWarning }
         }
         .alert(
             "Make \(newService?.email ?? "") a confirmation service?",
@@ -352,6 +380,14 @@ struct OrganizationView: View {
                 Text(member.role.title)
             }
             let mayChange = !member.isSelf && (organization.isOwner || (organization.isAdmin && member.role == .member))
+            if !member.isSelf, !member.isContact, !member.hasNewKeys, !member.email.isEmpty, member.role != .confirmer {
+                Button("Compare Fingerprint with \(member.name)", systemImage: "person.badge.shield.checkmark") {
+                    compared = member
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Compare fingerprint")
+            }
             if mayChange, member.hasNewKeys, member.role != .owner {
                 Button("Invite Again…") { invitedAgain = member }
                     .accessibilityLabel("Invite \(member.name) again")
@@ -365,6 +401,7 @@ struct OrganizationView: View {
             }
         } label: {
             Text(member.name)
+            if member.isContact { Text("Fingerprint compared") }
             if member.isDeactivated { Text("Deactivated by the identity provider") }
             if member.hasNewKeys, !member.isSelf {
                 Text(member.role == .owner ? "Has new keys. Remove and invite this person." : "Has new keys")
@@ -453,6 +490,8 @@ struct OrganizationView: View {
         guard role != member.role else { return }
         if role == .owner {
             newOwner = member
+        } else if role == .admin, !member.isContact {
+            newAdmin = member
         } else {
             setRole(role, of: member.userId)
         }

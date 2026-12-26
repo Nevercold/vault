@@ -2217,10 +2217,51 @@ fn a_login_is_enough_with_a_key_server() {
     let directory = TempDir::new().unwrap();
     assert!(matches!(
         set_up().open(directory.path(), "", PASSWORD, None),
-        Err(Error::Refused(
-            ErrorCode::Taken | ErrorCode::RegistrationClosed
-        ))
+        Err(Error::KeysReplaced)
     ));
+}
+
+#[test]
+fn new_devices_of_managed_accounts_notice_an_old_state() {
+    let provider = IdentityProvider::start();
+    let mut server = Server::with_issuers(RegistrationMode::Open, vec![provider.issuer.clone()]);
+    let (runtime, keys) = (Runtime::new().unwrap(), TempDir::new().unwrap());
+    let key_server = key_server(&provider, &runtime, &keys);
+    let (mut owner, _) = register(&server, "ada@example.org");
+    let id = owner.create_organization("Example").unwrap();
+    let settings = OrgSso {
+        key_server: Some(key_server),
+        ..sso(&provider)
+    };
+    owner.set_sso(&id, Some(settings)).unwrap();
+    let link = owner.invite(&id, "Bob").unwrap();
+    provider.set_user("bob", "bob@example.org");
+    let set_up = |directory: &TempDir| {
+        let mut setup = ManagedSetup::start(&link).unwrap();
+        setup.finish(&provider.browse(setup.url())).unwrap();
+        setup.open(directory.path(), "bob@example.org", PASSWORD, None)
+    };
+    let directories = [(); 4].map(|()| TempDir::new().unwrap());
+    set_up(&directories[0]).unwrap().sync().unwrap();
+    let mut second = set_up(&directories[1]).unwrap();
+
+    let backup = server.back_up();
+    let lost = second.devices().iter().find(|(_, own)| !own).unwrap().0;
+    let login = second.start_key_login().unwrap();
+    let callback = provider.browse(login.url());
+    second.finish_key_login(&login, &callback).unwrap();
+    let kit = Kit::generate().unwrap();
+    second.remove_devices(&[lost], PASSWORD, &kit).unwrap();
+    set_up(&directories[2]).unwrap();
+
+    // The server goes back to the time before the device was removed, and acts
+    // as if nothing had happened.
+    server.restore(&backup);
+    let database = rusqlite::Connection::open(&server.database).unwrap();
+    database
+        .execute("UPDATE users SET status = 'active'", [])
+        .unwrap();
+    assert!(matches!(set_up(&directories[3]), Err(Error::KeysReplaced)));
 }
 
 #[test]
@@ -2578,6 +2619,43 @@ fn servers_cannot_bring_back_old_states_of_an_organization() {
     hostile.behave();
     sync(&mut owner);
     owner.rename_organization(&id, "Even newer").unwrap();
+}
+
+#[test]
+fn servers_cannot_exchange_the_names_of_contacts() {
+    let mut server = Server::new(RegistrationMode::Open);
+    let hostile = HostileServer::start(&server.url);
+    server.url = hostile.url.clone();
+    let [mut owner, admin, member] = team(&server);
+    let person = owner.find_person(admin.email()).unwrap();
+    assert_eq!(person.fingerprint, admin.fingerprint());
+    owner.add_contact(&person).unwrap();
+    let email = person.email.clone();
+    let other = member.email().to_owned();
+    hostile.change_answers(move |name, answer| {
+        if name != "organization/get" {
+            return;
+        }
+        for user in answer["users"].as_array_mut().unwrap() {
+            if user["email"] == email.as_str() {
+                user["email"] = other.as_str().into();
+            } else if user["email"] == other.as_str() {
+                user["email"] = email.as_str().into();
+            }
+        }
+    });
+    let id = organization(&owner).id;
+    owner.rename_organization(&id, "Changed").unwrap();
+    sync(&mut owner);
+    let members = organization(&owner).members;
+    let find = |client: &Client| {
+        let id = own_id(client);
+        members.iter().find(|m| m.user_id == id).unwrap()
+    };
+    assert_eq!(find(&admin).email.as_ref(), Some(&person.email));
+    assert!(find(&admin).is_contact);
+    assert_eq!(find(&member).email, None);
+    assert!(!find(&member).is_contact);
 }
 
 #[test]

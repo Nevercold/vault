@@ -118,7 +118,7 @@ impl Client {
         pushes.retain(|push| !owned.contains(&push.vault_id.0));
         let mut profile = self.profile.clone();
         profile.protect(passwords.local, &kit.secret_key, &account_key)?;
-        self.store_new_keys(passwords, kit)?;
+        self.store_new_keys(passwords, kit, state.hash())?;
         self.call(&api::ReplaceIdentity {
             credentials: credentials.clone(),
             states: states.clone(),
@@ -144,6 +144,7 @@ impl Client {
             self.vaults.insert(*copy.vault.id(), copy.vault);
         }
         self.save()?;
+        self.forget_old_keys();
         self.take(pending)?;
         self.collect_garbage()
     }

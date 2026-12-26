@@ -13,7 +13,7 @@ use vault_crypto::{PairingCode, PairingReceiver, PairingSender, PasswordInput, S
 use vault_protocol as api;
 use vault_protocol::{Call, ErrorCode};
 use vault_state::cbor::{Value, record};
-use vault_state::{AccountState, Hash, Id, Kind, Signed};
+use vault_state::{Hash, Id};
 use zeroize::Zeroizing;
 
 use crate::transport::{Http, Transport, call};
@@ -90,14 +90,7 @@ impl Package {
         if client.fingerprint() != self.fingerprint {
             return Err(Error::ChangedIdentity);
         }
-        let is_known = client.state.account.states.iter().any(|state| {
-            Signed::decode(&state.0)
-                .and_then(|s| AccountState::decode(s.verify(Kind::AccountState)?.0))
-                .is_ok_and(|state| state.hash() == self.state)
-        });
-        if !is_known {
-            return Err(Error::AccountFork);
-        }
+        client.require_state(&self.state)?;
         for (id, head) in &self.vaults {
             let remote = client.pull(id, None).map_err(|error| match error {
                 Error::Refused(ErrorCode::NotFound | ErrorCode::LoginRequired) => {

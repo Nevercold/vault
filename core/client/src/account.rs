@@ -11,7 +11,7 @@ use vault_model::ClockSource;
 use vault_protocol as api;
 use vault_protocol::ErrorCode;
 use vault_state::cbor::{Value, record};
-use vault_state::{AccountChain, AccountState, Device, Id, Kind, Role, Signed};
+use vault_state::{AccountChain, AccountState, Device, Hash, Id, Kind, Role, Signed};
 use zeroize::Zeroizing;
 
 use crate::client::now;
@@ -487,6 +487,17 @@ impl Client {
         Ok(client)
     }
 
+    /// Fails if the server does not show a state that the account had before.
+    pub(crate) fn require_state(&self, hash: &Hash) -> Result<(), Error> {
+        for state in &self.state.account.states {
+            let state = Signed::decode(&state.0)?;
+            if AccountState::decode(state.verify(Kind::AccountState)?.0)?.hash() == *hash {
+                return Ok(());
+            }
+        }
+        Err(Error::AccountFork)
+    }
+
     fn next_state(&self) -> AccountState {
         let mut state = self.chain.current().clone();
         state.previous = Some(state.hash());
@@ -928,7 +939,7 @@ impl Client {
         let mut profile = self.profile.clone();
         profile.password_kind = passwords.kind;
         profile.protect(passwords.local, &kit.secret_key, &account_key)?;
-        self.store_new_keys(passwords, kit)?;
+        self.store_new_keys(passwords, kit, state.hash())?;
         if passwords.account.is_some() || self.state.account_password.is_some() {
             // The user could not enter it if the answer gets lost.
             self.state.next_login = Some(NextLogin {
@@ -966,6 +977,7 @@ impl Client {
             }
         }
         self.save()?;
+        self.forget_old_keys();
         self.take(pending)?;
         self.collect_garbage()
     }

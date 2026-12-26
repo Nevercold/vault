@@ -271,13 +271,15 @@ struct MembersView: View {
 struct AddContactView: View {
     /// A contact with a new identity.
     var changed: Contact?
+    /// Someone who does not have to be looked up.
+    var person: Contact?
     @Environment(AppModel.self) private var model
     @State private var email = ""
     @State private var found: Contact?
     @State private var isCompared = false
 
     var body: some View {
-        if let contact = changed ?? found {
+        if let contact = changed ?? person ?? found {
             ActionForm(
                 title: "Compare Fingerprints",
                 action: changed == nil ? "Add Contact" : "Confirm",
